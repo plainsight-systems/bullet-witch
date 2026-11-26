@@ -7,6 +7,7 @@
 #include "bw/math/rotation/quaternion.hpp"
 #include "bw/math/vector/vector3.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -15,7 +16,7 @@
 #include <string_view>
 
 // Responsibility: how the view is made each tick
-// (docs/architecture/camera.md, invariants 1 to 10, 12 and 16). The game
+// (docs/architecture/camera.md, invariants 1 to 10, 12, 13 and 16). The game
 // loads its rigs and names a director; each tick the director says which
 // rig is wanted, the main layer's stack blends from the old rig to the
 // new, the rigs' input slots turn the view from the look action, and the
@@ -28,7 +29,11 @@
 //      transition holds must be a rig of this table or one loaded before,
 //      and every action a boom's slot names must be an action of `input`.
 //      A rig holds at most one Boom node; SecondBoom carries the name of a
-//      rig with two. UnknownRig and UnknownAction carry the name that does
+//      rig with two. A rig holds at most kMaxCollisionPushNodes
+//      CollisionPush nodes; CollisionNodesFull carries the name of a rig
+//      with more. A rig that holds one is loaded only after a sweep query
+//      is set; NoSweepQuery carries its name otherwise.
+//      UnknownRig and UnknownAction carry the name that does
 //      not exist; DuplicateRig the name loaded twice; RigsFull, NodesFull and
 //      TransitionsFull as named. On an error nothing of the call is
 //      loaded. The table's storage is copied; `input` is observed and is
@@ -93,11 +98,37 @@
 //      each entry with its rig and weight. evaluation() is the last
 //      evaluation; before the first, and while the main stack is empty,
 //      it is not valid.
-//   8. The director, the sink and the player's input are observed; the evaluator
+//   8. The director, the sink, the sweep query and the player's input are
+//      observed; the evaluator
 //      owns its rigs' copies and nothing else. It is created into a
 //      unique_ptr and is neither copied nor moved.
+//   9. Collision. Each entry of the main stack keeps a PushState
+//      (rig.hpp) for each CollisionPush node of its rig, all zero when
+//      the entry is pushed. When the node runs, with `safe` its safe
+//      position (rig.hpp, contract 1) and `location` the pose's location
+//      before it:
+//      a. when the distance from safe to location is 0, nothing is asked
+//         and neither the pose nor the state changes;
+//      b. otherwise the sweep query is asked once: a sphere of the node's
+//         radius from safe to location on the node's channel. With a
+//         blocking hit the factor of this evaluation is the distance from
+//         location to where the sphere was at the hit, over the distance
+//         from safe to location; with none it is 0;
+//      c. the state becomes advance_push(state, the node's values, {hit,
+//         factor}, step) (rig.hpp, contract 6);
+//      d. when the state's damped factor is above 0 the pose's location
+//         becomes location + (safe - location) * damped.
+//      So with a Pop push the camera is in front of what blocks it in the
+//      evaluation the sweep is first blocked, and with an Iir pull it
+//      eases back once nothing blocks it. Nothing
+//      differs on a rig's first evaluation or on a cut. Precondition: a
+//      rig that holds a CollisionPush node is requested on the Main
+//      layer.
+//      Evaluation::push_factors holds, for the rig on top of the main
+//      stack, the damped factor of each of its CollisionPush nodes after
+//      this evaluation, in node order, and push_factor_count how many.
 //
-// Core guidelines read: C.121 (the director and the sink are pure interfaces), R.3
+// Core guidelines read: C.121 (the director, the sink and the sweep query are pure interfaces), R.3
 // (observers), I.11 and R.1, E.27. Performance guidelines read: MEM.9
 // (rigs and the stack are sized at creation; evaluate allocates nothing),
 // EMB.2 (a fixed stack).
@@ -119,6 +150,7 @@ struct RigRequest {
 
 inline constexpr std::size_t kMaxRequests = 8;
 inline constexpr std::size_t kMaxStackEntries = 8;
+inline constexpr std::size_t kMaxCollisionPushNodes = 2;
 
 // What names the rigs wanted this tick (camera.md, Director). The game
 // implements it.
@@ -148,6 +180,29 @@ protected:
   ~ControlRotationSink() = default;
 };
 
+// What a sweep query gives a CollisionPush node: whether the sphere was
+// blocked, and where its centre was then.
+struct SweepHit {
+  bool blocked{};
+  math::Vector3f location{math::zero_init};
+};
+
+// What answers a CollisionPush node's sweep (camera.md, "Collision
+// queries | src/engine/physics"; contract 9b). The scene's is
+// bw/camera/scene_sweep.hpp; a test's returns scripted hits.
+class SweepQuery {
+public:
+  // Precondition: from and to differ and radius is above 0.
+  [[nodiscard]] virtual SweepHit sweep_sphere(const math::Vector3f& from, const math::Vector3f& to,
+                                              float radius, physics::Channel channel) = 0;
+
+protected:
+  SweepQuery() = default;
+  SweepQuery(const SweepQuery&) = default;
+  SweepQuery& operator=(const SweepQuery&) = default;
+  ~SweepQuery() = default;
+};
+
 struct Context {
   math::Vector3f owner_location{math::zero_init};
   math::Quaternion4f owner_rotation{math::identity_init};
@@ -163,6 +218,8 @@ enum class CameraError : std::uint8_t {
   NodesFull,
   TransitionsFull,
   StackFull,
+  CollisionNodesFull,
+  NoSweepQuery,
 };
 
 struct CameraFailure {
@@ -185,6 +242,9 @@ struct Evaluation {
   // StackFull when a request of this evaluation was not applied because
   // the stack was full; UnknownRig when a request named no loaded rig.
   CameraError error{CameraError::None};
+  // Contract 9.
+  std::array<float, kMaxCollisionPushNodes> push_factors{};
+  std::uint32_t push_factor_count{};
 };
 
 struct EvaluatorDescription {
@@ -211,6 +271,9 @@ public:
   void set_director(Director* director) noexcept;
   // Observed; null for none.
   void set_control_rotation_sink(ControlRotationSink* sink) noexcept;
+  // Observed; null for none. Set before a rig with a CollisionPush node
+  // is loaded (contract 1) and not changed after.
+  void set_sweep_query(SweepQuery* query) noexcept;
   [[nodiscard]] Context& context() noexcept;
 
   // Contract 3. Precondition: step is finite and not negative.

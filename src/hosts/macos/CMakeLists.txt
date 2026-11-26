@@ -26,11 +26,12 @@ target_link_libraries(bw_game_host_options PUBLIC bw_game_host_options_headers
 # where the build writes the artifacts when the shader toolchain is configured.
 if(APPLE)
   # The shell (game_host.cpp) and its host-private parts: the scene it calls
-  # (host_scene.hpp), the cube scene, the adapter over the model scene, what
-  # they share and the failure line. No test includes these headers.
+  # (host_scene.hpp), the cube scene, the adapter over the model scene, the
+  # stage scene of two model scenes, what they share and the failure line. No test includes these headers.
   add_executable(game_host game_host.cpp
     host_scene.hpp host_failure.hpp scene_support.hpp scene_support.cpp
-    cube_scene.hpp cube_scene.cpp model_scene.hpp model_scene.cpp)
+    cube_scene.hpp cube_scene.cpp model_scene.hpp model_scene.cpp stage_scene.hpp
+    stage_scene.cpp)
   target_sources(game_host PRIVATE ../../engine/core/memory/global_allocation.cpp)
   target_link_libraries(game_host PRIVATE bw_game_host_options bw_window bw_allocator
     bw_platform_time bw_platform_process bw_model bw_postprocess bw_scene bw_graph)
@@ -42,6 +43,9 @@ if(APPLE)
     bw_capture)
   # Without --script the host also polls the pad (macos/pad.hpp).
   target_link_libraries(game_host PRIVATE bw_pad)
+  # The physics scene the host makes with --asset, and with --collision the
+  # stage piece's bodies in it (bw/game/physics/stage_collision.hpp).
+  target_link_libraries(game_host PRIVATE bw_game_physics bw_camera_scene_sweep)
   if(BW_SHADER_TOOLCHAIN)
     add_dependencies(game_host shader_artifacts)
   endif()

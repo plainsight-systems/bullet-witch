@@ -207,6 +207,10 @@ set(BW_GAME_DATA "" CACHE PATH
 # (integration/tools/content_converter); the scenarios that read converted
 # PW0 assets require the fixture and are given this path.
 set(BW_PW0_TEST_CACHE "${CMAKE_BINARY_DIR}/tests/pw0_cache")
+# The st01_a collision asset the fixture st01_a_collision converts once
+# (integration/tools/content_converter/collision), read by the game's and
+# the host's scenarios.
+set(BW_ST01A_COLLISION_CACHE "${CMAKE_BINARY_DIR}/tests/st01a_collision")
 # A PNG the character viewer dumped of the PW0 asset at 320 by 180 points
 # at an earlier run of this path, given on the configure command line and
 # never written into a tracked file; empty registers the image comparison
@@ -279,3 +283,16 @@ add_subdirectory(unit/camera)
 add_subdirectory(unit/characters)
 add_subdirectory(unit/game)
 add_subdirectory(integration/game)
+# Physics: its pure parts (unit) and the scene through the solver library
+# (integration).
+add_subdirectory(unit/physics)
+add_subdirectory(integration/physics)
+# The hit reader and the collision payload's writer (unit), and the st01_a
+# collision asset converted once by its fixture (integration).
+add_subdirectory(unit/tools/content_converter/hit)
+add_subdirectory(integration/tools/content_converter/collision)
+# The camera's sweep over a physics scene (integration).
+add_subdirectory(integration/camera)
+# The stage piece's collision with the game's profiles and her rigs
+# (integration), on the asset the st01_a_collision fixture converts.
+add_subdirectory(integration/game/stage)

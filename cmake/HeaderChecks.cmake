@@ -149,6 +149,17 @@ list(APPEND BW_PUBLIC_HEADERS
   bw/characters/player_controller.hpp
   bw/game/input/actions.hpp
   bw/game/characters/alicia/view.hpp)
+list(APPEND BW_PUBLIC_HEADERS
+  bw/physics/channels.hpp
+  bw/physics/hit.hpp
+  bw/physics/description.hpp
+  bw/physics/query.hpp
+  bw/physics/scene.hpp
+  bw/physics/collision_asset.hpp
+  bw/content/collision_payload.hpp
+  bw/content_converter/hit_reader.hpp
+  bw/camera/scene_sweep.hpp
+  bw/game/physics/stage_collision.hpp)
 set(BW_INTERNAL_HEADERS
   src/platform/cpu/arm64/math/simd/register_types.hpp
   src/engine/core/memory/allocator_checks.hpp
@@ -196,6 +207,9 @@ foreach(check IN ITEMS public_header_contracts internal_header_contracts)
   target_link_libraries(${check} PRIVATE bw_platform_input_headers bw_macos_input_headers
     bw_camera_headers bw_world_headers bw_input_headers bw_characters_headers
     bw_game_input_headers bw_game_alicia_headers)
+endforeach()
+foreach(check IN ITEMS public_header_contracts internal_header_contracts)
+  target_link_libraries(${check} PRIVATE bw_physics_headers bw_game_physics_headers)
 endforeach()
 target_include_directories(internal_header_contracts PRIVATE
   "${PROJECT_SOURCE_DIR}/src/engine/core/memory"

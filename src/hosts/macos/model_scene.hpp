@@ -3,6 +3,7 @@
 
 #include "host_scene.hpp"
 
+#include "bw/content/layers.hpp"
 #include "bw/hosts/game_host_options.hpp"
 #include "bw/math/matrix/matrix4.hpp"
 #include "bw/rendering/graph/builder.hpp"
@@ -13,6 +14,8 @@
 #include "bw/rendering/rhi/format.hpp"
 #include "bw/rendering/scene/view.hpp"
 
+#include <memory>
+#include <optional>
 #include <string>
 
 // Responsibility: game_host's draw with --cache and --asset: an adapter over
@@ -52,7 +55,9 @@ namespace bw::hosts {
 // name. None is moved: the scene's record function points at it
 // (model_scene.hpp, contract 3), and HostScene is not movable.
 struct AssetScene : HostScene {
-  rendering::ModelScene scene{};
+  // Behind a unique_ptr, as model_scene.hpp contract 3 asks of a holder
+  // of several.
+  std::unique_ptr<rendering::ModelScene> scene{std::make_unique<rendering::ModelScene>()};
   postprocess::PostChain chain{};
   std::string asset{};
   // The next frame's inputs, set by the shell from the world's publication:
@@ -78,6 +83,13 @@ struct AssetScene : HostScene {
   // contract 3).
   void frame_dropped() override;
 };
+
+// The content layers over --cache and --overrides, with no published
+// cache. Prints the failure line, and for a converted layer that is not a
+// cache the converter command that makes one, and gives no value on a
+// failure.
+[[nodiscard]] std::optional<content::LayerDirectories>
+open_asset_layers(const GameHostOptions& options);
 
 // Opens the layers over --cache and --overrides, checks the --asset id,
 // builds the model scene for scene colour and the post chain for

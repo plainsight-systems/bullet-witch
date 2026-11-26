@@ -105,6 +105,46 @@ set_target_properties(bw_bc7enc bw_lodepng PROPERTIES
   CXX_EXTENSIONS OFF
   CXX_CLANG_TIDY "")
 
+# The physics backend's solver library, Jolt Physics, submodule third_party/jolt
+# at its pinned tag, built from the source list in its tree
+# (Jolt/Jolt.cmake). It is a runtime dependency of the engine, so it sits above
+# the shader toolchain switch. The list is read inside a function so the
+# variables it sets, C++17 among them, stay the function's and never reach the
+# project. Switches set off here: the debug renderer, the profiler, the object
+# stream, the compute back ends, and no option for double precision, the
+# cross-platform determinism flag, assertions beyond those of a Debug build or
+# a disabled allocator, so the PUBLIC definitions that reach the backend are
+# JPH_DEBUG in a Debug build and nothing else; the library's runtime check of
+# its definitions compares the two sides. No RTTI and no
+# exceptions, as the library is written for. Like the other pinned code it
+# keeps its own warning expectations: no bw_contracts, no clang-tidy, and a
+# system include directory, so the backend's warning flags do not reach its
+# headers. Only src/engine/physics/backends/jolt links it.
+function(bw_add_jolt)
+  set(PHYSICS_REPO_ROOT "${PROJECT_SOURCE_DIR}/third_party/jolt")
+  if(NOT EXISTS "${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake")
+    message(FATAL_ERROR
+      "third_party/jolt has no Jolt/Jolt.cmake: the jolt submodule is not "
+      "initialized. Run `git submodule update --init third_party/jolt`.")
+  endif()
+  set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF)
+  set(DEBUG_RENDERER_IN_DISTRIBUTION OFF)
+  set(PROFILER_IN_DEBUG_AND_RELEASE OFF)
+  set(PROFILER_IN_DISTRIBUTION OFF)
+  set(ENABLE_OBJECT_STREAM OFF)
+  set(JPH_USE_DX12 OFF)
+  set(JPH_USE_VK OFF)
+  set(JPH_USE_MTL OFF)
+  set(JPH_USE_CPU_COMPUTE OFF)
+  set(JPH_BUILD_SHARED_LIBS OFF)
+  include("${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake")
+  target_compile_options(Jolt PRIVATE -fno-rtti -fno-exceptions)
+  set_target_properties(Jolt PROPERTIES
+    CXX_CLANG_TIDY ""
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${PHYSICS_REPO_ROOT}")
+endfunction()
+bw_add_jolt()
+
 # Shader toolchain. Two prerequisites are found through cache variables and are
 # never searched for: the DXC install prefix that third_party/build-dxc.sh
 # produces, and, on Apple platforms, the Metal Shader Converter install. A

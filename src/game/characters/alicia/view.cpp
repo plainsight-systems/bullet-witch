@@ -7,6 +7,7 @@
 #include "bw/characters/player_controller.hpp"
 #include "bw/game/input/actions.hpp"
 #include "bw/input/player_input.hpp"
+#include "bw/physics/channels.hpp"
 
 #include <array>
 #include <cstddef>
@@ -27,9 +28,23 @@ camera::InputSlot look_slot(float turn_rate) noexcept {
   return slot;
 }
 
-// Contract 1: attach, the pivot's height, the boom behind her shoulder and
-// the lens, its horizontal field the one that gives the vertical field across a
-// sensor of kViewAspect to 1.
+// Contract 1: a CollisionPush node from `safe`: a sphere of the camera's
+// clearance on the camera channel, pushed at once and eased back at the
+// restore rate.
+camera::Node collision(camera::SafePosition safe) noexcept {
+  camera::CollisionPushValues values{};
+  values.safe = safe;
+  values.radius = kCameraClearance;
+  values.channel = physics::kChannelCamera;
+  values.push = camera::ValueInterpolator{camera::InterpolatorKind::Pop, 0.0F};
+  values.pull = camera::ValueInterpolator{camera::InterpolatorKind::Iir, kCameraRestoreRate};
+  return camera::collision_push(values);
+}
+
+// Contract 1: attach, the pivot's height, the push from her place, the boom
+// behind her shoulder, the push from the pivot and the lens, its horizontal
+// field the one that gives the vertical field across a sensor of
+// kViewAspect to 1.
 struct ViewValues {
   // Degrees a second.
   float turn_rate{};
@@ -37,7 +52,7 @@ struct ViewValues {
   float vertical_fov{};
 };
 
-std::array<camera::Node, 4> view_nodes(ViewValues values) noexcept {
+std::array<camera::Node, 6> view_nodes(ViewValues values) noexcept {
   camera::LensValues lens{};
   lens.field_of_view_degrees = camera::horizontal_fov_degrees(values.vertical_fov, kViewAspect);
   lens.sensor_width = kViewAspect;
@@ -46,7 +61,9 @@ std::array<camera::Node, 4> view_nodes(ViewValues values) noexcept {
   lens.far_plane = kFar;
   return {camera::attach(false),
           camera::offset(camera::Offset3{0.0F, kPivotHeight, 0.0F}, camera::OffsetSpace::World),
+          collision(camera::SafePosition::Owner),
           camera::boom(camera::Offset3{kShoulder, 0.0F, -kBehind}, look_slot(values.turn_rate)),
+          collision(camera::SafePosition::Pivot),
           camera::lens(lens)};
 }
 
@@ -68,9 +85,9 @@ void change_view(void* user, const input::ActionState& /*state*/) {
 // The horizontal fields are computed once, at the first call, from the
 // named vertical fields.
 std::span<const camera::RigDescription> rigs() noexcept {
-  static const std::array<camera::Node, 4> standard =
+  static const std::array<camera::Node, 6> standard =
       view_nodes(ViewValues{kTurnRateStandard, kStandardFov});
-  static const std::array<camera::Node, 4> shooting =
+  static const std::array<camera::Node, 6> shooting =
       view_nodes(ViewValues{kTurnRateShooting, kShootingFov});
   static const std::array<camera::RigDescription, 2> table{
       camera::RigDescription{kRigStandard, standard, kEnter, {}},

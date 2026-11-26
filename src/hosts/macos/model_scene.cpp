@@ -20,8 +20,6 @@
 
 namespace bw::hosts {
 
-namespace {
-
 // The layers over --cache and --overrides, with no published cache; prints
 // the failure and, for every failure of the converted layer (the directory
 // absent, its record missing, unreadable, invalid or of another format
@@ -54,8 +52,6 @@ std::optional<content::LayerDirectories> open_asset_layers(const GameHostOptions
   return std::nullopt;
 }
 
-} // namespace
-
 bool build_asset_scene(rhi::Device& device, const GameHostOptions& options,
                        rhi::Format target_format, AssetScene& scene) {
   scene.asset = options.asset;
@@ -72,7 +68,7 @@ bool build_asset_scene(rhi::Device& device, const GameHostOptions& options,
   }
   const rendering::ModelSceneFailure built =
       rendering::build_model_scene(device, loader, id.id, postprocess::kSceneColorFormat,
-                                   options.shaders, kModelGrid, scene.scene);
+                                   options.shaders, kModelGrid, *scene.scene);
   if (!built.ok()) {
     std::cerr << "game_host: " << rendering::model_scene_failure_text(built, options.asset) << '\n';
     return false;
@@ -99,9 +95,9 @@ bool AssetScene::declare(rhi::Device& device, graph::FrameGraph& graph, graph::T
   }
   const graph::TextureHandle scene_color =
       graph.create_texture(postprocess::scene_color_description(size));
-  const rendering::ModelSceneFailure declared =
-      rendering::declare_model_scene(scene, device, graph, scene_color, size, view, object_to_world,
-                                     camera_cut, world_seconds, post.exposure.pre_exposure);
+  const rendering::ModelSceneFailure declared = rendering::declare_model_scene(
+      *scene, device, graph, scene_color, size, view, object_to_world, camera_cut, world_seconds,
+      post.exposure.pre_exposure);
   if (!declared.ok()) {
     std::cerr << "game_host: " << rendering::model_scene_failure_text(declared, asset) << '\n';
     return false;
@@ -135,7 +131,7 @@ bool AssetScene::frame_recorded() {
 }
 
 void AssetScene::frame_dropped() {
-  scene.hierarchy.invalidate();
+  scene->hierarchy.invalidate();
   postprocess::post_frame_dropped(chain);
 }
 

@@ -75,8 +75,8 @@ flowchart LR
    not convex is cooked into hulls.
 4. There are three query kinds. A line trace. A sweep of a sphere, a box
    or a capsule along a line at a fixed rotation. An overlap of a shape
-   at rest. Each is asked as a test, for the first blocking hit, or for
-   every hit.
+   at rest. A trace and a sweep are each asked as a test, for the first
+   blocking hit, or for every hit; an overlap as a test or for every hit.
 5. A query names what it wants in one of three ways: a channel, with
    the responses the query itself has; a set of channels, meaning any
    body of those; or a profile, which is resolved to a channel and
@@ -101,8 +101,10 @@ flowchart LR
    is returned, and it is last.
 10. A sweep that starts overlapping returns a hit at fraction zero marked
     as starting in penetration, with the direction and the depth that
-    separate the two. With no usable direction the normal is up and the
-    depth zero.
+    separate the two. With no usable direction the depth is zero and the
+    normal is up when the start blocks; when it does not block, the normal
+    is the reverse of the sweep's direction, or up for a sweep of no
+    length.
 11. A physical material sits on a body, or on each face of a complex
     mesh; a simple shape has none of its own. A hit returns the one on
     the body or the face it met. Two materials in contact combine
@@ -276,7 +278,7 @@ flowchart TD
 
 | Dependency | Role | In the repository |
 |---|---|---|
-| Jolt Physics, one pinned release tag | the backend: bodies, collision detection, the solver, constraints | pinned when the backend is built, MIT, with its license |
+| Jolt Physics, release `v5.7.0` | the backend: bodies, collision detection, the solver, constraints | the submodule `third_party/jolt`, MIT, with its license |
 
 ## Components and ownership
 

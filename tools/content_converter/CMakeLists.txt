@@ -39,3 +39,9 @@ target_link_libraries(bw_conversion PUBLIC bw_content_converter PRIVATE Threads:
 # The command line tool: content_converter convert ... (conversion.hpp).
 add_executable(content_converter main.cpp)
 target_link_libraries(content_converter PRIVATE bw_conversion)
+
+# The reader of a stage piece's hit records and the collision payload's
+# writer (hit_reader.hpp), in the readers' library; the encoder runs the
+# payload's decoder over what it writes.
+target_sources(bw_content_converter PRIVATE hit_reader.cpp)
+target_link_libraries(bw_content_converter PUBLIC bw_content_collision)

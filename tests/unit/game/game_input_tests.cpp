@@ -1,10 +1,13 @@
 // Unit test: the game's actions and default mappings
 // (bw/game/input/actions.hpp), one table-driven scenario.
+#include "bw/camera/rig.hpp"
+#include "bw/game/characters/alicia/view.hpp"
 #include "bw/game/input/actions.hpp"
 
 #include "bw/input/key_state.hpp"
 #include "bw/input/modifiers.hpp"
 #include "bw/input/player_input.hpp"
+#include "bw/physics/channels.hpp"
 #include "bw/platform/input/device_input.hpp"
 #include "bw/testing/harness.hpp"
 
@@ -13,6 +16,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -88,9 +92,42 @@ void input_tables() {
   }
 }
 
+// (view.hpp, contract 1): each rig is Attach, Offset, CollisionPush from her
+// place, Boom, CollisionPush from the pivot, Lens; both pushes a sphere of
+// kCameraClearance on the camera channel, pushed with a Pop and pulled with
+// an Iir at kCameraRestoreRate.
+void rig_collision() {
+  using K = bw::camera::NodeKind;
+  constexpr std::array kKinds{K::Attach, K::Offset,        K::CollisionPush,
+                              K::Boom,   K::CollisionPush, K::Lens};
+  const std::span<const bw::camera::RigDescription> rigs = bw::game::alicia::rigs();
+  require(rigs.size() == 2U, "two rigs");
+  for (std::size_t rig = 0; rig < rigs.size(); ++rig) {
+    const std::span<const bw::camera::Node> nodes = rigs[rig].nodes;
+    require(nodes.size() == kKinds.size(), rig, "six nodes");
+    for (std::size_t index = 0; index < kKinds.size(); ++index) {
+      require(nodes[index].kind == kKinds[index], rig, "the node in its place");
+    }
+    for (const std::size_t index : {std::size_t{2}, std::size_t{4}}) {
+      const bw::camera::CollisionPushValues& values = nodes[index].collision;
+      require(values.safe ==
+                  (index == 2U ? bw::camera::SafePosition::Owner : bw::camera::SafePosition::Pivot),
+              rig, "the safe position");
+      require(values.radius == bw::game::alicia::kCameraClearance &&
+                  values.channel == bw::physics::kChannelCamera,
+              rig, "the radius and the channel");
+      require(values.push.kind == bw::camera::InterpolatorKind::Pop, rig, "pushed at once");
+      require(values.pull.kind == bw::camera::InterpolatorKind::Iir &&
+                  values.pull.speed == bw::game::alicia::kCameraRestoreRate,
+              rig, "pulled with an Iir at the restore rate");
+    }
+  }
+}
+
 using Scenario = bw::testing::Scenario<void>;
 constexpr std::array kScenarios{
     Scenario{"input_tables", &input_tables},
+    Scenario{"rig_collision", &rig_collision},
 };
 
 } // namespace

@@ -1,7 +1,8 @@
 # Third-party dependencies
 
 The shader toolchain's dependencies (docs/architecture/shaders.md,
-"Dependencies") and the Metal RHI's (docs/architecture/rhi.md). Upstream source
+"Dependencies"), the Metal RHI's (docs/architecture/rhi.md) and the physics
+backend's solver library (docs/architecture/physics.md, "Dependencies"). Upstream source
 enters as git submodules pinned to a tag; the Metal Shader Converter runtime
 shim is a vendored copy because it ships in an installer, not a repository.
 The content converter's block encoders and PNG decoder enter as vendored
@@ -20,6 +21,7 @@ converter. Nothing here is modified.
 | Metal Shader Converter runtime shim | Metal Shader Converter installer, `include/metal_irconverter_runtime/` | converter 4.0.3 | none (installer) | Apache 2.0, `metal_irconverter_runtime/LICENSE.txt` | vendored copy `third_party/metal_irconverter_runtime/`: `metal_irconverter_runtime.h`, `ir_tessellator_tables.h`, `ir_raytracing.h`, `LICENSE.txt` |
 | bc7enc_rdo | https://github.com/richgel999/bc7enc_rdo | none | `b9438627eef73a1157e84201b6fa6eb2ffd6d9f0` | MIT or Unlicense (public domain), at the user's choice, `bc7enc_rdo/LICENSE` | vendored copy `third_party/bc7enc_rdo/`: `rgbcx.h`, `rgbcx.cpp`, `rgbcx_table4.h`, `rgbcx_table4_small.h`, `bc7enc.h`, `bc7enc.cpp`, `bc7decomp.h`, `bc7decomp.cpp`, `LICENSE`; compiled as `bw_bc7enc` |
 | LodePNG | https://github.com/lvandeve/lodepng | none | `7b2893e35891c0c85bee5595caafaf3c2044b409` | zlib, `lodepng/LICENSE` | vendored copy `third_party/lodepng/`: `lodepng.h`, `lodepng.cpp`, `LICENSE`; compiled as `bw_lodepng` |
+| Jolt Physics | https://github.com/jrouwe/JoltPhysics | `v5.7.0` | `cf16769bb0ede9c45d57d06068ff0689e9702f5c` | MIT, `LICENSE` | submodule `third_party/jolt`, shallow; its own source list compiled as the target `Jolt`, linked only by the physics backend |
 
 SPIRV-Reflect's nested `third_party/googletest` stays uninitialized. DXC's
 `.gitmodules` still names `external/googletest`, but the tag records no
@@ -43,7 +45,7 @@ platforms only.
 ## Checking out
 
 ```sh
-git submodule update --init third_party/dxc third_party/spirv-reflect third_party/blake3 third_party/metal-cpp
+git submodule update --init third_party/dxc third_party/spirv-reflect third_party/blake3 third_party/metal-cpp third_party/jolt
 git -C third_party/dxc submodule update --init external/SPIRV-Tools external/SPIRV-Headers external/DirectX-Headers
 ```
 
@@ -90,6 +92,7 @@ prerequisite is checked.
 | `bw_dxcompiler`, `bw_spirv_tools`, `bw_spirv_tools_opt` | toolchain ON | imported from `BW_DXC_PREFIX` |
 | `bw_metal_irconverter` | Apple, toolchain ON | imported from `BW_METAL_SHADER_CONVERTER_ROOT` |
 | `bw_spirv_reflect`, `bw_blake3` | toolchain ON | compiled from the submodules |
+| `Jolt` | always | the physics solver library, compiled from its own source list with C++17, no RTTI and no exceptions; the debug renderer, profiler, object stream and compute back ends off, so its only definition is `JPH_DEBUG` in a Debug build, the same on both sides |
 
 All their include directories are system directories, so the project's warning
 flags do not apply to upstream headers, and the compiled ones are excluded

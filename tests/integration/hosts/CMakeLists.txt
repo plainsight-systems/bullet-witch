@@ -16,7 +16,8 @@
 # registered DISABLED, so ctest lists it as not run by name rather than
 # passing it.
 add_executable(game_host_tests game_host_tests.cpp)
-target_link_libraries(game_host_tests PRIVATE bw_test_harness bw_contracts)
+target_link_libraries(game_host_tests PRIVATE bw_test_harness bw_contracts
+  bw_game_alicia_headers)
 add_dependencies(game_host_tests game_host shader_artifacts)
 add_test(NAME integration.hosts.game_host_runs_one_second
   COMMAND game_host_tests game_host_runs_one_second "$<TARGET_FILE:game_host>"
@@ -49,4 +50,18 @@ set_tests_properties(integration.hosts.scripted_turn
   PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
 if(BW_GAME_DATA STREQUAL "")
   set_tests_properties(integration.hosts.scripted_turn PROPERTIES DISABLED TRUE)
+endif()
+# stage_line runs game_host with --stage, --collision and --place: PW0 from
+# the PW0 cache stands in as the stage's mesh (the row reads the mark line,
+# not the image), and the st01_a collision is read from the st01_a_collision
+# fixture's directory given as the overrides layer, so nothing is converted
+# again. Without BW_GAME_DATA it is registered DISABLED.
+add_test(NAME integration.hosts.stage_line
+  COMMAND game_host_tests stage_line "$<TARGET_FILE:game_host>"
+    "${CMAKE_BINARY_DIR}/shaders/metal" "${CMAKE_CURRENT_BINARY_DIR}" "${BW_PW0_TEST_CACHE}"
+    "${BW_ST01A_COLLISION_CACHE}")
+set_tests_properties(integration.hosts.stage_line
+  PROPERTIES TIMEOUT 10 FIXTURES_REQUIRED "pw0_cache;st01_a_collision")
+if(BW_GAME_DATA STREQUAL "")
+  set_tests_properties(integration.hosts.stage_line PROPERTIES DISABLED TRUE)
 endif()

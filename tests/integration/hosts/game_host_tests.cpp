@@ -4,6 +4,7 @@
 // the missing-artifact probe; both open a window and need a GUI session. The
 // asset run and the scripted turn read the PW0 cache the CTest fixture
 // pw0_cache converted.
+#include "bw/game/characters/alicia/view.hpp"
 #include "bw/testing/harness.hpp"
 
 #include <fcntl.h>
@@ -41,6 +42,8 @@ struct Arguments {
   std::string shaders;
   std::string output;
   std::string cache;
+  // stage_line only: the overrides layer holding the collision asset.
+  std::string overrides;
 };
 
 struct ChildResult {
@@ -234,6 +237,50 @@ void scripted_turn(const Arguments& args) {
   }
 }
 
+// (game_host_options.hpp, her place and the mark line's fields): with
+// --collision and --place at the read's surface-1 spot, the host loads the
+// collision and asks the placing trace, so her object stands kBodyBelowPlace
+// above where the trace from y 37.15 met the ground, the line's own floor
+// distance below that start, and the line carries every field.
+void stage_line(const Arguments& args) {
+  const std::filesystem::path script = std::filesystem::path(args.output) / "stage_line.script";
+  std::ofstream(script, std::ios::binary | std::ios::trunc) << "3 mark ground\n3 end\n";
+  const std::string script_text = script.string();
+  const ChildResult result =
+      run_expecting(args,
+                    {"--cache", args.cache.c_str(), "--overrides", args.overrides.c_str(),
+                     "--asset", "model.pw0.mesh", "--stage", "model.pw0.mesh", "--collision",
+                     "data.data.stable.graphics.bg.01.terrain.st01_a.hit.cpe_hit.collision",
+                     "--place", "236.097,37.15,313.162,5", "--fixed-step", "0.016666666666666666",
+                     "--script", script_text.c_str(), "--shaders", args.shaders.c_str()},
+                    "stage_line", 0);
+  const std::vector<std::string_view> marks = lines_starting_with(result.out, "mark=");
+  require(marks.size() == 1U, "one mark line: " + result.transcript);
+  const std::string line(marks[0]);
+  // The second comma-separated number of a field.
+  const auto second = [&](std::string_view value, std::size_t skip) {
+    for (std::size_t count = 0; count < skip; ++count) {
+      value = value.substr(std::min(value.find(',') + 1, value.size()));
+    }
+    const std::string_view text = value.substr(0, std::min(value.find(','), value.size()));
+    double number = 0.0;
+    const auto parsed = std::from_chars(text.begin(), text.end(), number);
+    require(parsed.ec == std::errc{} && parsed.ptr == text.end(), "a number: " + line);
+    return number;
+  };
+  const double place_y = second(field(line, "place"), 1);
+  const double floor_distance = second(field(line, "floor"), 0);
+  require(std::abs(place_y - (37.15 - floor_distance + bw::game::alicia::kBodyBelowPlace)) <=
+              1.0e-4,
+          "her object kBodyBelowPlace above the ground the trace met: " + line);
+  for (const auto& [key, commas] : {std::pair{"floor", 5}, std::pair{"floor_complex", 5},
+                                    std::pair{"push", 1}, std::pair{"arm", 0}}) {
+    const std::string_view value = field(line, key);
+    require(!value.empty() && std::ranges::count(value, ',') == commas,
+            std::string("the field ") + key + ": " + line);
+  }
+}
+
 // The parse's wiring (game_host_options.hpp, game_host_usage): an unknown
 // option exits 2 with the usage line on stderr.
 void game_host_unknown_option_exits_2(const Arguments& args) {
@@ -259,17 +306,20 @@ constexpr std::array kScenarios{
     Scenario{"game_host_missing_shaders_exits_1", &game_host_missing_shaders_exits_1},
     Scenario{"draws_asset_one_second", &draws_asset_one_second},
     Scenario{"scripted_turn", &scripted_turn},
+    Scenario{"stage_line", &stage_line},
 };
 
-// The scenarios that take the PW0 cache.
-constexpr std::array<std::string_view, 2> kAssetScenarios{"draws_asset_one_second",
-                                                          "scripted_turn"};
+// The scenarios that take a cache: the PW0 cache, or for stage_line the
+// stage cache.
+constexpr std::array<std::string_view, 3> kAssetScenarios{"draws_asset_one_second", "scripted_turn",
+                                                          "stage_line"};
 
 } // namespace
 
 // The harness has matched argv[1] to a scenario before it calls the parse,
-// so the parse reads the scenario's name from it: the asset run and the
-// scripted turn take exactly four arguments with a non-empty cache, every
+// so the parse reads the scenario's name from it: stage_line takes five
+// arguments with a non-empty cache and layer, the asset run and the
+// scripted turn exactly four with a non-empty cache, every
 // other scenario exactly three. Anything else is a usage error (exit 2 and
 // the usage line, harness.hpp).
 int main(int argc, char** argv) {
@@ -279,19 +329,28 @@ int main(int argc, char** argv) {
   return bw::testing::run_scenario(
       argc, argv, kScenarios,
       "<game_host> <metal artifact directory> <output directory>, then for "
-      "draws_asset_one_second and scripted_turn only <PW0 cache>",
+      "draws_asset_one_second and scripted_turn only <PW0 cache>, for stage_line <PW0 cache> "
+      "<collision layer>",
       [scenario](std::span<char* const> rest, Arguments& out) {
+        if (scenario == "stage_line") {
+          if (rest.size() != 5U || std::string_view(rest[3]).empty() ||
+              std::string_view(rest[4]).empty()) {
+            return false;
+          }
+          out = Arguments{rest[0], rest[1], rest[2], rest[3], rest[4]};
+          return true;
+        }
         if (std::ranges::find(kAssetScenarios, scenario) != kAssetScenarios.end()) {
           if (rest.size() != 4U || std::string_view(rest[3]).empty()) {
             return false;
           }
-          out = Arguments{rest[0], rest[1], rest[2], rest[3]};
+          out = Arguments{rest[0], rest[1], rest[2], rest[3], {}};
           return true;
         }
         if (rest.size() != 3U) {
           return false;
         }
-        out = Arguments{rest[0], rest[1], rest[2], {}};
+        out = Arguments{rest[0], rest[1], rest[2], {}, {}};
         return true;
       });
 }

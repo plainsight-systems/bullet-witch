@@ -83,8 +83,14 @@ enum class AssetKind : std::uint8_t {
   Material = 3,
   Skeleton = 4,
   MorphTargets = 5,
+  // 6 to 10 are taken by kinds another branch adds; a kind's number is
+  // fixed once given.
+  Collision = 11,
 };
 [[nodiscard]] constexpr bool is_known_kind(std::uint32_t value) noexcept {
+  if (value == 11U) {
+    return true;
+  }
   return value >= 1U && value <= 5U;
 }
 [[nodiscard]] constexpr std::string_view kind_name(AssetKind kind) noexcept {
@@ -99,6 +105,8 @@ enum class AssetKind : std::uint8_t {
     return "skeleton";
   case AssetKind::MorphTargets:
     return "morph_targets";
+  case AssetKind::Collision:
+    return "collision";
   }
   return "unknown";
 }

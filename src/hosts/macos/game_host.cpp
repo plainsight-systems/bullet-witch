@@ -99,13 +99,21 @@
 #include "host_failure.hpp"
 #include "host_scene.hpp"
 #include "model_scene.hpp"
+#include "stage_scene.hpp"
 
 #include "bw/camera/evaluator.hpp"
 #include "bw/camera/pose.hpp"
+#include "bw/camera/scene_sweep.hpp"
 #include "bw/capture/png.hpp"
 #include "bw/characters/player_controller.hpp"
+#include "bw/content/asset_id.hpp"
+#include "bw/content/collision_payload.hpp"
+#include "bw/content/cooked_asset.hpp"
+#include "bw/content/layers.hpp"
+#include "bw/content/loader.hpp"
 #include "bw/game/characters/alicia/view.hpp"
 #include "bw/game/input/actions.hpp"
+#include "bw/game/physics/stage_collision.hpp"
 #include "bw/hosts/game_host_options.hpp"
 #include "bw/hosts/option_table.hpp"
 #include "bw/input/key_state.hpp"
@@ -113,6 +121,11 @@
 #include "bw/input/player_input.hpp"
 #include "bw/math/matrix/matrix4.hpp"
 #include "bw/math/vector/vector3.hpp"
+#include "bw/memory/allocator.hpp"
+#include "bw/physics/channels.hpp"
+#include "bw/physics/hit.hpp"
+#include "bw/physics/query.hpp"
+#include "bw/physics/scene.hpp"
 #include "bw/platform/input/device_input.hpp"
 #include "bw/platform/input/pad.hpp"
 #include "bw/platform/input/scripted_device.hpp"
@@ -153,6 +166,7 @@
 #include <memory>
 #include <new>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -222,6 +236,10 @@ std::string_view camera_error_name(bw::camera::CameraError error) {
     return "TransitionsFull";
   case bw::camera::CameraError::StackFull:
     return "StackFull";
+  case bw::camera::CameraError::CollisionNodesFull:
+    return "CollisionNodesFull";
+  case bw::camera::CameraError::NoSweepQuery:
+    return "NoSweepQuery";
   }
   return "an unnamed camera error";
 }
@@ -239,6 +257,60 @@ std::string events_text(const bw::input::ActionState& state) {
   add(bw::input::ActionEvent::Fired, "Fired");
   add(bw::input::ActionEvent::Completed, "Completed");
   return text;
+}
+
+// The enumerator's name of a physics failure (bw/physics/scene.hpp).
+std::string_view physics_error_name(bw::physics::PhysicsError error) {
+  switch (error) {
+  case bw::physics::PhysicsError::None:
+    return "None";
+  case bw::physics::PhysicsError::BackendAlreadyStarted:
+    return "BackendAlreadyStarted";
+  case bw::physics::PhysicsError::ProfilesFull:
+    return "ProfilesFull";
+  case bw::physics::PhysicsError::DuplicateProfile:
+    return "DuplicateProfile";
+  case bw::physics::PhysicsError::UnknownProfile:
+    return "UnknownProfile";
+  case bw::physics::PhysicsError::DescriptionsFull:
+    return "DescriptionsFull";
+  case bw::physics::PhysicsError::DescriptionInvalid:
+    return "DescriptionInvalid";
+  case bw::physics::PhysicsError::MeshBuildFailed:
+    return "MeshBuildFailed";
+  case bw::physics::PhysicsError::UnknownDescription:
+    return "UnknownDescription";
+  case bw::physics::PhysicsError::BodiesFull:
+    return "BodiesFull";
+  }
+  return "an unnamed physics error";
+}
+
+// A physics failure for a failure line: its name, the description check's
+// error, mesh and index, and the solver's text when it has one.
+std::string physics_failure_text(const bw::physics::PhysicsFailure& failure) {
+  std::ostringstream text;
+  text << "error " << static_cast<unsigned>(failure.error) << " "
+       << physics_error_name(failure.error);
+  if (failure.error == bw::physics::PhysicsError::DescriptionInvalid) {
+    text << " (check error " << static_cast<unsigned>(failure.description.error) << " mesh "
+         << failure.description.mesh << " index " << failure.description.index << ")";
+  }
+  if (failure.error == bw::physics::PhysicsError::MeshBuildFailed) {
+    text << " (mesh " << failure.description.mesh << ")";
+  }
+  if (!failure.detail.empty()) {
+    text << ": " << failure.detail;
+  }
+  return text.str();
+}
+
+// A hit of the placing trace for the state line (game_host_options.hpp):
+// <distance>,<nx>,<ny>,<nz>,<face>,<surface>.
+std::string hit_text(const bw::physics::Hit& hit) {
+  return shortest_decimal(hit.distance) + ',' + shortest_decimal(hit.surface_normal.x) + ',' +
+         shortest_decimal(hit.surface_normal.y) + ',' + shortest_decimal(hit.surface_normal.z) +
+         ',' + std::to_string(hit.face) + ',' + std::to_string(hit.surface.value);
 }
 
 class Host {
@@ -271,6 +343,16 @@ private:
   // --script: the file read and parsed, `scripted_device script=` printed;
   // false after a failure line.
   bool load_script();
+  // --asset: the physics scene, with --collision the stage piece's bodies
+  // in it, and with --place her place from the placing trace; false after a
+  // failure line.
+  bool set_up_physics();
+  // --collision: the collision asset loaded and decoded and its parts added
+  // to the scene; false after a failure line.
+  bool load_stage_collision();
+  // --place: the placing trace and its complex twin
+  // (game_host_options.hpp, her place); false after a failure line.
+  bool place_her();
   // --asset: the world, the player's input, controller, camera and view;
   // false after a failure line.
   bool set_up_world();
@@ -331,15 +413,35 @@ private:
   // resize did not take.
   bool resized_after_mismatch_{};
 
-  // The world's tick (--asset). The controller and the view observe the
-  // world, the input, the key state and the evaluator, declared before
-  // them so they are destroyed after.
+  // The physics scene (--asset), its backend declared first so the scene
+  // goes before it; with --place the placing trace's hits and her
+  // object's location.
+  std::unique_ptr<bw::physics::Backend> physics_backend_{};
+  std::unique_ptr<bw::physics::Scene> physics_scene_{};
+  bw::math::Vector3f place_{0.0F, bw::game::alicia::kBodyBelowPlace, 0.0F};
+  bw::physics::Hit floor_{};
+  std::optional<bw::physics::Hit> floor_complex_{};
+  // The camera's sweeps over the physics scene, handed to the evaluator
+  // before her rigs load; declared after the scene so it goes first, and
+  // before the evaluator, which observes it, so it goes after it.
+  std::unique_ptr<bw::camera::SceneSweep> sweep_{};
+
+  // The world's tick (--asset). Members go in the reverse of this order,
+  // which is the order the contracts ask on every path, so shut_down
+  // resets none of them: the view before the input, the controller and the
+  // evaluator it was set up with (alicia/view.hpp, contract 3); the world
+  // before the controller it observes as a tick function
+  // (world/tick_function.hpp, contract 3) and the evaluator it observes as
+  // its camera; the controller before the input and key state it reads;
+  // the evaluator before the sweep query it observes (camera/evaluator.hpp,
+  // contract 8); the sweep before the physics scene and the scene before
+  // its backend, declared above (camera/scene_sweep.hpp, contract 2).
   platform::InputScript script_{};
-  std::unique_ptr<bw::world::World> world_{};
   bw::input::KeyState keys_{};
   std::unique_ptr<bw::input::PlayerInput> input_{};
   std::unique_ptr<bw::camera::Evaluator> evaluator_{};
   std::unique_ptr<bw::characters::PlayerController> controller_{};
+  std::unique_ptr<bw::world::World> world_{};
   bw::game::alicia::PlayerView view_{};
   // The pad (without --script), and whether it was connected at the last
   // poll, for the connection line.
@@ -417,12 +519,25 @@ int Host::run() {
       return 1;
     }
   } else {
-    auto asset = std::make_unique<bw::hosts::AssetScene>();
-    bw::hosts::AssetScene& scene = *asset;
-    asset_scene_ = asset.get();
-    scene_ = std::move(asset);
-    if (!bw::hosts::build_asset_scene(*device_, options_, viewport_->format(), scene)) {
+    if (!set_up_physics()) {
       return 1;
+    }
+    if (options_.stage.empty()) {
+      auto asset = std::make_unique<bw::hosts::AssetScene>();
+      bw::hosts::AssetScene& scene = *asset;
+      asset_scene_ = asset.get();
+      scene_ = std::move(asset);
+      if (!bw::hosts::build_asset_scene(*device_, options_, viewport_->format(), scene)) {
+        return 1;
+      }
+    } else {
+      auto stage = std::make_unique<bw::hosts::StageScene>();
+      bw::hosts::StageScene& scene = *stage;
+      asset_scene_ = stage.get();
+      scene_ = std::move(stage);
+      if (!bw::hosts::build_stage_scene(*device_, options_, viewport_->format(), scene)) {
+        return 1;
+      }
     }
     if (!set_up_world()) {
       return 1;
@@ -687,12 +802,105 @@ bool Host::load_script() {
   return true;
 }
 
+bool Host::set_up_physics() {
+  bw::physics::BackendResult backend = bw::physics::Backend::start(bw::memory::general_allocator());
+  if (!backend.ok()) {
+    std::cerr << "game_host: starting the physics backend failed: "
+              << physics_failure_text(backend.failure) << '\n';
+    return false;
+  }
+  physics_backend_ = std::move(backend.backend);
+  physics_scene_ = bw::physics::Scene::create(*physics_backend_, bw::physics::SceneDescription{});
+  if (!options_.collision.empty() && !load_stage_collision()) {
+    return false;
+  }
+  return !options_.placed || place_her();
+}
+
+// The asset is read through the same layers as the models; the scene
+// copies what it keeps, so the asset's bytes go after the parts are added.
+bool Host::load_stage_collision() {
+  const std::optional<bw::content::LayerDirectories> layers =
+      bw::hosts::open_asset_layers(options_);
+  if (!layers.has_value()) {
+    return false;
+  }
+  const bw::content::AssetIdResult id = bw::content::make_asset_id(options_.collision);
+  if (!id.ok()) {
+    std::cerr << "game_host: the collision id " << options_.collision
+              << " does not validate: error " << static_cast<unsigned>(id.error) << '\n';
+    return false;
+  }
+  const bw::content::Loader loader(*layers);
+  const bw::content::LoadResult loaded = loader.load(id.id, bw::content::AssetKind::Collision);
+  if (!loaded.ok()) {
+    std::cerr << "game_host: loading the collision asset failed: "
+              << bw::content::load_failure_text(loaded.failure) << '\n';
+    return false;
+  }
+  bw::content::CollisionPayloadView view;
+  const bw::content::CollisionPayloadFailure decoded =
+      bw::content::decode_collision_payload(loaded.handle.payload(), view);
+  if (!decoded.ok()) {
+    std::cerr << "game_host: the collision asset " << options_.collision
+              << " does not decode: error " << static_cast<unsigned>(decoded.error) << " part "
+              << decoded.part << '\n';
+    return false;
+  }
+  const bw::physics::PhysicsFailure profiles = bw::game::add_stage_profiles(*physics_scene_);
+  if (!profiles.ok()) {
+    std::cerr << "game_host: adding the stage profiles failed: " << physics_failure_text(profiles)
+              << '\n';
+    return false;
+  }
+  const bw::game::StagePieceFailure piece = bw::game::add_stage_piece(*physics_scene_, view);
+  if (!piece.ok()) {
+    std::cerr << "game_host: adding part " << piece.part << " of the collision asset "
+              << options_.collision << " failed: " << physics_failure_text(piece.physics) << '\n';
+    return false;
+  }
+  return true;
+}
+
+// One line trace straight down by the character channel, every response
+// Block, simple collision, with the face and the surface, for the first
+// blocking hit; then the same reading complex collision, for the line only.
+bool Host::place_her() {
+  const bw::math::Vector3f from{options_.place_x, options_.place_y, options_.place_z};
+  const bw::math::Vector3f to{options_.place_x, options_.place_y - options_.place_drop,
+                              options_.place_z};
+  bw::physics::QueryOptions query{};
+  query.complexity = bw::physics::Complexity::Simple;
+  query.return_face = true;
+  query.return_surface = true;
+  const bw::physics::Ask ask = bw::physics::by_channel(bw::physics::kChannelCharacter);
+  std::array<bw::physics::Hit, 1> out{};
+  const bw::physics::QueryResult simple =
+      physics_scene_->trace(from, to, ask, query, bw::physics::QueryMode::Single, out);
+  if (simple.count == 0U) {
+    std::cerr << "game_host: the placing trace from " << shortest_decimal(from.x) << ','
+              << shortest_decimal(from.y) << ',' << shortest_decimal(from.z) << " down "
+              << shortest_decimal(options_.place_drop) << " m met no simple collision\n";
+    return false;
+  }
+  floor_ = out[0];
+  place_ = floor_.location + bw::math::Vector3f{0.0F, bw::game::alicia::kBodyBelowPlace, 0.0F};
+  query.complexity = bw::physics::Complexity::Complex;
+  const bw::physics::QueryResult complex =
+      physics_scene_->trace(from, to, ask, query, bw::physics::QueryMode::Single, out);
+  if (complex.count == 1U) {
+    floor_complex_ = out[0];
+  }
+  return true;
+}
+
 bool Host::set_up_world() {
   world_ = bw::world::World::create(bw::world::WorldDescription{});
-  // Her object stands her place's height above the origin, so her feet
-  // are on it (alicia/view.hpp, contract 1).
+  // Her object stands her place's height above the ground, so her feet
+  // are on it (alicia/view.hpp, contract 1): the origin, or the placing
+  // trace's hit.
   bw::world::Transform place{};
-  place.location = bw::math::Vector3f{0.0F, bw::game::alicia::kBodyBelowPlace, 0.0F};
+  place.location = place_;
   const bw::world::ObjectResult object = world_->create_object(place);
   if (!object.ok()) {
     return fail("the world's object creation", object.error, "");
@@ -704,6 +912,10 @@ bool Host::set_up_world() {
     return fail("loading the game's input", loaded.failure.error, loaded.failure.name);
   }
   evaluator_ = bw::camera::Evaluator::create(bw::camera::EvaluatorDescription{});
+  // Her rigs' CollisionPush nodes ask the host's scene, empty without
+  // --collision (bw/camera/evaluator.hpp, contract 1).
+  sweep_ = std::make_unique<bw::camera::SceneSweep>(*physics_scene_);
+  evaluator_->set_sweep_query(sweep_.get());
   controller_ = std::make_unique<bw::characters::PlayerController>(*world_, *input_, keys_);
   const bw::world::TickFunctionResult registered = world_->register_tick_function(
       "player controller", bw::world::Stage::BeforeSimulation, *controller_);
@@ -887,6 +1099,32 @@ bool Host::finish_tick() {
           first = false;
         }
       }
+      if (options_.placed) {
+        // Her object as the world published it (bw/world/world.hpp,
+        // contract 6: every object is published).
+        const bw::world::PublishedObject* her = nullptr;
+        for (const bw::world::PublishedObject& published_object : published.objects) {
+          if (published_object.id == object_) {
+            her = &published_object;
+          }
+        }
+        if (her == nullptr) {
+          std::cerr << "game_host: the world's publication of tick " << tick_
+                    << " holds no transform of her object\n";
+          return false;
+        }
+        const bw::math::Vector3f& object = her->transform.location;
+        line << " place=" << shortest_decimal(object.x) << ',' << shortest_decimal(object.y) << ','
+             << shortest_decimal(object.z) << " floor=" << hit_text(floor_) << " floor_complex="
+             << (floor_complex_.has_value() ? hit_text(*floor_complex_) : "none") << " push=";
+        const bw::camera::Evaluation& evaluation = evaluator_->evaluation();
+        for (std::uint32_t index = 0; index < evaluation.push_factor_count; ++index) {
+          line << (index == 0U ? "" : ",") << shortest_decimal(evaluation.push_factors[index]);
+        }
+        const bw::math::Vector3f pivot =
+            object + bw::math::Vector3f{0.0F, bw::game::alicia::kPivotHeight, 0.0F};
+        line << " arm=" << shortest_decimal((pose.location - pivot).length());
+      }
       if (!dump.empty()) {
         line << " dump=" << dump.string();
       }
@@ -1000,6 +1238,8 @@ void Host::shut_down() {
   graph_.reset();
   asset_scene_ = nullptr;
   scene_.reset();
+  // The world's tick and the physics scene go with the host, in the order
+  // of their declarations.
   staging_.reset();
   fence_.reset();
   viewport_.reset();
