@@ -2,6 +2,7 @@
 
 #include "bw/animation/skeleton_asset.hpp"
 #include "bw/content/asset_id.hpp"
+#include "bw/content/collision_payload.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/install.hpp"
 #include "bw/content/layers.hpp"
@@ -12,6 +13,7 @@
 #include "bw/content_converter/clusters.hpp"
 #include "bw/content_converter/control_point_reader.hpp"
 #include "bw/content_converter/cpr_container.hpp"
+#include "bw/content_converter/hit_reader.hpp"
 #include "bw/content_converter/material_mapping.hpp"
 #include "bw/content_converter/mesh_reader.hpp"
 #include "bw/content_converter/rat_index.hpp"
@@ -406,6 +408,31 @@ std::string_view name_of(EncodeError e) noexcept {
                                                           "UberLevelOutOfRange"};
   return enum_name(e, kNames);
 }
+std::string_view name_of(HitReadError e) noexcept {
+  static constexpr std::array<std::string_view, 7> kNames{"None",
+                                                          "NoHitRecord",
+                                                          "RecordTruncated",
+                                                          "ShapeOutOfBounds",
+                                                          "VertexLayoutUnread",
+                                                          "IndexOutOfRange",
+                                                          "NameInvalid"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(CollisionBuildError e) noexcept {
+  static constexpr std::array<std::string_view, 2> kNames{"None", "NoQueriedShape"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(content::CollisionPayloadError e) noexcept {
+  static constexpr std::array<std::string_view, 8> kNames{"None",
+                                                          "PayloadMisaligned",
+                                                          "HeaderTruncated",
+                                                          "SectionMisaligned",
+                                                          "SectionOutOfBounds",
+                                                          "PartCountInvalid",
+                                                          "RangeOutOfBounds",
+                                                          "FieldInvalid"};
+  return enum_name(e, kNames);
+}
 
 std::string tag_text(const Tag& tag) {
   static constexpr std::string_view kHex = "0123456789abcdef";
@@ -563,6 +590,37 @@ std::optional<std::string_view> chara_directory(std::string_view container,
   return container.substr(first, container.size() - ending.size() - first);
 }
 
+// A stage piece's hit container: ".../graphics/bg/<stage>/terrain/<piece>/hit/cpe_hit.cpr"
+// (conversion.hpp, Collision). The hit containers of objects (graphics/bgobj)
+// and characters (graphics/chara) stay Other and count as skipped by kind.
+bool is_terrain_hit_container(std::string_view container) {
+  constexpr std::array<std::string_view, 7> kShape{"graphics", "bg",  {},           "terrain",
+                                                   {},         "hit", "cpe_hit.cpr"};
+  std::array<std::string_view, kShape.size()> tail{};
+  std::string_view rest = container;
+  for (std::size_t from_end = 0; from_end < kShape.size(); ++from_end) {
+    const std::size_t slash = rest.rfind('/');
+    const bool first = from_end + 1U == kShape.size();
+    if (slash == std::string_view::npos) {
+      // A path that is exactly the pattern has nothing before its first
+      // component.
+      if (!first) {
+        return false;
+      }
+      tail[0] = rest;
+      break;
+    }
+    tail[kShape.size() - 1U - from_end] = rest.substr(slash + 1U);
+    rest = rest.substr(0, slash);
+  }
+  for (std::size_t index = 0; index < kShape.size(); ++index) {
+    if (tail[index].empty() || (!kShape[index].empty() && tail[index] != kShape[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 JobKind kind_by_name(std::string_view container) {
   if (chara_directory(container, kMotionCompressEnd) ||
       chara_directory(container, kMotionNocompressEnd)) {
@@ -584,6 +642,9 @@ JobKind kind_by_name(std::string_view container) {
   if ((tail.directory == "shared_texture" || tail.directory == "cubemap") &&
       tail.file.ends_with(".cpr") && tail.file.size() > 4U) {
     return JobKind::Textures;
+  }
+  if (is_terrain_hit_container(container)) {
+    return JobKind::Collision;
   }
   return JobKind::Other;
 }
@@ -665,6 +726,9 @@ struct IndexedContainer {
   // A read or parse failure; empty when the container indexed.
   std::string error{};
   std::string mesh_id{};
+  // A Collision job's asset id, entered in the id collision check like a
+  // mesh id (conversion.hpp, Ids: the first container keeps an id).
+  std::string collision_id{};
   // Set when an earlier container holds mesh_id: the reason every asset of
   // this model fails with.
   std::string collision{};
@@ -735,6 +799,13 @@ IndexedContainer index_container(const fs::path& install, const ConversionJob& j
       continue;
     }
     out.textures.push_back({static_cast<std::uint32_t>(r), std::string(id.id.view())});
+  }
+  if (out.kind == JobKind::Collision) {
+    const content::AssetIdResult id =
+        content::asset_id_from_container_record(job.container, "collision");
+    if (id.ok()) {
+      out.collision_id = std::string(id.id.view());
+    }
   }
   if (out.kind == JobKind::Model) {
     const CprRecord* call = mesh_create_call(container);
@@ -2432,6 +2503,78 @@ void run_clip_set(const JobContext& context, const content::AssetId& id, std::st
        });
 }
 
+// A stage piece's hit container (conversion.hpp, Collision): its two records
+// read, the collision data built and written as one asset of kind
+// Collision. The shapes the build leaves out are counted under one label a
+// class whether the asset is written or skipped unchanged, so an unchanged
+// rerun reports the same counts.
+void run_collision_job(const JobContext& context, const ConversionJob& job,
+                       const IndexedContainer& index, const CprContainer& container,
+                       JobResult& result) {
+  const content::AssetIdResult id =
+      content::asset_id_from_container_record(job.container, "collision");
+  if (!id.ok()) {
+    result.failed.push_back({job.container, "collision id: " + std::string(name_of(id.error))});
+    return;
+  }
+  if (!wanted(id.id.view(), *context.options)) {
+    return;
+  }
+  if (!index.collision.empty()) {
+    result.failed.push_back({std::string(id.id.view()), index.collision});
+    return;
+  }
+  HitRecord chit;
+  HitRecord ehit;
+  const HitReadFailure read = read_hit_container(container, chit, ehit);
+  if (!read.ok()) {
+    result.failed.push_back(
+        {std::string(id.id.view()), "hit read: " + std::string(name_of(read.error)) + " record " +
+                                        decimal(read.record) + " shape " + decimal(read.shape)});
+    return;
+  }
+  CollisionAssetData data;
+  SkippedShapes skipped;
+  const CollisionBuildError built = build_collision(chit, ehit, data, skipped);
+  result.unmapped["collision_skipped.region"] += skipped.region;
+  result.unmapped["collision_skipped.other_set"] += skipped.other_set;
+  if (built != CollisionBuildError::None) {
+    result.failed.push_back(
+        {std::string(id.id.view()), "collision build: " + std::string(name_of(built))});
+    return;
+  }
+  InputHasher hasher(content::AssetKind::Collision, id.id.view());
+  hasher.add_text("collision-conversion " + decimal(kCollisionConversionRevision));
+  // For each record in order: one byte saying whether it is there, then
+  // its bytes when it is, so a record moved from one name to the other
+  // changes the hash.
+  for (const std::string_view name : {std::string_view("chit.bin"), std::string_view("ehit.bin")}) {
+    const CprRecord* found = nullptr;
+    for (const CprRecord& record : container.records()) {
+      if (record.tag == RecordTag::User && lower_ascii(record.short_name) == name) {
+        found = &record;
+        break;
+      }
+    }
+    const std::array<std::byte, 1> present{
+        std::byte{found != nullptr ? std::uint8_t{1} : std::uint8_t{0}}};
+    hasher.add(present);
+    if (found != nullptr) {
+      hasher.add(found->payload);
+    }
+  }
+  emit(context, result, content::AssetKind::Collision, id.id, hasher.finish(),
+       [&](std::string& failure) {
+         content::CollisionPayloadFailure encoded{};
+         std::vector<std::byte> payload = encode_collision_payload(data, encoded);
+         if (!encoded.ok()) {
+           failure = "collision payload: " + std::string(name_of(encoded.error)) + " part " +
+                     decimal(encoded.part);
+         }
+         return payload;
+       });
+}
+
 // The path of the description before `description`, in path order, whose
 // `character` line gives `name`; no value when none does.
 std::optional<std::string_view>
@@ -2531,6 +2674,9 @@ JobResult run_job(const JobContext& context, const ConversionJob& job,
     return result;
   }
   switch (index.kind) {
+  case JobKind::Collision:
+    run_collision_job(context, job, index, container, result);
+    break;
   case JobKind::Model:
     run_model_job(context, job, index, container, result);
     break;
@@ -2766,6 +2912,12 @@ ConvertResult run_conversion(const ConvertOptions& options,
     report.failed.insert(report.failed.end(), entry.failed.begin(), entry.failed.end());
     for (std::size_t t = 0; t < entry.texture_names.size(); ++t) {
       names.push_back({entry.texture_names[t], jobs[i].container, entry.texture_name_records[t]});
+    }
+    if (!entry.collision_id.empty()) {
+      const auto [it, inserted] = owners.emplace(entry.collision_id, i);
+      if (!inserted) {
+        entry.collision = "id collides with " + jobs[it->second].container;
+      }
     }
     if (!entry.mesh_id.empty()) {
       const auto [it, inserted] = owners.emplace(entry.mesh_id, i);

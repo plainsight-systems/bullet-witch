@@ -196,6 +196,8 @@ add_subdirectory(unit/animation)
 add_subdirectory(unit/cloth)
 add_subdirectory(unit/rendering/rhi)
 add_subdirectory(unit/platform/window)
+add_subdirectory(unit/platform/input)
+add_subdirectory(unit/platform/os/macos)
 # Content: the module's pure contracts (unit) and its file system paths over
 # temporary trees and the player's install (integration). BW_GAME_DATA is the
 # install root, given on the configure command line and never written into a
@@ -206,6 +208,10 @@ set(BW_GAME_DATA "" CACHE PATH
 # (integration/tools/content_converter); the scenarios that read converted
 # PW0 assets require the fixture and are given this path.
 set(BW_PW0_TEST_CACHE "${CMAKE_BINARY_DIR}/tests/pw0_cache")
+# The st01_a collision asset the fixture st01_a_collision converts once
+# (integration/tools/content_converter/collision), read by the game's and
+# the host's scenarios.
+set(BW_ST01A_COLLISION_CACHE "${CMAKE_BINARY_DIR}/tests/st01a_collision")
 # A PNG the character viewer dumped of the PW0 asset at 320 by 180 points
 # at an earlier run of this path, given on the configure command line and
 # never written into a tracked file; empty registers the image comparison
@@ -277,3 +283,25 @@ add_executable(named_thread_dispatch_tests integration/tasks/named_thread_dispat
 target_link_libraries(named_thread_dispatch_tests PRIVATE bw_test_harness bw_allocator bw_tasks_headers Threads::Threads)
 add_test(NAME integration.named_thread_dispatch COMMAND named_thread_dispatch_tests named_thread_dispatch)
 set_tests_properties(integration.named_thread_dispatch PROPERTIES TIMEOUT 60)
+
+# The world, input, camera, characters and game modules: their pure
+# contracts (unit) and their composition with no window (integration).
+add_subdirectory(unit/world)
+add_subdirectory(unit/input)
+add_subdirectory(unit/camera)
+add_subdirectory(unit/characters)
+add_subdirectory(unit/game)
+add_subdirectory(integration/game)
+# Physics: its pure parts (unit) and the scene through the solver library
+# (integration).
+add_subdirectory(unit/physics)
+add_subdirectory(integration/physics)
+# The hit reader and the collision payload's writer (unit), and the st01_a
+# collision asset converted once by its fixture (integration).
+add_subdirectory(unit/tools/content_converter/hit)
+add_subdirectory(integration/tools/content_converter/collision)
+# The camera's sweep over a physics scene (integration).
+add_subdirectory(integration/camera)
+# The stage piece's collision with the game's profiles and her rigs
+# (integration), on the asset the st01_a_collision fixture converts.
+add_subdirectory(integration/game/stage)

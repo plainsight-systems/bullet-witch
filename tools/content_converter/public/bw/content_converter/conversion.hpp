@@ -415,6 +415,22 @@
 //   caller parses it. Deterministic but for the time line.
 //   Determinism: two runs over the same install produce byte-identical
 //   caches, record included.
+//   Collision: one job per stage piece's hit container,
+//   `graphics/bg/<stage>/terrain/<piece>/hit/cpe_hit.cpr`, decided by
+//   plan_conversion from the path alone. The job reads the container's
+//   `chit.bin` and `ehit.bin` records, builds the collision data and
+//   writes one asset of kind Collision (hit_reader.hpp, contracts 2, 5
+//   and 6). Its id is the container-record id of the container's path
+//   with the record name `collision`
+//   (content asset_id.hpp, asset_id_from_container_record). Its input
+//   hash is over the format version, the kind, the id, the text
+//   "collision-conversion <kCollisionConversionRevision>", then for
+//   `chit.bin` and for `ehit.bin`, in that order, one byte saying whether
+//   the record is there and its bytes when it is. A read, build or encode failure fails the asset
+//   with the error's name and its shape or part. The shapes the build leaves out are counted in the
+//   report under one label per class, on a build failure too. Hit containers of objects and
+//   characters are counted as skipped by kind: their `phit.bin` records are the bodies of props and
+//   characters, which nothing reads until those have bodies.
 //
 // Core guidelines read: CP.3 and CP.31 (jobs share nothing writable and
 // carry their results by value), CP.23 (workers are joined before the
@@ -436,6 +452,8 @@ enum class JobKind : std::uint8_t {
   // One authored description; `container` is its path under the authored
   // directory.
   Authored,
+  // A stage piece's hit container.
+  Collision,
 };
 
 struct ConversionJob {
@@ -514,6 +532,9 @@ inline constexpr std::uint32_t kClipConversionRevision = 3;
 // 6: the grammar gains `group`, and a rig's layer records carry a group.
 // 7: `garment` starts a block: its gravity, damping and world damping.
 inline constexpr std::uint32_t kAuthoredConversionRevision = 7;
+// Numbers the collision rules of hit_reader.hpp the same way: it is in
+// every collision asset's input hash.
+inline constexpr std::uint32_t kCollisionConversionRevision = 1;
 
 enum class TangentHandednessError : std::uint8_t {
   None,

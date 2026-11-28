@@ -70,7 +70,7 @@
 namespace bw::content {
 
 inline constexpr std::array<char, 4> kCookedMagic{'B', 'W', 'C', 'K'};
-inline constexpr std::uint32_t kCookedFormatVersion = 9;
+inline constexpr std::uint32_t kCookedFormatVersion = 10;
 inline constexpr std::size_t kCookedHeaderBytes = 104;
 inline constexpr std::size_t kCookedPayloadAlignment = 16;
 inline constexpr std::size_t kHashBytes = 32;
@@ -88,9 +88,10 @@ enum class AssetKind : std::uint8_t {
   Rig = 8,
   Cloth = 9,
   Bodies = 10,
+  Collision = 11,
 };
 [[nodiscard]] constexpr bool is_known_kind(std::uint32_t value) noexcept {
-  return value >= 1U && value <= 10U;
+  return value >= 1U && value <= 11U;
 }
 [[nodiscard]] constexpr std::string_view kind_name(AssetKind kind) noexcept {
   switch (kind) {
@@ -114,6 +115,8 @@ enum class AssetKind : std::uint8_t {
     return "cloth";
   case AssetKind::Bodies:
     return "bodies";
+  case AssetKind::Collision:
+    return "collision";
   }
   return "unknown";
 }
