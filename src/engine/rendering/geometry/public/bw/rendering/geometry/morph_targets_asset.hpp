@@ -10,21 +10,34 @@
 
 // Responsibility: the morph target payload of a cooked asset and its reader
 // (docs/architecture/content.md, "Identity": `model.pw0.mesh.shapes.<n>`
-// is its own asset). A set of named position deltas over one mesh group's
-// vertices: four IEEE half-floats per vertex per target, x y z and a w of
-// 1.0. The animation system's shape clips weight the targets by name; the
-// renderer that applies them reads the deltas in this layout.
+// is its own asset). A set of named shapes over one mesh group's vertices:
+// per vertex per target a position delta and a normal delta, each four
+// IEEE half-floats, x y z and a fourth of 1.0 for the position and 0.0 for
+// the normal (docs/architecture/content.md, "Asset kinds", Morph set).
+// Animation's weight tracks weight the targets by name; the geometry
+// feed's shape dispatch reads the deltas in this layout
+// (bw/rendering/geometry/deformation_shaders.hpp, ShapeDispatch).
+// The normal delta of a vertex is the normal computed from the shaped
+// positions less the normal computed from the rest positions, both by one
+// function over the same faces; the writer establishes it
+// (bw/content_converter/conversion.hpp) and decode does not read it.
+// Source: Unreal Engine, f45729c0b6f0,
+// Engine/Source/Developer/SkeletalMeshUtilitiesCommon/Private/LODUtilities.cpp:3118-3158
+// Omitted: the vertex-instance normal delta attribute of
+// LODUtilities.cpp:2962-2970, 3128-3142; the original stores positions
+// alone, so there is no authored delta to take.
 //
 // Layout, little-endian, read by copy: MorphTargetsPayloadHeader at 0;
 // target records at targets_offset; the delta block at deltas_offset,
-// target-major then vertex-minor, 8 bytes per vertex; the string table at
+// target-major then vertex-minor, kMorphDeltaBytes per vertex, the
+// position delta then the normal delta; the string table at
 // strings_offset. Offsets are multiples of 16 from the payload start.
 //
 // Contract (decode refuses a payload that breaks a rule below and names a
 // broken rule; with several broken, which one is named is not promised):
 //   1. The header fits; sections are 16-aligned and within the payload.
 //   2. vertex_count and target_count are at least 1; the delta block,
-//      target_count * vertex_count * 8 bytes from deltas_offset, ends at or
+//      target_count * vertex_count * kMorphDeltaBytes bytes from deltas_offset, ends at or
 //      before strings_offset (DeltaSizeMismatch otherwise). No size is
 //      stored for it.
 //   3. Every target name is a non-empty slice of the string table; names
@@ -43,7 +56,7 @@ namespace bw::geometry {
 
 static_assert(std::endian::native == std::endian::little);
 
-inline constexpr std::uint32_t kMorphDeltaBytes = 8;
+inline constexpr std::uint32_t kMorphDeltaBytes = 16;
 
 struct MorphTargetsPayloadHeader {
   std::uint32_t group{};

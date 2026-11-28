@@ -93,8 +93,14 @@
 // window Escape does); a Dump command asks for that frame to be dumped to
 // its file, beside and independent of --dump's request. A command is
 // consumed when its frame is drawn; a frame that is not drawn keeps it,
-// already applied, for the next frame drawn. After the last command's frame
-// is drawn (and its dump written) the run ends as a close does. A script
+// already applied, for the next frame drawn. An Export command (script.hpp,
+// contract 6) asks for that frame's geometry: when the current scene has a
+// geometry feed, its copy buffer, which the declaration imported, is marked
+// for readback into a staging buffer of its size with a fence of its own,
+// beside and independent of the dump's; after that frame's end_frame the
+// staging buffer is locked on the fence and export.cpp writes the files
+// from the bytes and the scene. After the last command's frame is drawn
+// (and its dump and export written) the run ends as a close does. A script
 // with no commands ends the run after the first frame drawn.
 //
 // Exit codes, failure lines and window events as game_host's: 0 when the
@@ -106,12 +112,17 @@
 // starts "character_viewer: ". Named failures include, beyond game_host's,
 // a post chain pass that recorded less than it declared, a dump whose
 // staging lock fails, whose rows or PNG cannot be made, or
-// whose file cannot be opened or written (with the OS's error text). No
+// whose file cannot be opened or written (with the OS's error text), and
+// an export whose readback, directory or file fails (contract 6's line). No
 // failure falls back: every failure ends the run.
 //
 // One thread, the process main thread, owns the window, the viewport and
 // the submission (window.hpp, Threads; device.hpp, Viewports).
+#include "bw/animation/layers.hpp"
+#include "bw/animation/player.hpp"
 #include "bw/capture/png.hpp"
+#include "export.hpp"
+
 #include "bw/character_viewer/script.hpp"
 #include "bw/character_viewer/viewer_options.hpp"
 #include "bw/content/asset_id.hpp"
@@ -145,6 +156,7 @@
 #include "bw/rendering/scene/orbit.hpp"
 #include "bw/rendering/scene/view.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cerrno>
@@ -243,7 +255,7 @@ std::optional<bw::content::LayerDirectories> open_layers(const ViewerOptions& op
 
 class Host {
 public:
-  // `script` is --script's commands in file order; empty without it.
+  // `script` is --script's commands in file order, empty without it.
   Host(ViewerOptions options, std::vector<ScriptCommand> script)
       : options_(std::move(options)), script_(std::move(script)) {}
 
@@ -275,6 +287,13 @@ private:
   int run_frames();
   // The next script command, applied once (script.hpp, contract 3).
   EventOutcome apply_script_command();
+  // The animation commands from the next one on, each applied in order
+  // with no frame (script.hpp, contract 3); Failed after the failure line
+  // of contract 3a.
+  EventOutcome apply_animation_commands();
+  EventOutcome apply_animation_command(const ScriptCommand& command);
+  // The failure line of an animation command the model cannot take.
+  EventOutcome animation_failed(const ScriptCommand& command, std::string_view error);
   FrameOutcome draw_frame();
   bool record_frame(rhi::Texture& back_buffer, rhi::Extent2 size);
   // The staging buffer for the back buffer's layout, made when absent or of
@@ -285,6 +304,15 @@ private:
   bool write_dump();
   // The PNG to `file` and its stdout line; false after a failure line.
   bool write_dump_file(const std::filesystem::path& file);
+  // Contract 6: the copy buffer's readback marked on the frame being
+  // recorded, its staging buffer made when absent or of another size and
+  // its fence made when absent and reset; false after a failure line.
+  bool prepare_export();
+  // The frame's readback locked and the export's files written, with its
+  // stdout line; false after a failure line.
+  bool write_export();
+  // The failure line of an export step.
+  bool export_failed(std::string_view step, std::string_view detail);
   FrameOutcome resize_after_mismatch();
 
   ViewerOptions options_;
@@ -293,6 +321,15 @@ private:
   std::vector<ScriptCommand> script_{};
   std::size_t next_command_{};
   bool command_applied_{};
+  // The frames the applied Tick command has still to draw.
+  std::uint32_t tick_left_{};
+  // The current asset's animation ticked for the frame being made and not
+  // yet drawn: a frame that is not drawn is not ticked again
+  // (script.hpp, contract 3a).
+  bool ticked_{};
+  // The loader the scenes were built from, which their sources load
+  // through (model_scene.hpp, contract 1b).
+  std::optional<bw::content::Loader> loader_{};
   bw::platform::macos::PlatformTime time_{};
   std::unique_ptr<platform::Window> window_{};
   std::unique_ptr<rhi::Device> device_{};
@@ -337,9 +374,21 @@ private:
   std::filesystem::path script_dump_{};
   bool dump_requested_{};
   bool dump_in_frame_{};
+  // The frame being drawn is an export's, and it carries the copy buffer's
+  // readback (contract 6).
+  bool export_in_frame_{};
+  bool export_reads_back_{};
   // A left drag (turn) and a right drag (pan) in progress.
   bool dragging_{};
   bool panning_{};
+  // A script's export asked for and not yet written (empty when none) and
+  // its script line; the export's fence and staging buffer, made at the
+  // first export of a model with a feed; the bytes read back.
+  std::filesystem::path export_dir_{};
+  std::size_t export_line_{};
+  rhi::Ref<rhi::GpuFence> export_fence_{};
+  rhi::Ref<rhi::StagingBuffer> export_staging_{};
+  std::vector<std::byte> export_copy_{};
   // The packed rows and the file, kept across dumps.
   std::vector<std::byte> rgba_{};
   std::vector<std::byte> png_{};
@@ -408,7 +457,8 @@ bool Host::build_scenes() {
   if (!layers.has_value()) {
     return false;
   }
-  const bw::content::Loader loader(*layers);
+  loader_.emplace(*layers);
+  const bw::content::Loader& loader = *loader_;
   scenes_.reserve(options_.assets.size());
   for (const std::string& asset : options_.assets) {
     const bw::content::AssetIdResult id = bw::content::make_asset_id(asset);
@@ -628,6 +678,9 @@ int Host::run_frames() {
     if (close) {
       break;
     }
+    if (apply_animation_commands() == EventOutcome::Failed) {
+      return 1;
+    }
     const EventOutcome command = apply_script_command();
     if (command == EventOutcome::Failed) {
       return 1;
@@ -641,9 +694,18 @@ int Host::run_frames() {
       return 1;
     }
     if (frame == FrameOutcome::Drawn && !options_.script.empty()) {
-      if (command_applied_) {
+      // A Tick command is consumed when its last frame is drawn.
+      if (command_applied_ && tick_left_ > 0U) {
+        --tick_left_;
+      }
+      if (command_applied_ && tick_left_ == 0U) {
         command_applied_ = false;
         ++next_command_;
+      }
+      // Animation commands after the last frame-taking one take no frame:
+      // they are applied, and the run ends.
+      if (!command_applied_ && apply_animation_commands() == EventOutcome::Failed) {
+        return 1;
       }
       if (next_command_ == script_.size()) {
         break;
@@ -670,7 +732,242 @@ Host::EventOutcome Host::apply_script_command() {
     script_dump_ = command.file;
     return EventOutcome::Continue;
   }
+  if (command.kind == ScriptCommandKind::Tick) {
+    tick_left_ = command.count;
+    return EventOutcome::Continue;
+  }
+  if (command.kind == ScriptCommandKind::Export) {
+    export_dir_ = command.file;
+    export_line_ = command.line;
+    return EventOutcome::Continue;
+  }
   return handle(command.event);
+}
+
+namespace {
+
+bool takes_frame(ScriptCommandKind kind) {
+  return kind == ScriptCommandKind::Event || kind == ScriptCommandKind::Dump ||
+         kind == ScriptCommandKind::Tick || kind == ScriptCommandKind::Export;
+}
+
+const char* request_error_name(bw::animation::RequestError error) {
+  using bw::animation::RequestError;
+  switch (error) {
+  case RequestError::None:
+    return "None";
+  case RequestError::LayerUnknown:
+    return "LayerUnknown";
+  case RequestError::SourceUnknown:
+    return "SourceUnknown";
+  case RequestError::NoBoneTrack:
+    return "NoBoneTrack";
+  case RequestError::StartPastEnd:
+    return "StartPastEnd";
+  case RequestError::StartNeedsSource:
+    return "StartNeedsSource";
+  case RequestError::StopOfBase:
+    return "StopOfBase";
+  case RequestError::RateNeedsSource:
+    return "RateNeedsSource";
+  case RequestError::CoordinateNeedsSet:
+    return "CoordinateNeedsSet";
+  case RequestError::ControlUnknown:
+    return "ControlUnknown";
+  case RequestError::ValueInvalid:
+    return "ValueInvalid";
+  }
+  return "unknown";
+}
+
+// The scene's error by name, for a refused show, hide or gust.
+const char* scene_error_name(rendering::ModelSceneError error) {
+  switch (error) {
+  case rendering::ModelSceneError::NumberInvalid:
+    return "NumberInvalid";
+  case rendering::ModelSceneError::GustRefused:
+    return "GustRefused";
+  case rendering::ModelSceneError::NoPlayer:
+    return "NoPlayer";
+  default:
+    return "SceneFailed";
+  }
+}
+
+const char* command_name(ScriptCommandKind kind) {
+  switch (kind) {
+  case ScriptCommandKind::Play:
+    return "play";
+  case ScriptCommandKind::Stop:
+    return "stop";
+  case ScriptCommandKind::Rate:
+    return "rate";
+  case ScriptCommandKind::Coordinate:
+    return "coordinate";
+  case ScriptCommandKind::Aim:
+    return "aim";
+  case ScriptCommandKind::Gust:
+    return "gust";
+  case ScriptCommandKind::Teleport:
+    return "teleport";
+  case ScriptCommandKind::Show:
+    return "show";
+  case ScriptCommandKind::Hide:
+    return "hide";
+  case ScriptCommandKind::Export:
+    return "export";
+  case ScriptCommandKind::Event:
+  case ScriptCommandKind::Dump:
+  case ScriptCommandKind::Tick:
+    break;
+  }
+  return "command";
+}
+
+} // namespace
+
+Host::EventOutcome Host::apply_animation_commands() {
+  while (!command_applied_ && next_command_ < script_.size() &&
+         !takes_frame(script_[next_command_].kind)) {
+    if (apply_animation_command(script_[next_command_]) == EventOutcome::Failed) {
+      return EventOutcome::Failed;
+    }
+    ++next_command_;
+  }
+  return EventOutcome::Continue;
+}
+
+Host::EventOutcome Host::animation_failed(const ScriptCommand& command, std::string_view error) {
+  std::cerr << "character_viewer: script " << options_.script.string() << " line " << command.line
+            << ": " << command_name(command.kind) << ": " << error << '\n';
+  return EventOutcome::Failed;
+}
+
+// Contract 3a: a request on the current asset's player, or a show or hide
+// on its scene, which needs no player.
+Host::EventOutcome Host::apply_animation_command(const ScriptCommand& command) {
+  rendering::ModelScene& model = *scenes_[current_];
+  if (command.kind == ScriptCommandKind::Show || command.kind == ScriptCommandKind::Hide) {
+    const rendering::ModelSceneFailure shown =
+        rendering::show_model_draws(model, command.count, command.kind == ScriptCommandKind::Show);
+    if (!shown.ok()) {
+      return animation_failed(
+          command, std::string(scene_error_name(shown.error)) + ": " +
+                       rendering::model_scene_failure_text(shown, options_.assets[current_]));
+    }
+    return EventOutcome::Continue;
+  }
+  if (!model.has_player) {
+    return animation_failed(command,
+                            "NoPlayer: the asset " + options_.assets[current_] + " has no player");
+  }
+  const auto layer_of = [&model](const std::string& name) {
+    return model.bound_rig.view.find_layer(name);
+  };
+  const auto curve_of = [](bool linear) {
+    return linear ? bw::animation::FadeCurve::Linear : bw::animation::FadeCurve::Smoothstep;
+  };
+  bw::animation::RequestError error = bw::animation::RequestError::None;
+  switch (command.kind) {
+  case ScriptCommandKind::Play: {
+    const std::optional<std::uint32_t> layer = layer_of(command.name);
+    if (!layer.has_value()) {
+      return animation_failed(command, "LayerUnknown: the rig names no layer " + command.name);
+    }
+    const bw::content::AssetIdResult id = bw::content::make_asset_id(command.source);
+    if (!id.ok()) {
+      return animation_failed(command, "InvalidSource: " + command.source);
+    }
+    // The loader is made with the scenes, before any command runs.
+    if (!loader_.has_value()) {
+      return animation_failed(command, "SourceFailed: no content loader");
+    }
+    bw::animation::SourceId source{};
+    const rendering::ModelSceneFailure given =
+        rendering::model_scene_source(model, *loader_, id.id, source);
+    if (!given.ok()) {
+      return animation_failed(command, "SourceFailed: " + rendering::model_scene_failure_text(
+                                                              given, options_.assets[current_]));
+    }
+    bw::animation::PlayRequest play{};
+    play.layer = *layer;
+    play.source = source;
+    play.start.kind = command.start == bw::character_viewer::ScriptStart::Time
+                          ? bw::animation::StartKind::Time
+                      : command.start == bw::character_viewer::ScriptStart::Phase
+                          ? bw::animation::StartKind::Phase
+                          : bw::animation::StartKind::LayerPhase;
+    play.start.value = command.start_value;
+    play.looping = command.loop;
+    play.blend_seconds = command.blend_seconds;
+    play.curve = curve_of(command.linear);
+    play.rate = command.value;
+    play.blend_out_seconds = command.blend_out_seconds;
+    play.hold = command.hold;
+    error = model.player.request(play).error;
+    break;
+  }
+  case ScriptCommandKind::Stop: {
+    const std::optional<std::uint32_t> layer = layer_of(command.name);
+    if (!layer.has_value()) {
+      return animation_failed(command, "LayerUnknown: the rig names no layer " + command.name);
+    }
+    error = model.player.request(
+        bw::animation::StopRequest{*layer, command.blend_seconds, curve_of(command.linear)});
+    break;
+  }
+  case ScriptCommandKind::Rate:
+  case ScriptCommandKind::Coordinate: {
+    const std::optional<std::uint32_t> layer = layer_of(command.name);
+    if (!layer.has_value()) {
+      return animation_failed(command, "LayerUnknown: the rig names no layer " + command.name);
+    }
+    error = command.kind == ScriptCommandKind::Rate
+                ? model.player.request(bw::animation::RateRequest{*layer, command.value})
+                : model.player.request(bw::animation::CoordinateRequest{*layer, command.value});
+    break;
+  }
+  case ScriptCommandKind::Aim: {
+    const std::optional<std::uint32_t> aim = model.bound_rig.view.find_aim(command.name);
+    if (!aim.has_value()) {
+      return animation_failed(command, "ControlUnknown: the rig names no aim " + command.name);
+    }
+    std::optional<bw::animation::AimPoint> point;
+    if (command.has_point) {
+      point = bw::animation::AimPoint{command.vector, bw::animation::AimSpace::World};
+    }
+    error = model.player.set_aim(*aim, point);
+    break;
+  }
+  case ScriptCommandKind::Gust: {
+    // Through the scene, so the cloth takes the gust with every chain
+    // (model_scene.hpp, contract 1d).
+    const rendering::ModelSceneFailure gusted =
+        rendering::gust_model_scene(model, command.vector, command.strength, command.seconds);
+    if (!gusted.ok()) {
+      return animation_failed(
+          command, std::string(scene_error_name(gusted.error)) + ": " +
+                       rendering::model_scene_failure_text(gusted, options_.assets[current_]));
+    }
+    break;
+  }
+  case ScriptCommandKind::Teleport:
+    // The chains restart and the cloth resets at its next step.
+    rendering::restart_model_scene(model);
+    break;
+  case ScriptCommandKind::Show:
+  case ScriptCommandKind::Hide:
+  case ScriptCommandKind::Event:
+  case ScriptCommandKind::Dump:
+  case ScriptCommandKind::Tick:
+  case ScriptCommandKind::Export:
+    break;
+  }
+  if (error != bw::animation::RequestError::None) {
+    return animation_failed(command, std::string(request_error_name(error)) +
+                                         ": the player refused the request");
+  }
+  return EventOutcome::Continue;
 }
 
 Host::FrameOutcome Host::draw_frame() {
@@ -689,6 +986,7 @@ Host::FrameOutcome Host::draw_frame() {
       // The replay stopped before the pass, so the readback was not
       // recorded; the request stays for the next frame drawn.
       dump_in_frame_ = false;
+      export_in_frame_ = false;
       // The frame's graph did not run to its end (model_scene.hpp,
       // contract 2; post_chain.hpp, contract 3).
       scenes_[current_]->hierarchy.invalidate();
@@ -700,6 +998,7 @@ Host::FrameOutcome Host::draw_frame() {
   }
   const rhi::EndFrameResult ended = device_->end_frame();
   ++frames_;
+  ticked_ = false;
   exposure_reset_ = false;
   post_seconds_ = 0.0;
   resized_after_mismatch_ = false;
@@ -714,6 +1013,12 @@ Host::FrameOutcome Host::draw_frame() {
   if (dump_in_frame_) {
     dump_in_frame_ = false;
     if (!write_dump()) {
+      return FrameOutcome::Failed;
+    }
+  }
+  if (export_in_frame_) {
+    export_in_frame_ = false;
+    if (!write_export()) {
       return FrameOutcome::Failed;
     }
   }
@@ -751,6 +1056,16 @@ bool Host::record_frame(rhi::Texture& back_buffer, rhi::Extent2 size) {
   }
   const graph::TextureHandle scene_color =
       graph_.create_texture(postprocess::scene_color_description(size));
+  // Contract 3a: the frame's tick, once per frame drawn, before the
+  // declaration: the script's fixed step, or the clock's time since the
+  // last frame drawn.
+  if (!ticked_) {
+    const float step = options_.script.empty()
+                           ? static_cast<float>(post_seconds_)
+                           : static_cast<float>(bw::character_viewer::kScriptFrameSeconds);
+    rendering::tick_model_scene(*scenes_[current_], step, identity);
+    ticked_ = true;
+  }
   const rendering::ModelSceneFailure declared = rendering::declare_model_scene(
       *scenes_[current_], *device_, graph_, scene_color, size, scene::view_of(camera_), identity,
       camera_cut_, seconds, post.exposure.pre_exposure);
@@ -758,6 +1073,9 @@ bool Host::record_frame(rhi::Texture& back_buffer, rhi::Extent2 size) {
   if (!declared.ok()) {
     std::cerr << "character_viewer: "
               << rendering::model_scene_failure_text(declared, options_.assets[current_]) << '\n';
+    return false;
+  }
+  if (!export_dir_.empty() && !prepare_export()) {
     return false;
   }
   postprocess::PostFrameInputs inputs{};
@@ -803,6 +1121,7 @@ bool Host::record_frame(rhi::Texture& back_buffer, rhi::Extent2 size) {
   if (!recorded.ok()) {
     std::cerr << "character_viewer: " << postprocess::post_chain_failure_text(recorded) << '\n';
     dump_in_frame_ = false;
+    export_in_frame_ = false;
     scenes_[current_]->hierarchy.invalidate();
     postprocess::post_frame_dropped(*chain_);
     return false;
@@ -908,6 +1227,82 @@ bool Host::write_dump_file(const std::filesystem::path& path) {
   return true;
 }
 
+bool Host::export_failed(std::string_view step, std::string_view detail) {
+  std::cerr << "character_viewer: script " << options_.script.string() << " line " << export_line_
+            << ": export: " << step << " failed: " << detail << '\n';
+  return false;
+}
+
+// A scene with a feed: its copy buffer, imported into this frame's graph by
+// the declaration, marked for readback after its last pass, so the bytes
+// are what this frame's skinning left there. A scene with none has no
+// deformation output and nothing is read back. The fence has no write
+// pending here, for the reasons prepare_dump gives.
+bool Host::prepare_export() {
+  export_in_frame_ = true;
+  const rendering::ModelScene& model = *scenes_[current_];
+  export_reads_back_ = model.has_feed && model.feed_frame.copies.valid();
+  if (!export_reads_back_) {
+    return true;
+  }
+  const graph::ImportedBuffer* copies = graph_.imported_buffer(model.feed_frame.copies);
+  if (copies == nullptr || copies->buffer == nullptr) {
+    return export_failed("finding the copy buffer in the frame", "the handle names no import");
+  }
+  const std::uint64_t size = copies->buffer->description().size;
+  if (export_fence_.get() == nullptr) {
+    rhi::GpuFenceResult fence = device_->create_fence("character_viewer export fence");
+    if (!fence.ok()) {
+      return export_failed("creating the readback fence", fence.detail());
+    }
+    export_fence_ = std::move(fence.value());
+  }
+  if (export_staging_.get() == nullptr || export_staging_->size() != size) {
+    export_staging_.reset();
+    rhi::StagingBufferResult staging =
+        device_->create_staging_buffer(size, "character_viewer export staging");
+    if (!staging.ok()) {
+      return export_failed("creating the readback staging buffer", staging.detail());
+    }
+    export_staging_ = std::move(staging.value());
+  }
+  export_fence_->reset();
+  graph_.mark_readback(model.feed_frame.copies,
+                       graph::ReadBack{export_staging_.get(), export_fence_.get(), 0});
+  return true;
+}
+
+bool Host::write_export() {
+  export_copy_.clear();
+  if (export_reads_back_) {
+    const rhi::StagingLockResult locked =
+        device_->lock_staging(*export_staging_, *export_fence_, rhi::WaitPolicy::Block);
+    if (!locked.ok()) {
+      return export_failed("locking the readback",
+                           "staging error " +
+                               std::to_string(static_cast<unsigned>(locked.error())));
+    }
+    export_copy_.assign(locked.value().bytes.begin(), locked.value().bytes.end());
+    const rhi::StagingError unlocked = device_->unlock_staging(*export_staging_);
+    if (unlocked != rhi::StagingError::None) {
+      return export_failed("unlocking the readback",
+                           "staging error " + std::to_string(static_cast<unsigned>(unlocked)));
+    }
+  }
+  bw::character_viewer::ExportCounts counts{};
+  const bw::character_viewer::ExportFailure written =
+      bw::character_viewer::write_export(export_dir_, *scenes_[current_], export_copy_, counts);
+  if (!written.ok()) {
+    return export_failed(written.step, written.detail);
+  }
+  // Flushed so the line survives a process ended by a signal.
+  std::cout << "export=" << export_dir_.string() << " draws=" << counts.draws
+            << " vertices=" << counts.vertices << " particles=" << counts.particles << '\n'
+            << std::flush;
+  export_dir_.clear();
+  return true;
+}
+
 // As game_host's: the frame is not drawn, the viewport takes the window's
 // current pixel size, and a second mismatch before a drawn frame is a
 // named failure.
@@ -939,6 +1334,8 @@ void Host::shut_down() {
   chain_.reset();
   staging_.reset();
   fence_.reset();
+  export_staging_.reset();
+  export_fence_.reset();
   viewport_.reset();
   device_.reset();
   window_.reset();
@@ -973,6 +1370,14 @@ const char* script_error_name(bw::character_viewer::ScriptError error) {
     return "UnknownButton";
   case ScriptError::EmptyDumpFile:
     return "EmptyDumpFile";
+  case ScriptError::EmptyExportDirectory:
+    return "EmptyExportDirectory";
+  case ScriptError::InvalidOption:
+    return "InvalidOption";
+  case ScriptError::InvalidSource:
+    return "InvalidSource";
+  case ScriptError::InvalidCount:
+    return "InvalidCount";
   }
   return "unknown";
 }

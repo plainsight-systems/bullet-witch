@@ -23,6 +23,12 @@ struct BwForwardLitVaryings {
   float2 uv0 : TEXCOORD3;
 #endif
   nointerpolation uint instance : TEXCOORD4;
+#if BW_BASE_COLOR_1_MAP
+  float2 uv1 : TEXCOORD5;
+#endif
+#if BW_VERTEX_COLOR
+  float4 color : TEXCOORD6;
+#endif
 };
 
 #endif

@@ -1,0 +1,16 @@
+# Chain: pw0_dash_l looping on the base for 120 ticks (2 s) with her hair
+# simulated (the chain `hair`), then a gust of the scene along +x (her
+# left), a wind of 6.8 m/s for 2 s (the game's gust strength of 30 on the
+# hair's scale), which reaches every chain and the cloth, rises from nothing
+# to its peak at half its duration and falls back, dumped 60 ticks (1 s)
+# after it starts, at its peak, then a teleport, which restarts the chain at
+# its rest places, dumped at the next tick. A dump frame is a drawn frame and ticks like the
+# others. Dumps are written relative to the working directory.
+play base model.pw0.motion.compress.pw0_dash_l loop
+tick 119
+dump chain_120.png
+gust 1 0 0 6.8 2.0
+tick 59
+dump chain_gust.png
+teleport
+dump chain_teleport.png

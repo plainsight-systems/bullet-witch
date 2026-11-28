@@ -48,6 +48,12 @@ float4 main(BwForwardLitVaryings input) : SV_Target0 {
 #if BW_BASE_COLOR_MAP || BW_NORMAL_MAP
   pixel.uv0 = input.uv0;
 #endif
+#if BW_BASE_COLOR_1_MAP
+  pixel.uv1 = input.uv1;
+#endif
+#if BW_VERTEX_COLOR
+  pixel.color = input.color;
+#endif
   const BwMaterialAttributes attributes = bw_lit_attributes(material, pixel);
 #if BW_MASKED
   if (attributes.opacity_mask < 0.0) {

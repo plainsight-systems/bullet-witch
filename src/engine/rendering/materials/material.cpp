@@ -283,6 +283,17 @@ MaterialError MaterialInstance::set_scalar(std::string_view name, float value) n
   return MaterialError::None;
 }
 
+std::optional<float> MaterialInstance::scalar(std::string_view name) const noexcept {
+  const MaterialTemplate& t = *material_.template_;
+  const MemberLayout* member = find_parameter(t, name, ParameterKind::Float, ParameterKind::Float);
+  if (member == nullptr) {
+    return std::nullopt;
+  }
+  float value = 0.0F;
+  std::memcpy(&value, material_.block_.data() + member->offset, sizeof(value));
+  return value;
+}
+
 MaterialError MaterialInstance::set_vector(std::string_view name,
                                            const std::array<float, 4>& value) noexcept {
   const MaterialTemplate& t = *material_.template_;

@@ -1,9 +1,10 @@
 // Integration test: the character_viewer executable's dump, script and
 // usage contracts, probed by running it as a child process (the grammars are
 // viewer_options.hpp's and script.hpp's unit tests, the PNG bytes png.hpp's).
-// The dump and script runs open a window, draw the PW0 cache the CTest
-// fixture pw0_cache converted and need a GUI session; the usage probe opens
-// no window.
+// The dump and script runs open a window, draw the cache the CTest fixture
+// pw0_cache converted (PW0 and M20) and need a GUI session; the usage probe
+// opens no window. animation_frames runs one scenario script of
+// tools/scenarios/animation.
 #include "bw/character_viewer/script.hpp"
 #include "bw/rendering/scene/orbit.hpp"
 #include "bw/testing/harness.hpp"
@@ -38,13 +39,18 @@ using bw::testing::require;
 
 // cache is given to the dump and script runs alone, which need it
 // non-empty; the usage probe takes three arguments; image_unchanged takes
-// the reference frame fifth.
+// the reference frame fifth; animation_frames takes a scenario script
+// fifth, for the comparison a directory of reference frames sixth (empty
+// for none when a seventh follows) and, to run the script on another
+// model than its first play names, that model's mesh id seventh.
 struct Arguments {
   std::string viewer;
   std::string shaders;
   std::string output;
   std::string cache;
   std::string reference;
+  std::string script;
+  std::string asset;
 };
 
 struct ChildResult {
@@ -229,7 +235,9 @@ void dumps_first_frame(const Arguments& args) {
 // right button and dumps, then presses W, presses D, releases W, releases D
 // and dumps, run with no --seconds and no Escape, exits 0 when its last
 // command's frame is drawn, with the first frame's dump and the script's
-// eight, in order and of one size. From the bytes: the model scene's
+// eight, in order and of one size. The model is M20 with nothing playing:
+// it has no chain and no clip moves it, so it does not change between
+// frames. From the bytes: the model scene's
 // exposure is pinned, so past the first frame a frame's bytes depend on its
 // camera and on its frame index modulo 8, the dither's (tone_mapping.hpp,
 // contract 4). The first frame's light is pre-multiplied by the initial
@@ -321,8 +329,8 @@ void scripted_input_dumps(const Arguments& args) {
   }
   const ChildResult result =
       run_child(args.viewer, args.output,
-                {"--cache", args.cache.c_str(), "--asset", "model.pw0.mesh", "--asset",
-                 "model.pw0.mesh", "--size", "160x90", "--shaders", args.shaders.c_str(), "--dump",
+                {"--cache", args.cache.c_str(), "--asset", "model.m20.mesh", "--asset",
+                 "model.m20.mesh", "--size", "160x90", "--shaders", args.shaders.c_str(), "--dump",
                  files[0].c_str(), "--script", script.c_str()},
                 "scripted_input_dumps", 0);
   const std::vector<std::string_view> dumps = lines_starting_with(result.out, "dump=");
@@ -403,9 +411,16 @@ void dump_without_asset_exits_2(const Arguments& args) {
 // the drag is dumped, and two runs of the script dump the same bytes. Alone
 // catches a time step or a frame index the viewer reads from a clock
 // instead of the script's fixed frame time and its frame count.
+// (script.hpp, contract 6): the script then exports the bind pose (no clip
+// plays), with the export line, one `o ` line of drawn.obj per draw the line
+// counts and a sheet.obj. Alone catches the export unwired.
 void dump_through_chain(const Arguments& args) {
   const std::string script = args.output + "/dump_through_chain.script";
+  const std::string exported = args.output + "/dump_through_chain_export";
+  std::error_code cleared;
+  std::filesystem::remove_all(exported, cleared);
   std::array<std::string, 2> bytes{};
+  ChildResult result;
   for (std::size_t run = 0; run < bytes.size(); ++run) {
     const std::string file = args.output + "/dump_through_chain_" + std::to_string(run) + ".png";
     std::error_code removed;
@@ -413,18 +428,27 @@ void dump_through_chain(const Arguments& args) {
     {
       std::ofstream stream(script, std::ios::binary | std::ios::trunc);
       stream << "button left down 100 90\nmove 300 90 left\nbutton left up 300 90\n"
-             << "key Other\ndump " << file << "\n";
+             << "key Other\ndump " << file << "\nexport " << exported << "\n";
       stream.close();
       require(static_cast<bool>(stream), "the script is written: " + script);
     }
-    run_child(args.viewer, args.output,
-              {"--cache", args.cache.c_str(), "--shaders", args.shaders.c_str(), "--asset",
-               "model.pw0.mesh", "--size", "320x180", "--script", script.c_str()},
-              "dump_through_chain", 0);
+    result = run_child(args.viewer, args.output,
+                       {"--cache", args.cache.c_str(), "--shaders", args.shaders.c_str(), "--asset",
+                        "model.pw0.mesh", "--size", "320x180", "--script", script.c_str()},
+                       "dump_through_chain", 0);
     bytes[run] = read_file(file);
     require(!bytes[run].empty(), "run " + std::to_string(run) + " dumped " + file);
   }
   require(bytes[0] == bytes[1], "two runs of the script dump the same bytes");
+  const std::vector<std::string_view> lines = lines_starting_with(result.out, "export=");
+  const std::string head = "export=" + exported + " draws=";
+  require(lines.size() == 1U && lines[0].starts_with(head),
+          "one export line: " + result.transcript);
+  const std::size_t draws = std::stoul(std::string(lines[0].substr(head.size())));
+  const std::string obj = read_file(exported + "/drawn.obj");
+  require(draws > 0U && lines_starting_with(obj, "o ").size() == draws,
+          "drawn.obj has one object per draw: " + std::string(lines[0]));
+  require(std::filesystem::exists(exported + "/sheet.obj"), "sheet.obj is written");
 }
 
 // (model_scene.hpp, contract 2a, its last sentence): the PW0 asset drawn
@@ -445,8 +469,76 @@ void image_unchanged(const Arguments& args) {
           "the dump " + file + " equals the reference " + args.reference);
 }
 
+// (script.hpp, contracts 3 and 3a; model_scene.hpp, contracts 1b, 1c and
+// 2c): a scenario script of tools/scenarios/animation, run with the model
+// given, or else the model its first play names (`model.<name>.` or
+// `remaster.chara.<name>.` gives `model.<name>.mesh`), from the
+// output directory, which is the child's working directory, exits 0 with
+// one dump line per dump command; with a reference directory, each dump
+// equals the reference of its file name. The scripts are the slice's
+// frames, so the comparison alone catches a stage that changes one of
+// them.
+void animation_frames(const Arguments& args) {
+  const bw::character_viewer::ScriptParse parse =
+      bw::character_viewer::parse_script(read_file(args.script));
+  require(parse.ok(), "the script parses: " + args.script);
+  std::string asset = args.asset;
+  std::vector<std::string> dumps;
+  for (const bw::character_viewer::ScriptCommand& command : parse.commands) {
+    if (command.kind == bw::character_viewer::ScriptCommandKind::Play && asset.empty()) {
+      // A source is `model.<name>.` or `remaster.chara.<name>.`.
+      std::string_view rest = command.source;
+      for (const std::string_view prefix : {"model.", "remaster.chara."}) {
+        rest = rest.starts_with(prefix) ? rest.substr(prefix.size()) : rest;
+      }
+      asset = "model." + std::string(rest.substr(0, rest.find('.'))) + ".mesh";
+    }
+    if (command.kind == bw::character_viewer::ScriptCommandKind::Dump) {
+      std::error_code removed;
+      std::filesystem::remove(args.output + "/" + command.file, removed);
+      dumps.push_back(command.file);
+    }
+  }
+  require(!asset.empty(), "the script plays a clip of a model: " + args.script);
+  const ChildResult result =
+      run_child(args.viewer, args.output,
+                {"--cache", args.cache.c_str(), "--shaders", args.shaders.c_str(), "--asset",
+                 asset.c_str(), "--size", "320x180", "--script", args.script.c_str()},
+                std::filesystem::path(args.script).stem().string(), 0);
+  require(lines_starting_with(result.out, "dump=").size() == dumps.size(),
+          "one dump line per dump command: " + result.transcript);
+  for (const std::string& dump : dumps) {
+    const std::string bytes = read_file(args.output + "/" + dump);
+    require(!bytes.empty(), "the dump is written: " + dump);
+    require(args.reference.empty() || bytes == read_file(args.reference + "/" + dump),
+            "the dump " + dump + " equals the reference in " + args.reference);
+  }
+}
+
+// (script.hpp, contract 3a): a play on a layer PW0's rig does not name ends
+// the run with exit 1 and a line naming the script line and the error.
+void animation_command_refused(const Arguments& args) {
+  const std::string script = args.output + "/animation_command_refused.txt";
+  {
+    std::ofstream stream(script, std::ios::binary | std::ios::trunc);
+    stream << "hide 1\nplay nolayer model.pw0.motion.compress.pw0_stay\ntick 1\n";
+    stream.close();
+    require(static_cast<bool>(stream), "the script is written: " + script);
+  }
+  const ChildResult result =
+      run_child(args.viewer, args.output,
+                {"--cache", args.cache.c_str(), "--shaders", args.shaders.c_str(), "--asset",
+                 "model.pw0.mesh", "--size", "160x90", "--script", script.c_str()},
+                "animation_command_refused", 1);
+  require(result.err.find(" line 2: ") != std::string::npos &&
+              result.err.find("LayerUnknown") != std::string::npos,
+          "stderr names the line and the error: " + result.transcript);
+}
+
 using Scenario = bw::testing::Scenario<Arguments>;
 constexpr std::array kScenarios{
+    Scenario{"animation_frames", &animation_frames},
+    Scenario{"animation_command_refused", &animation_command_refused},
     Scenario{"image_unchanged", &image_unchanged},
     Scenario{"dumps_first_frame", &dumps_first_frame},
     Scenario{"dump_without_asset_exits_2", &dump_without_asset_exits_2},
@@ -455,8 +547,8 @@ constexpr std::array kScenarios{
 };
 
 // The scenarios that take the PW0 cache.
-constexpr std::array<std::string_view, 3> kCacheScenarios{
-    "dumps_first_frame", "scripted_input_dumps", "dump_through_chain"};
+constexpr std::array<std::string_view, 4> kCacheScenarios{
+    "dumps_first_frame", "scripted_input_dumps", "dump_through_chain", "animation_command_refused"};
 
 } // namespace
 
@@ -471,15 +563,32 @@ int main(int argc, char** argv) {
   return bw::testing::run_scenario(
       argc, argv, kScenarios,
       "<character_viewer> <metal artifact directory> <output directory>, then for "
-      "dumps_first_frame, scripted_input_dumps and dump_through_chain only <PW0 cache>, and for "
-      "image_unchanged <PW0 cache> <reference frame>",
+      "dumps_first_frame, scripted_input_dumps, dump_through_chain and "
+      "animation_command_refused only <PW0 cache>, for image_unchanged <PW0 cache> <reference "
+      "frame>, and for animation_frames <cache> <script> [<reference directory> [<mesh id>]]",
       [scenario](std::span<char* const> rest, Arguments& out) {
         if (scenario == "image_unchanged") {
           if (rest.size() != 5U || std::string_view(rest[3]).empty() ||
               std::string_view(rest[4]).empty()) {
             return false;
           }
-          out = Arguments{rest[0], rest[1], rest[2], rest[3], rest[4]};
+          out = Arguments{rest[0], rest[1], rest[2], rest[3], rest[4], {}, {}};
+          return true;
+        }
+        if (scenario == "animation_frames") {
+          if (rest.size() < 5U || rest.size() > 7U || std::string_view(rest[3]).empty() ||
+              std::string_view(rest[4]).empty() ||
+              (rest.size() == 6U && std::string_view(rest[5]).empty()) ||
+              (rest.size() == 7U && std::string_view(rest[6]).empty())) {
+            return false;
+          }
+          out = Arguments{rest[0],
+                          rest[1],
+                          rest[2],
+                          rest[3],
+                          rest.size() >= 6U ? rest[5] : "",
+                          rest[4],
+                          rest.size() == 7U ? rest[6] : ""};
           return true;
         }
         if (std::find(kCacheScenarios.begin(), kCacheScenarios.end(), scenario) !=
@@ -487,13 +596,13 @@ int main(int argc, char** argv) {
           if (rest.size() != 4U || std::string_view(rest[3]).empty()) {
             return false;
           }
-          out = Arguments{rest[0], rest[1], rest[2], rest[3], {}};
+          out = Arguments{rest[0], rest[1], rest[2], rest[3], {}, {}, {}};
           return true;
         }
         if (rest.size() != 3U) {
           return false;
         }
-        out = Arguments{rest[0], rest[1], rest[2], {}, {}};
+        out = Arguments{rest[0], rest[1], rest[2], {}, {}, {}, {}};
         return true;
       });
 }

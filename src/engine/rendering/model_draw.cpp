@@ -58,6 +58,8 @@
 //     factors as the color.
 //   - A draw whose material index is kNoMaterial or not below the model's
 //     material count is DrawWithoutMaterial.
+//   - A bound instance is a copy of its material's instance as step b made
+//     it, which holds the material's block unchanged.
 namespace bw::rendering {
 
 namespace {
@@ -91,6 +93,8 @@ ModelDrawFailure failed(ModelDrawError error, std::uint32_t index, std::string_v
   case geometry::VertexAttribute::Normal:
   case geometry::VertexAttribute::Tangent:
     return materials::kLitFrameType;
+  case geometry::VertexAttribute::Color0:
+    return materials::kLitColorType;
   default:
     return materials::kLitTexCoordType;
   }
@@ -109,7 +113,12 @@ ModelDrawFailure failed(ModelDrawError error, std::uint32_t index, std::string_v
 }
 
 ModelDrawFailure create_states(rhi::Device& device, ModelDraw& built) {
-  rhi::RasterizerStateResult rasterizer = device.rasterizer_state(rhi::RasterizerDescription{});
+  // Back faces culled, as the depth pass culls them, so the Equal test meets
+  // the layer that pass kept; contract 2 says why a model's two-sided
+  // surfaces need it.
+  rhi::RasterizerDescription cull_back{};
+  cull_back.cull = rhi::CullMode::Clockwise;
+  rhi::RasterizerStateResult rasterizer = device.rasterizer_state(cull_back);
   if (!rasterizer.ok()) {
     return failed(ModelDrawError::StateFailed, 0, "rasterizer state", rasterizer.error(),
                   rasterizer.detail());
@@ -196,6 +205,54 @@ ModelDrawFailure create_materials(rhi::Device& device, const ModelResources& mod
     }
     built.instances.push_back(instance);
     built.slots.push_back(slot);
+  }
+  return {};
+}
+
+// Step e: for each copy and each draw the mesh's bindings name, ascending,
+// an instance of the draw's material placed in the buffer, and that draw's
+// bindings bound to it in the mesh's order.
+ModelDrawFailure bind_tracks(rhi::Device& device, const ModelResources& model,
+                             materials::MaterialBuffer& material_buffer, std::uint32_t copies,
+                             ModelDraw& built) {
+  const geometry::MeshAssetView& mesh = model.mesh_view;
+  for (std::uint32_t b = 0; b < mesh.track_binding_count(); ++b) {
+    const std::uint32_t d = mesh.track_binding(b).draw;
+    const auto at = std::lower_bound(built.bound_draws.begin(), built.bound_draws.end(), d);
+    if (at == built.bound_draws.end() || *at != d) {
+      built.bound_draws.insert(at, d);
+    }
+  }
+  for (std::uint32_t c = 0; c < copies && !built.bound_draws.empty(); ++c) {
+    for (const std::uint32_t d : built.bound_draws) {
+      const std::uint32_t material = built.draw_materials[d];
+      const materials::MaterialInstance instance = built.instances[material];
+      materials::MaterialSlot slot{};
+      const materials::MaterialBufferFailure placed = material_buffer.add(device, instance, slot);
+      if (!placed.ok()) {
+        return failed(ModelDrawError::MaterialBufferFailed, material, "material buffer",
+                      placed.error, placed.detail);
+      }
+      const auto index = static_cast<std::uint32_t>(built.bound_instances.size());
+      built.bound_instances.push_back(instance);
+      built.bound_slots.push_back(slot);
+      for (std::uint32_t b = 0; b < mesh.track_binding_count(); ++b) {
+        if (mesh.track_binding(b).draw != d) {
+          continue;
+        }
+        const std::string_view parameter = mesh.track_binding_parameter(b);
+        if (built.bindings.add(instance, index, mesh.track_binding_track(b), parameter) !=
+            materials::MaterialError::None) {
+          ModelDrawFailure failure{};
+          failure.error = ModelDrawError::TrackBindingFailed;
+          failure.index = b;
+          failure.name = std::string(parameter);
+          failure.detail = "binding " + std::to_string(b) + " names " + failure.name +
+                           ", no scalar of draw " + std::to_string(d) + "'s material template";
+          return failure;
+        }
+      }
+    }
   }
   return {};
 }
@@ -318,7 +375,7 @@ ModelDrawFailure create_model_draw(rhi::Device& device, const ModelResources& mo
                                    const std::filesystem::path& shader_directory,
                                    materials::MaterialBuffer& material_buffer,
                                    scene::PipelineTable& table, rhi::Format color_format,
-                                   ModelDraw& out) {
+                                   std::uint32_t copies, ModelDraw& out) {
   out = ModelDraw{};
   // a. Every draw names a material.
   for (std::uint32_t d = 0; d < model.mesh.draws.size(); ++d) {
@@ -403,8 +460,46 @@ ModelDrawFailure create_model_draw(rhi::Device& device, const ModelResources& mo
       }
     }
     built.draw_pipelines.push_back(static_cast<std::uint32_t>(found));
+    built.draw_materials.push_back(draw.material);
+  }
+  // e. The track bindings, each bound draw of each copy an instance of its
+  // own.
+  failure = bind_tracks(device, model, material_buffer, copies, built);
+  if (!failure.ok()) {
+    return failure;
   }
   out = std::move(built);
+  return {};
+}
+
+// The header names the copy and the draw in that order.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+materials::MaterialSlot draw_slot(const ModelDraw& draw, std::uint32_t copy,
+                                  std::uint32_t d) noexcept {
+  const auto bound = std::lower_bound(draw.bound_draws.begin(), draw.bound_draws.end(), d);
+  if (bound != draw.bound_draws.end() && *bound == d) {
+    const auto k = static_cast<std::size_t>(bound - draw.bound_draws.begin());
+    return draw.bound_slots[(std::size_t{copy} * draw.bound_draws.size()) + k];
+  }
+  return draw.slots[draw.draw_materials[d]];
+}
+
+materials::MaterialBufferFailure apply_model_tracks(ModelDraw& draw,
+                                                    std::span<const std::string_view> track_names,
+                                                    std::span<const float> track_values,
+                                                    materials::MaterialBuffer& material_buffer) {
+  if (draw.bindings.size() == 0U) {
+    return {};
+  }
+  draw.bindings.apply(track_names, track_values, draw.bound_instances, draw.changed_instances);
+  for (const std::uint32_t i : draw.changed_instances) {
+    bool queued = false;
+    const materials::MaterialBufferFailure placed =
+        material_buffer.queue(draw.bound_slots[i], draw.bound_instances[i], queued);
+    if (!placed.ok()) {
+      return placed;
+    }
+  }
   return {};
 }
 
@@ -433,7 +528,7 @@ void record_model_draw(rhi::CommandList& list, const ModelDraw& draw, const Mode
       }
       list.set_draw_block(scene::RecordDraw{frame.culling->records_index,
                                             static_cast<std::uint32_t>(drawn.record_offset),
-                                            instances, 0});
+                                            instances, frame.bones_index});
       list.draw_indexed_indirect_count(*frame.records, *frame.counts,
                                        rhi::MultiDrawArguments{drawn.record_offset,
                                                                scene::kDrawRecordBytes,
@@ -450,19 +545,27 @@ void record_model_draw(rhi::CommandList& list, const ModelDraw& draw, const Mode
     const scene::CpuDraw& entry = frame.order->blended[k];
     const scene::InstanceRecord& record = records[entry.instance];
     auto pipeline = static_cast<std::uint32_t>(draw.pipelines.size());
-    for (std::uint32_t m = 0; m < draw.slots.size(); ++m) {
-      const materials::MaterialReference reference = draw.material_buffer->reference(draw.slots[m]);
-      if (reference.buffer.value != record.material.buffer.value ||
-          reference.offset != record.material.offset) {
-        continue;
-      }
-      for (std::uint32_t p = 0; p < draw.pipelines.size(); ++p) {
-        if (draw.pipelines[p].permutation == draw.instances[m].permutation() &&
-            draw.pipelines[p].blend_mode == draw.instances[m].blend_mode()) {
-          pipeline = p;
+    // The record's material is one of the materials' ranges or one of the
+    // bound instances' (contract 2e); an instance has its material's
+    // permutation and blend mode.
+    const auto find_pipeline = [&](std::span<const materials::MaterialSlot> slots,
+                                   std::span<const materials::MaterialInstance> instances) {
+      for (std::size_t m = 0; m < slots.size(); ++m) {
+        const materials::MaterialReference reference = draw.material_buffer->reference(slots[m]);
+        if (reference.buffer.value != record.material.buffer.value ||
+            reference.offset != record.material.offset) {
+          continue;
+        }
+        for (std::uint32_t p = 0; p < draw.pipelines.size(); ++p) {
+          if (draw.pipelines[p].permutation == instances[m].permutation() &&
+              draw.pipelines[p].blend_mode == instances[m].blend_mode()) {
+            pipeline = p;
+          }
         }
       }
-    }
+    };
+    find_pipeline(draw.slots, draw.instances);
+    find_pipeline(draw.bound_slots, draw.bound_instances);
     if (pipeline == draw.pipelines.size()) {
       std::fputs("bw::rendering: record_model_draw was given a blended instance whose material "
                  "is none of the draw's slots (model_draw.hpp, contract 3)\n",
@@ -475,7 +578,7 @@ void record_model_draw(rhi::CommandList& list, const ModelDraw& draw, const Mode
     }
     list.set_draw_block(scene::RecordDraw{frame.cpu_records_index,
                                           static_cast<std::uint32_t>(k * scene::kDrawRecordBytes),
-                                          instances, 0});
+                                          instances, frame.bones_index});
     const scene::LevelRecord& level = levels[record.first_level + entry.detail_level];
     for (std::uint32_t c = 0; c < level.cluster_count; ++c) {
       const scene::ClusterRecord& cluster = clusters[level.first_cluster + c];

@@ -25,7 +25,7 @@
 // Responsibility: the out-of-line part of
 // bw/content_converter/material_mapping.hpp: the texture table read from the
 // sibling default.cpr, slot resolution, the base alpha class, the blend rule,
-// the mapping of one material block onto the lit template (revision 3) and
+// the mapping of one material block onto the lit template (revision 5) and
 // the unmapped fields file.
 //
 // Contract (the header's), with the readings it leaves open:
@@ -52,10 +52,14 @@
 //   template's defaults hold, as for a block with no highlight. When the
 //   block has no CCOL, LUMI, REFP or FRSA record, the parameters that tag
 //   gives are not written and the template's defaults hold. blend_mode,
-//   roughness and opacity_mask_threshold are always written.
-//   SwitchesNotAdmitted names occlusion_reflectance_map when that slot is
-//   present without a base slot, and "masked" when the blend mode is Masked
-//   without one (the masked dimension has no switch name of its own). Floats
+//   roughness, opacity_mask_threshold and specular_occlusion are always
+//   written, specular_occlusion last of the scalars, as the header's
+//   record order places it.
+//   SwitchesNotAdmitted names, in the order of lit_template.hpp, contract
+//   1, occlusion_reflectance_map when that slot is present without a base
+//   slot, "masked" when the blend mode is Masked without one (the masked
+//   dimension has no switch name of its own), then base_color_1_map when a
+//   BTX1 slot is present without one. Floats
 //   are written by to_chars (shortest round-trip, locale-independent).
 //   parse_unmapped_fields splits each line at its first tab; the value is
 //   the rest of the line, possibly empty.
@@ -95,10 +99,12 @@ struct LitSlot {
   std::string_view texture{};
   std::string_view switch_name{};
 };
-constexpr std::array<LitSlot, 3> kLitSlots{{
+constexpr Tag kBtx1{'B', 'T', 'X', '1'};
+constexpr std::array<LitSlot, 4> kLitSlots{{
     {kBtx0, m::kBaseColorTexture, m::kBaseColorMapSwitch},
     {kNmap, m::kNormalTexture, m::kNormalMapSwitch},
     {kAmoc, m::kOcclusionReflectanceTexture, m::kOcclusionReflectanceMapSwitch},
+    {kBtx1, m::kBaseColor1Texture, m::kBaseColor1MapSwitch},
 }};
 // The slots with no lit parameter: a present one writes its switch = 1, in
 // this order, so the material fails by that name when it is created.
@@ -106,8 +112,7 @@ struct UnreadSlot {
   Tag tag{};
   std::string_view switch_name{};
 };
-constexpr std::array<UnreadSlot, 4> kUnreadSlots{{
-    {{'B', 'T', 'X', '1'}, kSecondBaseColorSwitch},
+constexpr std::array<UnreadSlot, 3> kUnreadSlots{{
     {{'B', 'L', 'D', 'T'}, kBlendMaskSwitch},
     {{'L', 'E', 'N', 'V'}, kEnvironmentMapSwitch},
     {{'L', 'U', 'M', 'X'}, kIlluminanceMapSwitch},
@@ -254,7 +259,7 @@ MaterialMappingError blend_mode_of(const MaterialBlock& block, BaseAlpha base_al
 }
 
 MaterialMapping map_material(const MaterialBlock& block, std::span<const ResolvedSlot> slots,
-                             BaseAlpha base_alpha) {
+                             BaseAlpha base_alpha, bool vertex_color) {
   MaterialMapping result;
   materials::BlendMode blend = materials::BlendMode::Opaque;
   if (blend_mode_of(block, base_alpha, blend) != MaterialMappingError::None) {
@@ -275,12 +280,18 @@ MaterialMapping map_material(const MaterialBlock& block, std::span<const Resolve
   const materials::LitSwitches switches{.base_color_map = base != nullptr,
                                         .normal_map = first_slot(kNmap) != nullptr,
                                         .occlusion_reflectance_map = packed != nullptr,
-                                        .masked = blend == materials::BlendMode::Masked};
+                                        .masked = blend == materials::BlendMode::Masked,
+                                        .base_color_1_map = first_slot(kBtx1) != nullptr,
+                                        .vertex_color = vertex_color};
   if (!materials::lit_switches_admitted(switches)) {
     result.error = MaterialMappingError::SwitchesNotAdmitted;
-    result.name = switches.occlusion_reflectance_map && !switches.base_color_map
-                      ? std::string(m::kOcclusionReflectanceMapSwitch)
-                      : std::string("masked");
+    if (switches.occlusion_reflectance_map && !switches.base_color_map) {
+      result.name = std::string(m::kOcclusionReflectanceMapSwitch);
+    } else if (switches.masked && !switches.base_color_map) {
+      result.name = "masked";
+    } else {
+      result.name = std::string(m::kBaseColor1MapSwitch);
+    }
     return result;
   }
 
@@ -296,6 +307,7 @@ MaterialMapping map_material(const MaterialBlock& block, std::span<const Resolve
       out.textures.push_back(NamedTexture{std::string(lit.texture), std::string(slot->id.view())});
     }
   }
+  out.switches.push_back(NamedSwitch{std::string(m::kVertexColorSwitch), vertex_color});
   for (const UnreadSlot& unread : kUnreadSlots) {
     if (first_slot(unread.tag) != nullptr) {
       out.switches.push_back(NamedSwitch{std::string(unread.switch_name), true});
@@ -342,6 +354,9 @@ MaterialMapping map_material(const MaterialBlock& block, std::span<const Resolve
     scalar(m::kOpacityFresnelExponent, frsa->value[0]);
   }
   scalar(m::kOpacityMaskThreshold, 0.5F);
+  // No block that maps has an environment slot, so none reflects its
+  // surroundings; its highlight keeps the reflectance above.
+  scalar(m::kSpecularOcclusion, 0.0F);
   if (ccol != nullptr) {
     out.vectors.push_back(NamedVector{std::string(m::kBaseColorTint), ccol->value});
   }

@@ -3,14 +3,16 @@
 # tests/CMakeLists.txt). material_buffer_tests needs the device only;
 # model_draw_tests also reads the build's forward lit artifacts and writes
 # its synthetic converted layers under this directory's binary directory.
-# pw0_draws_with_materials reads the PW0 cache of the fixture pw0_cache
-# (integration/tools/content_converter); without BW_GAME_DATA it is
-# registered DISABLED.
+# pw0_draws_with_materials and pw0_scene_steps_cloth read the PW0 cache of
+# the fixture pw0_cache (integration/tools/content_converter); without
+# BW_GAME_DATA they are registered DISABLED.
 add_executable(rendering_material_buffer_tests material_buffer_tests.cpp)
 target_link_libraries(rendering_material_buffer_tests PRIVATE bw_test_harness bw_material_buffer)
-add_test(NAME integration.rendering.materials.material_buffer_ranges
-  COMMAND rendering_material_buffer_tests material_buffer_ranges)
-set_tests_properties(integration.rendering.materials.material_buffer_ranges PROPERTIES TIMEOUT 10)
+foreach(scenario IN ITEMS material_buffer_ranges material_upload)
+  add_test(NAME integration.rendering.materials.${scenario}
+    COMMAND rendering_material_buffer_tests ${scenario})
+  set_tests_properties(integration.rendering.materials.${scenario} PROPERTIES TIMEOUT 10)
+endforeach()
 
 add_executable(rendering_model_draw_tests model_draw_tests.cpp)
 # The render graph comes through bw_model, which links it publicly after the
@@ -25,24 +27,28 @@ foreach(scenario IN ITEMS forward_lit_pixels failures_named)
       "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(integration.rendering.model_draw.${scenario} PROPERTIES TIMEOUT 10)
 endforeach()
-add_test(NAME integration.rendering.model_draw.pw0_draws_with_materials
-  COMMAND rendering_model_draw_tests pw0_draws_with_materials "${model_draw_shaders}"
-    "${CMAKE_CURRENT_BINARY_DIR}" "${BW_PW0_TEST_CACHE}")
-set_tests_properties(integration.rendering.model_draw.pw0_draws_with_materials
-  PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
-if(BW_GAME_DATA STREQUAL "")
-  set_tests_properties(integration.rendering.model_draw.pw0_draws_with_materials
-    PROPERTIES DISABLED TRUE)
-endif()
+foreach(scenario IN ITEMS pw0_draws_with_materials pw0_scene_steps_cloth)
+  add_test(NAME integration.rendering.model_draw.${scenario}
+    COMMAND rendering_model_draw_tests ${scenario} "${model_draw_shaders}"
+      "${CMAKE_CURRENT_BINARY_DIR}" "${BW_PW0_TEST_CACHE}")
+  set_tests_properties(integration.rendering.model_draw.${scenario}
+    PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
+  if(BW_GAME_DATA STREQUAL "")
+    set_tests_properties(integration.rendering.model_draw.${scenario} PROPERTIES DISABLED TRUE)
+  endif()
+endforeach()
 
 # The scene's culling dispatch and depth hierarchy on the Metal device with
 # the build's compute artifacts (bw/rendering/scene/culling.hpp,
 # depth_hierarchy.hpp): synthetic instances and depth targets, nothing read
 # from game data.
 add_executable(rendering_scene_culling_tests scene/culling_tests.cpp)
-target_link_libraries(rendering_scene_culling_tests PRIVATE bw_test_harness bw_scene)
+# feed_boxes registers fixture B in the geometry feed (row 20 of the
+# animation slice's list), encoded with the converter's encoders.
+target_link_libraries(rendering_scene_culling_tests PRIVATE bw_test_harness bw_scene
+  bw_geometry_feed bw_content_converter)
 add_dependencies(rendering_scene_culling_tests shader_artifacts)
-foreach(scenario IN ITEMS records_match_cpu occlusion_two_phase)
+foreach(scenario IN ITEMS records_match_cpu occlusion_two_phase feed_boxes)
   add_test(NAME integration.scene.culling.${scenario}
     COMMAND rendering_scene_culling_tests ${scenario} "${CMAKE_BINARY_DIR}/shaders/metal")
   set_tests_properties(integration.scene.culling.${scenario} PROPERTIES TIMEOUT 10)
@@ -65,4 +71,18 @@ foreach(scenario IN ITEMS uniform_field bloom table)
   add_test(NAME integration.rendering.postprocess.${scenario}
     COMMAND rendering_postprocess_tests ${scenario} "${CMAKE_BINARY_DIR}/shaders/metal")
   set_tests_properties(integration.rendering.postprocess.${scenario} PROPERTIES TIMEOUT 10)
+endforeach()
+
+# The geometry feed on the Metal device with the build's skinning kernel
+# (bw/rendering/geometry/skinned_instances.hpp): fixture B of
+# tests/support, encoded with the converter's encoders; nothing read from
+# game data.
+add_executable(rendering_geometry_feed_tests geometry/feed_copy_tests.cpp)
+target_link_libraries(rendering_geometry_feed_tests PRIVATE bw_test_harness bw_geometry_feed
+  bw_content_converter)
+add_dependencies(rendering_geometry_feed_tests shader_artifacts)
+foreach(scenario IN ITEMS skinning_copy shapes_and_boxes cloth_blend)
+  add_test(NAME integration.rendering.geometry.feed_copy.${scenario}
+    COMMAND rendering_geometry_feed_tests ${scenario} "${CMAKE_BINARY_DIR}/shaders/metal")
+  set_tests_properties(integration.rendering.geometry.feed_copy.${scenario} PROPERTIES TIMEOUT 10)
 endforeach()

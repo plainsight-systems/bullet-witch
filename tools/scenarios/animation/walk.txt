@@ -1,0 +1,14 @@
+# One clip: pw0_walk_l looping on the base, dumped four times a quarter of
+# the clip apart. The clip is 60 frames at 60 a second and the viewer ticks
+# once a drawn frame, so the dumps fall 15, 30, 45 and 60 ticks after the
+# play (the last at the loop's start again). Dumps are written relative to
+# the working directory.
+play base model.pw0.motion.compress.pw0_walk_l loop
+tick 14
+dump walk_q1.png
+tick 14
+dump walk_q2.png
+tick 14
+dump walk_q3.png
+tick 14
+dump walk_q4.png

@@ -86,14 +86,16 @@
 //        color = (diffuse / pi + D * Vis * F) * FixtureLight.color * n_l
 //          + FixtureLight.ambient * (A.diffuse_albedo *
 //            M(A.diffuse_albedo, A.ambient_occlusion)
-//            + E * M(A.f0, A.ambient_occlusion))
+//            + E * M(A.f0, A.ambient_occlusion) * A.specular_occlusion)
 //          + A.emissive * white;
 //        color is light: luminance in cd/m2, linear Rec. 709, since the
 //        fixture's color is an illuminance and its ambient a luminance
 //        (fixture_light.hpp). The ambient is a sky of one luminance in
 //        every direction: a surface sends it back by its albedo and
-//        reflects it by E, so a surface whose albedo is near black still
-//        shows the sky by its reflectance. A.emissive is a multiple of
+//        reflects it by E times its specular occlusion, so a surface
+//        whose albedo is near black still shows the sky by its
+//        reflectance unless the material says it reflects none of its
+//        surroundings. A.emissive is a multiple of
 //        white: a converted material comes from content whose lights
 //        carry no unit, and the fixture is what says how bright one unit
 //        of it is. That rule leaves with the fixture light.
@@ -120,7 +122,8 @@
 // with Fc = (1 - v_h)^5, and the height-correlated masking-shadowing term
 // in the visibility form Vis above, with n_v = abs(N.V) + 1e-5. The
 // grazing reflectance is F90 times saturate(50 * max(F0)): the fade is the
-// only specular occlusion, F0 already falls to 0 on its own, and a
+// only occlusion of a light's highlight (the attribute named specular
+// occlusion scales the reflected sky alone), F0 already falls to 0 on its own, and a
 // reflectance under 2 percent is treated as shadowing. E is the fraction
 // the specular term reflects over all directions, f0 * ab.x + f90 * ab.y,
 // with ab from the analytic approximation; the diffuse is scaled by

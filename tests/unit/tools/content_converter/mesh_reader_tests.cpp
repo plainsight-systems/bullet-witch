@@ -34,6 +34,32 @@ bool same(std::span<const std::byte> a, std::span<const std::byte> b) {
   return std::ranges::equal(a, b);
 }
 
+// (conversion.hpp, "Space") A stored stream in the engine's space: in each
+// vertex the float3 at `float3_at` has its z negated (its sign bit) and the
+// short4n at `short4n_at` its z, when the stream holds one.
+constexpr std::size_t kNone = SIZE_MAX;
+struct StreamSides {
+  std::size_t stride{};
+  std::size_t float3_at{kNone};
+  std::size_t short4n_at{kNone};
+};
+Bytes mirrored(Bytes stream, StreamSides sides) {
+  for (std::size_t v = 0; v + sides.stride <= stream.size(); v += sides.stride) {
+    if (sides.float3_at != kNone) {
+      stream[v + sides.float3_at + 11U] ^= std::byte{0x80};
+    }
+    if (sides.short4n_at != kNone) {
+      const std::size_t z = v + sides.short4n_at + 4U;
+      const auto value = static_cast<std::int16_t>(
+          std::to_integer<unsigned>(stream[z]) | (std::to_integer<unsigned>(stream[z + 1U]) << 8U));
+      const auto negated = static_cast<std::uint16_t>(-static_cast<std::int32_t>(value));
+      stream[z] = static_cast<std::byte>(negated & 0xFFU);
+      stream[z + 1U] = static_cast<std::byte>(negated >> 8U);
+    }
+  }
+  return stream;
+}
+
 // (mesh_reader.hpp, read_mesh_container: layout, buffers, draws, materials,
 // bone maps, bounds, morph sets, unread_chunks)
 void synthetic_model() {
@@ -60,9 +86,11 @@ void synthetic_model() {
   layout0.streams = {g::VertexStreamDescription{20}, g::VertexStreamDescription{12}};
   require(g0.layout == layout0, "the two-stream layout from VDCL, VTX and VTXS");
   require(g0.vertex_count == 4U, "vertex count is stream 0 bytes over its stride");
-  require(same(g0.stream0, model.records[1].payload) && same(g0.stream1, model.records[2].payload),
-          "both streams copied as stored");
-  require(g0.indices == std::vector<std::uint16_t>{0, 1, 2, 0, 2, 3}, "16-bit indices");
+  require(same(g0.stream0, mirrored(model.records[1].payload, {20, kNone, 0})) &&
+              same(g0.stream1, mirrored(model.records[2].payload, {12, 0, kNone})),
+          "both streams copied, positions and normals mirrored in z");
+  require(g0.indices == std::vector<std::uint16_t>{0, 2, 1, 0, 0, 0},
+          "16-bit indices, each draw's triangles (a, b, c) as (a, c, b)");
   require(g0.first_draw == 0U && g0.draw_count == 2U && g0.morph_set == 0U,
           "group 0's draws and morph set");
 
@@ -76,33 +104,36 @@ void synthetic_model() {
   layout1.streams[0].stride = 24;
   require(g1.layout == layout1 && g1.stream1.empty(), "a one-stream group");
   require(g1.vertex_count == 3U && g1.indices.size() == 3U &&
-              same(g1.stream0, model.records[4].payload),
+              same(g1.stream0, mirrored(model.records[4].payload, {24, 0, 12})),
           "group 1's buffers");
   require(g1.first_draw == 2U && g1.draw_count == 1U && g1.morph_set == g::kNoMorphSet,
           "group 1's draws, no morph set");
 
   require(mesh.draws.size() == 3U, "one draw per DIP");
   const std::array<g::MeshDrawRecord, 3> draws{{
-      {0, 0, 4, 0, 3, 0, 0, 0},
-      {0, 0, 4, 3, 3, 0, g::kNoBoneMap, 0},
-      {0, 0, 3, 0, 3, 1, g::kNoBoneMap, 0},
+      {0, 0, 3, 0, 3, 0, 0, 0},
+      {3, 0, 1, 3, 3, 0, g::kNoBoneMap, 0},
+      {0, 0, 3, 0, 3, 1, g::kNoBoneMap, 7},
   }};
   for (std::size_t i = 0; i < draws.size(); ++i) {
     const g::MeshDrawRecord& d = mesh.draws[i];
     require(d.base_vertex == draws[i].base_vertex && d.min_index == draws[i].min_index &&
                 d.vertex_count == draws[i].vertex_count && d.first_index == draws[i].first_index &&
                 d.index_count == draws[i].index_count && d.material == draws[i].material &&
-                d.bone_map == draws[i].bone_map,
-            i, "draw: index count is 3 * primitives; material and bone map by document order");
+                d.bone_map == draws[i].bone_map && d.visibility == draws[i].visibility,
+            i,
+            "draw: index count is 3 * primitives; material and bone map by document order; the "
+            "visibility number its DGRP's");
   }
   require(mesh.material_count == 2U && out.materials.size() == 2U,
           "a material per kns2 or knsC holding a CF1I");
   require(mesh.bone_maps == std::vector<std::vector<std::uint32_t>>{{5, 9}},
           "the bone map lists skeleton bone positions");
-  require(mesh.bounds_max == std::array<float, 3>{1.0F, 2.0F, 3.0F} &&
+  require(mesh.bounds_max == std::array<float, 3>{1.0F, 2.0F, 1.0F} &&
               mesh.bounds_min == std::array<float, 3>{-1.0F, -2.0F, -3.0F} &&
-              mesh.center == std::array<float, 3>{0.0F, 0.5F, 0.0F} && mesh.radius == 4.0F,
-          "bounds as stored");
+              mesh.center == std::array<float, 3>{0.0F, 0.5F, -1.0F} && mesh.radius == 4.0F,
+          "bounds, mirrored in z: the box retaken from the mirrored corners, the centre's z "
+          "negated");
   require(mesh.skeleton_id.empty(), "the skeleton id is the caller's to set");
 
   const cc::MaterialBlock& m0 = out.materials[0];
@@ -126,11 +157,24 @@ void synthetic_model() {
   require(out.morph_sets.size() == 1U, "one morph set");
   const cc::MorphTargetsData& set = out.morph_sets[0];
   require(set.group == 0U && set.vertex_count == 4U && set.targets.size() == 2U, "set header");
-  const Bytes deltas = fx::counting(64, 60);
+  // Each stored 8-byte position delta, vertex-major (vertex v of shape s at
+  // (v * 2 + s) * 8), its z half's sign bit flipped, then a normal delta
+  // of zero bytes (asset_data.hpp, MorphTargetData: kMorphDeltaBytes a
+  // vertex).
+  const Bytes stored = fx::counting(64, 60);
+  Bytes cooked(128);
+  for (std::size_t s = 0; s < 2U; ++s) {
+    for (std::size_t v = 0; v < 4U; ++v) {
+      const std::size_t to = (s * 64U) + (v * 16U);
+      std::copy_n(stored.begin() + static_cast<std::ptrdiff_t>(((v * 2U) + s) * 8U), 8U,
+                  cooked.begin() + static_cast<std::ptrdiff_t>(to));
+      cooked[to + 5U] ^= std::byte{0x80};
+    }
+  }
   require(set.targets[0].name == "smile" && set.targets[1].name == "blink" &&
-              same(set.targets[0].deltas, std::span(deltas).first(32)) &&
-              same(set.targets[1].deltas, std::span(deltas).subspan(32)),
-          "named targets with their deltas, shape-major");
+              same(set.targets[0].deltas, std::span(cooked).first(64)) &&
+              same(set.targets[1].deltas, std::span(cooked).subspan(64)),
+          "named targets with their deltas, read vertex-major, z mirrored");
   require(out.unread_chunks == std::vector<Tag>{tag_of("GENV"), tag_of("TANM")},
           "tags not read, once each, first-seen order");
 

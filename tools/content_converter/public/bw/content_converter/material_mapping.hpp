@@ -41,13 +41,27 @@
 //   occlusion_reflectance_map (the original's textures in that slot,
 //   named gloss, hold ambient occlusion in the first channel and a
 //   reflectance weight in the second, which is the template's packing, so
-//   the texture is converted as it is). BTX1, BLDT, LENV and LUMX have no
-//   lit parameter: a present BTX1 writes the switch kSecondBaseColorSwitch
-//   = 1, BLDT kBlendMaskSwitch, LENV kEnvironmentMapSwitch and LUMX
+//   the texture is converted as it is); BTX1 -> base_color_1 and
+//   base_color_1_map: the second layer, which the original lays over the
+//   first by the second texture's own alpha and samples at the vertex's
+//   second texture coordinate set. BLDT, LENV and LUMX have no
+//   lit parameter: a present BLDT writes the switch kBlendMaskSwitch
+//   = 1, LENV kEnvironmentMapSwitch and LUMX
 //   kIlluminanceMapSwitch (no record when absent). No template declares
-//   those four, so the material fails by that name when it is created
+//   those three, so the material fails by that name when it is created
 //   instead of drawing without the slot, and the slot's id is kept as the
 //   unmapped field TR.<tag>.
+//   Vertex colour: switch vertex_color, set when the caller says the
+//   material's draws carry one (conversion.hpp, "Materials") and clear
+//   otherwise; the record is always written, as the template's other
+//   switches are.
+//   Omitted: the second layer's runtime tint (the original multiplies the
+//   second texture by a per-object colour set at run time, as it does the
+//   first), and the variants of the original that add, multiply or
+//   overlay the second layer or weight it by the vertex colour; the
+//   material data does not say which a material uses, and the one model
+//   this mapping was read against (a character's effect mesh) lays it
+//   over.
 //   CF1I:
 //     CCOL      -> vector base_color_tint, as stored.
 //     LUMI r    -> vector emissive = (r, r, r, 0); the template multiplies
@@ -71,11 +85,16 @@
 //     in the original. It gets roughness 1 and none of the reflectance
 //     scalars, so the template's defaults apply (reflectance 0.04, the
 //     model's own curve): every surface reflects a little.
-//     REFP w and ENVP shape the environment reflection (how far the side
-//     the key light misses still shows it; its tint). No lit parameter
-//     reads them: a surface's reflection of its surroundings follows from
-//     its reflectance and occlusion (bw/rendering/scene/forward_pass.hpp,
-//     contract 3), not from a control of its own.
+//     Surroundings. The original reflects its surroundings only in a
+//     material that has an environment slot (LENV): the cube's texel
+//     times ENVP, shown by saturate(N.L + REFP w), under the same scale
+//     as the highlight. A material with no such slot has a key-light
+//     highlight and nothing else. Every material is written with scalar
+//     specular_occlusion = 0: a block with an LENV slot fails above, so
+//     every block that maps has none, and its surface reflects none of
+//     its surroundings (bw/rendering/scene/forward_pass.hpp, contract 3);
+//     the highlight keeps the reflectance of the rule above. REFP w and
+//     ENVP have no lit parameter and are kept unmapped.
 //     FRSR, FRSA, REFP, ENVP and SPCC are also each recorded whole as an
 //     unmapped field by tag, the components mapped above included, so
 //     every authored value is kept by name beside the cooked material.
@@ -101,13 +120,13 @@
 //   round-trip, locale-independent, so equal blocks give equal text on
 //   every host.
 //   Record order: switches base_color_map, normal_map,
-//   occlusion_reflectance_map, then
-//   base_color_1, blend_mask, environment_map and illuminance_map when
+//   occlusion_reflectance_map, base_color_1_map, vertex_color, then
+//   blend_mask, environment_map and illuminance_map when
 //   written; scalars blend_mode, roughness, then reflectance,
 //   grazing_reflectance and fresnel_exponent when the block has a
 //   highlight, specular_tint, reflectance_base_luminance, opacity_facing,
-//   opacity_grazing, opacity_fresnel_exponent,
-//   opacity_mask_threshold; vectors base_color_tint, emissive; textures in
+//   opacity_grazing, opacity_fresnel_exponent, opacity_mask_threshold,
+//   specular_occlusion; vectors base_color_tint, emissive; textures in
 //   the slot order above.
 //
 // Contract.
@@ -213,11 +232,10 @@ struct SlotResolution {
 [[nodiscard]] SlotResolution resolve_slot(const TextureTable& table, std::uint32_t index,
                                           const RecordResolver& resolver);
 
-inline constexpr std::uint32_t kMaterialMappingRevision = 3;
+inline constexpr std::uint32_t kMaterialMappingRevision = 5;
 
-// Switch records the mapping writes for the four slots no template
+// Switch records the mapping writes for the three slots no template
 // declares; the names are the converter's.
-inline constexpr std::string_view kSecondBaseColorSwitch = "base_color_1";
 inline constexpr std::string_view kBlendMaskSwitch = "blend_mask";
 inline constexpr std::string_view kEnvironmentMapSwitch = "environment_map";
 inline constexpr std::string_view kIlluminanceMapSwitch = "illuminance_map";
@@ -273,8 +291,11 @@ struct MaterialMapping {
   [[nodiscard]] bool ok() const noexcept { return error == MaterialMappingError::None; }
 };
 
-[[nodiscard]] MaterialMapping
-map_material(const MaterialBlock& block, std::span<const ResolvedSlot> slots, BaseAlpha base_alpha);
+// `vertex_color` is whether the material's draws carry a vertex colour
+// the surface is multiplied by (conversion.hpp, "Materials").
+[[nodiscard]] MaterialMapping map_material(const MaterialBlock& block,
+                                           std::span<const ResolvedSlot> slots,
+                                           BaseAlpha base_alpha, bool vertex_color);
 
 } // namespace bw::content_converter
 

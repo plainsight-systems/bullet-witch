@@ -164,10 +164,13 @@ enum class SplitKind : std::uint8_t {
   Material,
   Skeleton,
   Shapes,
+  Cloth,
+  Bodies,
 };
 
-// "<parent>.material.<index>", "<parent>.skeleton" (index ignored) or
-// "<parent>.shapes.<index>"; TooLong when the result exceeds the bound.
+// "<parent>.material.<index>", "<parent>.skeleton", "<parent>.cloth" and
+// "<parent>.bodies" (index ignored) or "<parent>.shapes.<index>"; TooLong
+// when the result exceeds the bound.
 [[nodiscard]] AssetIdResult split_asset_id(const AssetId& parent, SplitKind kind,
                                            std::uint32_t index);
 

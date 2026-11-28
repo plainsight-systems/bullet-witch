@@ -2,10 +2,12 @@
 #define BW_RENDERING_MODEL_RESOURCES_HPP
 
 #include "bw/animation/skeleton_asset.hpp"
+#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/loader.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
 #include "bw/rendering/geometry/mesh_resources.hpp"
+#include "bw/rendering/geometry/morph_targets_asset.hpp"
 #include "bw/rendering/materials/material_asset.hpp"
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/resources.hpp"
@@ -20,8 +22,8 @@
 
 // Responsibility: a model as the renderer holds it: one mesh id loaded
 // through the content loader with everything its draws name, decoded and on
-// the GPU: the mesh's resources, its skeleton, its materials and the
-// textures those materials name. A host, a test, a viewer and the scene
+// the GPU: the mesh's resources, its skeleton, its cloth, its materials and
+// the textures those materials name. A host, a test, a viewer and the scene
 // renderer all load a model here; what shades it is not decided here.
 //
 // Contract.
@@ -31,6 +33,19 @@
 //   2. When the mesh names a skeleton, it is loaded and decoded;
 //      skeleton_asset is then set and owns what `skeleton` reads. A mesh
 //      that names none leaves skeleton_asset empty.
+//   2b. When the mesh names a cloth (geometry/mesh_asset.hpp, rule 8), it
+//      is loaded as AssetKind::Cloth and decoded (bw/cloth/cloth_asset.hpp;
+//      ClothIdInvalid, ClothLoadFailed, ClothDecodeFailed with the
+//      decoder's error as text); cloth_asset is then set and owns what
+//      `cloth` reads. A mesh that names none leaves cloth_asset empty. The
+//      bodies the cloth names are the scene's to load
+//      (bw/rendering/model_scene.hpp, contract 1f), as the rig the skeleton
+//      names is.
+//   2a. morph_sets holds one entry per morph set the mesh's groups name,
+//      at the set's number n: the asset split_asset_id(mesh_id, Shapes, n),
+//      loaded and decoded, with the group's vertex count
+//      (MorphSetMismatch otherwise). A mesh whose groups name none leaves
+//      it empty.
 //   3. materials holds one entry per material index of the mesh, in index
 //      order: the material asset whose id is split_asset_id(mesh_id,
 //      Material, index), loaded and decoded. Each entry's asset owns what
@@ -65,6 +80,11 @@ struct ModelMaterial {
   materials::MaterialAssetView view{};
 };
 
+struct ModelMorphSet {
+  content::AssetHandle asset{};
+  geometry::MorphTargetsView view{};
+};
+
 struct ModelTexture {
   content::AssetId id{};
   TextureAssetDimension dimension{TextureAssetDimension::Texture2D};
@@ -78,6 +98,10 @@ struct ModelResources {
   geometry::MeshResources mesh{};
   std::optional<content::AssetHandle> skeleton_asset{};
   animation::SkeletonAssetView skeleton{};
+  // Contract 2b.
+  std::optional<content::AssetHandle> cloth_asset{};
+  cloth::ClothAssetView cloth{};
+  std::vector<ModelMorphSet> morph_sets{};
   std::vector<ModelMaterial> materials{};
   std::vector<ModelTexture> textures{};
 
@@ -108,6 +132,13 @@ enum class ModelLoadError : std::uint8_t {
   SkeletonIdInvalid,
   SkeletonLoadFailed,
   SkeletonDecodeFailed,
+  ClothIdInvalid,
+  ClothLoadFailed,
+  ClothDecodeFailed,
+  MorphSetIdInvalid,
+  MorphSetLoadFailed,
+  MorphSetDecodeFailed,
+  MorphSetMismatch,
   MaterialIdInvalid,
   MaterialLoadFailed,
   MaterialDecodeFailed,
@@ -119,7 +150,7 @@ enum class ModelLoadError : std::uint8_t {
 
 struct ModelLoadFailure {
   ModelLoadError error{ModelLoadError::None};
-  // The mesh, skeleton, material or texture id concerned.
+  // The mesh, skeleton, cloth, material or texture id concerned.
   std::string id{};
   std::string detail{};
   [[nodiscard]] bool ok() const noexcept { return error == ModelLoadError::None; }

@@ -21,7 +21,8 @@
 //   white = light color / pi + ambient;
 //   color = (diffuse / pi + D * Vis * F) * light color * n_l
 //           + ambient * (diffuse albedo * M(diffuse albedo, ambient
-//             occlusion) + E * M(f0, ambient occlusion))
+//             occlusion) + E * M(f0, ambient occlusion) * specular
+//             occlusion)
 //           + emissive * white.
 // The two constants repeat forward_pass.hpp's kMinimumRoughness and
 // kGrazingFadeScale.
@@ -32,7 +33,10 @@
 // luminance in every direction: the surface sends it back by its albedo
 // and reflects it by E, and each is occluded by M, the occlusion as light
 // that bounces between surfaces of that colour sees it. Occlusion applies
-// to that indirect light only. Emissive is a multiple of white, the
+// to that indirect light only. Specular occlusion scales the reflected sky
+// alone: E still reduces the diffuse, and the light's highlight is
+// unchanged, so a surface that reflects none of its surroundings keeps its
+// key-light highlight. Emissive is a multiple of white, the
 // luminance of a surface of albedo 1 facing the light. The F90 fade, the
 // energy term and the minimum roughness are stated in forward_pass.hpp.
 // There are no image-based or area lights, so no roughness remap for them
@@ -88,9 +92,9 @@ float3 bw_lit_shade(BwMaterialAttributes attributes, float3 view, float3 light_d
       attributes.diffuse_albedo * (1.0 - dot(e, float3(0.2126, 0.7152, 0.0722)));
 
   const float occlusion = attributes.ambient_occlusion;
-  const float3 sky = attributes.diffuse_albedo *
-                         bw_lit_multi_bounce(attributes.diffuse_albedo, occlusion) +
-                     e * bw_lit_multi_bounce(f0, occlusion);
+  const float3 sky =
+      attributes.diffuse_albedo * bw_lit_multi_bounce(attributes.diffuse_albedo, occlusion) +
+      e * bw_lit_multi_bounce(f0, occlusion) * attributes.specular_occlusion;
   const float3 white = light_color / bw_lit_pi + ambient;
   return (diffuse / bw_lit_pi + d * vis * f) * light_color * n_l + ambient * sky +
          attributes.emissive * white;

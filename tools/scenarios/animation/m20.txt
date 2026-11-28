@@ -1,0 +1,18 @@
+# M20: m20_rotation_l looping on the base, its shape clip
+# shape_m20_rotation_l on the shape layer and its material clip
+# matanim_m20_rotation_l on the material layer, whose weight tracks move the
+# textures of its three materials through the mesh's track bindings. The
+# three clips are 600 frames at 60 a second (10 s); the dumps are a quarter
+# of the material clip apart, 150 ticks (2.5 s): ticks 1, 151, 301 and 451,
+# seen from the camera's default, which faces the model's front. Dumps are
+# written relative to the working directory.
+play base model.m20.motion.nocompress.m20_rotation_l loop
+play shape model.m20.shape.nocompress.shape_m20_rotation_l
+play material model.m20.matanim.nocompress.matanim_m20_rotation_l
+dump m20_1.png
+tick 149
+dump m20_151.png
+tick 149
+dump m20_301.png
+tick 149
+dump m20_451.png

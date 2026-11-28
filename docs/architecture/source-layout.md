@@ -30,6 +30,7 @@ src/
     input/                  # device-independent binding/context/action routing
     characters/             # possession, movement and reusable action mechanisms
     animation/              # skeleton/pose, blends, root motion, skeletal controls
+    cloth/                  # cloth and bodies payloads, a character's cloth state and step; see cloth.md
     ai/                     # perception, agent memory, decisions and retained tasks
     navigation/             # navigation data, queries, routes and path following
     physics/                # simulation/query contracts and backend adapters

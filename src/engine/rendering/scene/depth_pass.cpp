@@ -132,7 +132,11 @@ DepthPassFailure create_depth_pass(rhi::Device& device,
   DepthPassAccess::State& state = DepthPassAccess::state(built);
   state.shader_directory = shader_directory;
   state.depth_format = depth_format;
-  rhi::RasterizerStateResult rasterizer = device.rasterizer_state(rhi::RasterizerDescription{});
+  // Back faces culled, the colour pass's state (bw/rendering/model_draw.hpp,
+  // contract 2).
+  rhi::RasterizerDescription cull_back{};
+  cull_back.cull = rhi::CullMode::Clockwise;
+  rhi::RasterizerStateResult rasterizer = device.rasterizer_state(cull_back);
   if (!rasterizer.ok()) {
     return failed(DepthPassError::StateFailed, 0, "rasterizer state", rasterizer.error(),
                   rasterizer.detail());
@@ -176,9 +180,10 @@ void DepthPass::State::Record::operator()(graph::RecordContext& context) const {
       continue;
     }
     list.set_graphics_pipeline(*state->pipelines[p]);
-    list.set_draw_block(RecordDraw{inputs.culling->records_index,
-                                   static_cast<std::uint32_t>(drawn.record_offset),
-                                   inputs.instance_buffer->view->buffer_index(), 0});
+    list.set_draw_block(
+        RecordDraw{inputs.culling->records_index, static_cast<std::uint32_t>(drawn.record_offset),
+                   inputs.instance_buffer->view->buffer_index(),
+                   inputs.feed != nullptr ? inputs.feed->bones_index : shaders::BufferIndex{}});
     list.draw_indexed_indirect_count(*records, *counts,
                                      rhi::MultiDrawArguments{drawn.record_offset, kDrawRecordBytes,
                                                              drawn.count_offset, drawn.capacity});
@@ -193,13 +198,27 @@ void declare_depth_draw(DepthPass& pass, graph::FrameGraph& graph, const DepthDr
       graph::TextureUse{inputs.depth, graph::Access::DepthWrite, inputs.contents, 0}};
   // The vertex stage reads each record's instance, and a masked pixel stage
   // its material through it.
-  const std::array<graph::BufferUse, 3> buffers{
+  // With a feed, the vertex stage also fetches its copies and bones
+  // (draw_records.hpp, contract 2a); with a material upload, a masked pixel
+  // stage reads the material buffer it wrote.
+  std::array<graph::BufferUse, 6> buffers{
       graph::BufferUse{inputs.culling->records, graph::Access::Arguments},
       graph::BufferUse{inputs.culling->counts, graph::Access::Arguments},
-      graph::BufferUse{inputs.instance_buffer->handle, graph::Access::Sampled}};
-  graph.add_pass(graph::PassDeclaration{slot == 0U ? "depth pass one" : "depth pass two",
-                                        graph::PassKind::Raster, textures, buffers,
-                                        state.records[slot]});
+      graph::BufferUse{inputs.instance_buffer->handle, graph::Access::Sampled},
+      {},
+      {},
+      {}};
+  std::size_t count = 3;
+  if (inputs.feed != nullptr) {
+    buffers[count++] = graph::BufferUse{inputs.feed->bones, graph::Access::Sampled};
+    buffers[count++] = graph::BufferUse{inputs.feed->copies, graph::Access::Sampled};
+  }
+  if (inputs.materials.valid()) {
+    buffers[count++] = graph::BufferUse{inputs.materials, graph::Access::Sampled};
+  }
+  graph.add_pass(graph::PassDeclaration{
+      slot == 0U ? "depth pass one" : "depth pass two", graph::PassKind::Raster, textures,
+      std::span<const graph::BufferUse>(buffers).first(count), state.records[slot]});
 }
 
 } // namespace bw::scene

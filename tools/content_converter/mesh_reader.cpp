@@ -34,7 +34,8 @@
 // Framing the header leaves implicit, observed over all 857 model headers
 // (every container's children tile it exactly under these rules, with no
 // failure in any file):
-//   Before its children, DGRP and DVOL hold one u32 (a running number) and
+//   Before its children, DGRP and DVOL hold one u32 (for a DGRP, its
+//   draws' visibility number) and
 //   MCTL holds two zero u32; CNKH, kns2 and knsC hold their children
 //   directly. walk_chunks skips these words and reports the container's data
 //   whole, words included.
@@ -86,6 +87,15 @@
 //   name outside the record, with an empty or unterminated name, whose
 //   size is not its data offset plus shapes * vertices * 8, or whose vertex
 //   count differs from its group's, is MorphSetMalformed.
+//   A DIP takes the number of the innermost DGRP that holds it; the two
+//   draw group checks run after MorphSetGroupMissing, in their order, and
+//   DrawGroupNumberInvalid names the DGRP chunk.
+//   Space: a Position, Normal or Tangent declared in a type other than
+//   float3 or short4n has no z to negate in place and is
+//   DeclarationUnsupported (none in the install). Each triangle of a
+//   draw's index range is turned once; index slots no draw names are left
+//   as stored. The stored bounds' z extent is retaken from the mirrored
+//   corners and the centre's z negated; the radius is kept.
 //   A knsS longer than two words is read for its two words and its tag is
 //   listed in unread_chunks, as are GENV, TANM, TRST and any tag the reader
 //   does not know. unread_chunks holds header chunk tags only: the walk
@@ -138,6 +148,11 @@ constexpr std::size_t kCf1iRecordBytes = 32;
 constexpr std::size_t kListEntryBytes = 16;
 constexpr std::size_t kTs2vHeaderBytes = 0x50;
 constexpr std::size_t kTs2vNameBytes = 32;
+// A TS2V delta as stored: four halfs, x y z and 1.0.
+constexpr std::size_t kTs2vDeltaBytes = 8;
+// The byte of a delta that holds the sign bit of its z half, and that bit.
+constexpr std::size_t kHalfZHighByte = 5;
+constexpr std::byte kHalfSignBit{0x80};
 
 struct ContainerRule {
   Tag tag{};
@@ -252,6 +267,8 @@ struct DrawSource {
   bool in_group{};
   std::uint32_t material{geometry::kNoMaterial};
   std::uint32_t bone_map{geometry::kNoBoneMap};
+  // The chunk of the innermost DGRP that holds the DIP, when there is one.
+  std::optional<std::size_t> draw_group{};
 };
 
 struct MaterialSource {
@@ -407,6 +424,10 @@ Pairing pair_chunks(const std::vector<Chunk>& chunks) {
       }
     } else if (t == kDip) {
       DrawSource draw{i};
+      if (const std::optional<std::size_t> holder =
+              innermost([](const Tag& a) { return a == kDgrp; })) {
+        draw.draw_group = stack[*holder].chunk;
+      }
       if (!p.groups.empty()) {
         draw.group = p.groups.size() - 1U;
         draw.in_group = true;
@@ -562,7 +583,7 @@ bool read_morph_set(std::span<const std::byte> data, MorphTargetsData& out) {
   const std::uint64_t shapes = bytes::u32(data, 0x10);
   const std::uint64_t table = bytes::u32(data, 0x48);
   const std::uint64_t deltas = bytes::u32(data, 0x4C);
-  const std::uint64_t target_bytes = vertices * geometry::kMorphDeltaBytes;
+  const std::uint64_t target_bytes = vertices * kTs2vDeltaBytes;
   if ((version != 1U && version != 2U) || shapes == 0U || vertices == 0U ||
       !bytes::within(table, shapes * kListEntryBytes, data.size()) || deltas > data.size() ||
       (data.size() - deltas) % target_bytes != 0U ||
@@ -579,10 +600,20 @@ bool read_morph_set(std::span<const std::byte> data, MorphTargetsData& out) {
     if (!name.found || name.text.empty()) {
       return false;
     }
-    out.targets.push_back(MorphTargetData{
-        std::string(name.text),
-        copy_bytes(data.subspan(static_cast<std::size_t>(deltas + (s * target_bytes)),
-                                static_cast<std::size_t>(target_bytes)))});
+    // The cooked delta: the stored position delta, vertex-major in the
+    // record, then a normal delta of zero, which the conversion's normal
+    // rule writes (conversion.hpp, "Morph sets, normal delta"). The
+    // position delta is taken into the engine's space by flipping the sign
+    // bit of its z half (conversion.hpp, "Space").
+    std::vector<std::byte> cooked(static_cast<std::size_t>(vertices) * geometry::kMorphDeltaBytes);
+    for (std::size_t v = 0; v < vertices; ++v) {
+      const auto at = static_cast<std::size_t>(deltas + (((v * shapes) + s) * kTs2vDeltaBytes));
+      const auto to = static_cast<std::ptrdiff_t>(v * geometry::kMorphDeltaBytes);
+      std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(at), kTs2vDeltaBytes,
+                  cooked.begin() + to);
+      cooked[static_cast<std::size_t>(to) + kHalfZHighByte] ^= kHalfSignBit;
+    }
+    out.targets.push_back(MorphTargetData{std::string(name.text), std::move(cooked)});
   }
   return true;
 }
@@ -598,6 +629,71 @@ bool is_shape_offset_name(std::string_view name) noexcept {
   return std::all_of(name.begin() + static_cast<std::ptrdiff_t>(kStem.size()),
                      name.begin() + static_cast<std::ptrdiff_t>(kStem.size() + 3U),
                      [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// conversion.hpp, "Space": positions, normals and tangents have a side and
+// are mirrored in z; they are stored as float3 or short4n (every
+// declaration of the install), the two types whose z can be negated in
+// place.
+bool has_side(geometry::VertexAttribute attribute) noexcept {
+  return attribute == geometry::VertexAttribute::Position ||
+         attribute == geometry::VertexAttribute::Normal ||
+         attribute == geometry::VertexAttribute::Tangent;
+}
+bool z_negates(geometry::VertexElementType type) noexcept {
+  return type == geometry::VertexElementType::Float3 ||
+         type == geometry::VertexElementType::Short4Norm;
+}
+
+// Negates the z component of one attribute in every vertex of a stream. A
+// float's sign is its top bit; a short4n of -32768 becomes +32767, the
+// value both ends decode to in magnitude.
+void mirror_attribute(std::vector<std::byte>& stream, std::uint32_t stride,
+                      const geometry::VertexAttributeDescription& attribute,
+                      std::uint32_t vertices) {
+  constexpr std::size_t kFloatZHighByte = 11;
+  constexpr std::size_t kShortZ = 4;
+  for (std::size_t v = 0; v < vertices; ++v) {
+    const std::size_t at = (v * stride) + attribute.offset;
+    if (attribute.type == geometry::VertexElementType::Float3) {
+      stream[at + kFloatZHighByte] ^= kHalfSignBit;
+    } else {
+      const auto z = static_cast<std::int16_t>(bytes::u16(stream, at + kShortZ));
+      const std::int32_t negated = z == INT16_MIN ? INT16_MAX : -std::int32_t{z};
+      const auto bits = static_cast<std::uint16_t>(negated);
+      stream[at + kShortZ] = static_cast<std::byte>(bits & 0xFFU);
+      stream[at + kShortZ + 1U] = static_cast<std::byte>(bits >> 8U);
+    }
+  }
+}
+
+void mirror_group(MeshGroupData& group) {
+  for (std::uint8_t a = 0; a < group.layout.attribute_count; ++a) {
+    const geometry::VertexAttributeDescription& attribute = group.layout.attributes[a];
+    if (!has_side(attribute.attribute)) {
+      continue;
+    }
+    std::vector<std::byte>& stream = attribute.stream == 0U ? group.stream0 : group.stream1;
+    mirror_attribute(stream, group.layout.streams[attribute.stream].stride, attribute,
+                     group.vertex_count);
+  }
+}
+
+// Each triangle (a, b, c) of a draw's range becomes (a, c, b); a slot two
+// draws share is turned once, and a slot no draw names is left.
+void reverse_winding(MeshGroupData& group, std::span<const geometry::MeshDrawRecord> draws) {
+  std::vector<bool> turned(group.indices.size(), false);
+  for (const geometry::MeshDrawRecord& draw : draws) {
+    for (std::size_t i = draw.first_index;
+         i + 2U < std::size_t{draw.first_index} + draw.index_count; i += 3U) {
+      if (turned[i + 1U] || turned[i + 2U]) {
+        continue;
+      }
+      std::swap(group.indices[i + 1U], group.indices[i + 2U]);
+      turned[i + 1U] = true;
+      turned[i + 2U] = true;
+    }
+  }
 }
 
 } // namespace
@@ -712,7 +808,7 @@ MeshReadFailure read_mesh_container(const CprContainer& container, MeshSource& o
       const std::optional<geometry::VertexAttribute> attribute =
           element_attribute(bytes::u8(d, at + 6), bytes::u8(d, at + 7));
       if (stream > 1U || bytes::u8(d, at + 5) != 0U || !element.has_value() ||
-          !attribute.has_value()) {
+          !attribute.has_value() || (has_side(*attribute) && !z_negates(*element))) {
         return fail_at(E::DeclarationUnsupported, vdcl);
       }
       g.attributes.push_back(geometry::VertexAttributeDescription{
@@ -921,6 +1017,19 @@ MeshReadFailure read_mesh_container(const CprContainer& container, MeshSource& o
     }
   }
 
+  // DrawGroupMissing, then DrawGroupNumberInvalid.
+  for (const DrawSource& d : p.draws) {
+    if (!d.draw_group.has_value()) {
+      return fail_at(E::DrawGroupMissing, chunks[d.dip]);
+    }
+  }
+  for (const DrawSource& d : p.draws) {
+    const Chunk& holder = chunks[*d.draw_group];
+    if (bytes::u32(holder.data, 0) >= geometry::kVisibilityNumbers) {
+      return fail_at(E::DrawGroupNumberInvalid, holder);
+    }
+  }
+
   // Fill.
   MeshAssetData& mesh = out.mesh;
   const std::span<const std::byte> hp = header->payload;
@@ -929,6 +1038,11 @@ MeshReadFailure read_mesh_container(const CprContainer& container, MeshSource& o
     mesh.bounds_min[k] = bytes::f32(hp, kBoundsAt + 0x10U + (4U * k));
     mesh.center[k] = bytes::f32(hp, kBoundsAt + 0x20U + (4U * k));
   }
+  // Mirrored in z, the box's z extent is taken again from its corners.
+  const float stored_max_z = mesh.bounds_max[2];
+  mesh.bounds_max[2] = -mesh.bounds_min[2];
+  mesh.bounds_min[2] = -stored_max_z;
+  mesh.center[2] = -mesh.center[2];
   mesh.radius = bytes::f32(hp, kBoundsAt + 0x30U);
   mesh.material_count = static_cast<std::uint32_t>(materials.size());
   mesh.bone_maps = std::move(bone_maps);
@@ -959,9 +1073,12 @@ MeshReadFailure read_mesh_container(const CprContainer& container, MeshSource& o
       draw.index_count = 3U * bytes::u32(dip, 20);
       draw.material = d.material;
       draw.bone_map = d.bone_map;
+      draw.visibility = bytes::u32(chunks[*d.draw_group].data, 0);
       mesh.draws.push_back(draw);
     }
     group.draw_count = static_cast<std::uint32_t>(mesh.draws.size()) - group.first_draw;
+    mirror_group(group);
+    reverse_winding(group, std::span(mesh.draws).subspan(group.first_draw, group.draw_count));
     group.morph_set = morph_set_of_group[gi];
     mesh.groups.push_back(std::move(group));
   }

@@ -34,8 +34,26 @@ set(content_converter_material_mapping_scenarios
   blend_rule
   refusals_named
   unmapped_fields_file)
+set(content_converter_rig_text_scenarios
+  rig_parse
+  rig_cook
+  clip_set_parse)
+set(content_converter_cloth_conversion_scenarios
+  one_layer_from_two
+  weld_and_cleanup
+  weights_kept_matched_inpainted
+  fixed_set_and_max_distance
+  backstop_maps
+  tethers_by_island
+  render_binding_and_blend
+  render_binding_blend_clamped
+  garment_constants_converted
+  body_collider_made
+  collision_thicknesses_set
+  bodies_fitted
+  simulation_sheet_from_panel)
 foreach(header IN ITEMS asset_data clusters cpr_container rat_index mesh_reader skeleton_reader
-    texture_reader material_mapping)
+    texture_reader material_mapping rig_text cloth_conversion)
   add_executable(content_converter_${header}_tests ${header}_tests.cpp)
   target_link_libraries(content_converter_${header}_tests PRIVATE bw_test_harness
     bw_content_converter)

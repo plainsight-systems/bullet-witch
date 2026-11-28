@@ -5,11 +5,16 @@
 // stated framing (bw/testing/cpr_fixture.hpp) into <scratch>/<scenario>.tmp,
 // removed before and after, and need no game data. Nothing is written under
 // the player's install.
+#include "bw/animation/clip_asset.hpp"
+#include "bw/animation/rig_asset.hpp"
 #include "bw/animation/skeleton_asset.hpp"
+#include "bw/cloth/bodies_asset.hpp"
+#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/install.hpp"
 #include "bw/content/layers.hpp"
+#include "bw/content_converter/cloth_conversion.hpp"
 #include "bw/content_converter/conversion.hpp"
 #include "bw/content_converter/cpr_container.hpp"
 #include "bw/content_converter/material_mapping.hpp"
@@ -17,14 +22,17 @@
 #include "bw/content_converter/rat_index.hpp"
 #include "bw/content_converter/texture_reader.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
+#include "bw/rendering/geometry/vertex_streams.hpp"
 #include "bw/rendering/materials/material_asset.hpp"
 #include "bw/testing/cpr_fixture.hpp"
 #include "bw/testing/harness.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -52,14 +60,22 @@ struct Arguments {
   fs::path scratch{};
   // Empty when no game data is configured; only pw0_counts reads them.
   fs::path install{};
-  // The cache the pw0_cache fixture converted (prefix model.pw0.).
+  // The cache the pw0_cache fixture converted (prefixes model.pw0.,
+  // remaster.chara.pw0., model.m20., remaster.chara.m20. and model.pw1. to
+  // model.pw5.).
   fs::path pw0_cache{};
 };
 
 constexpr std::string_view kPw0Prefix = "model.pw0.";
+constexpr std::string_view kPw0AuthoredPrefix = "remaster.chara.pw0.";
 constexpr std::string_view kPw0Mesh = "model.pw0.mesh";
 constexpr std::string_view kPw0OwnTextures = "model.pw0.texture.";
 constexpr std::string_view kPw0Directory = "data/data/stable/graphics/chara/PW0";
+// PW0's two prefixes, and every prefix the fixture converts.
+constexpr std::array<std::string_view, 2> kPw0Prefixes{kPw0Prefix, kPw0AuthoredPrefix};
+constexpr std::array<std::string_view, 10> kFixturePrefixes{
+    kPw0Prefix,   kPw0AuthoredPrefix, "model.m20.", "remaster.chara.m20.", "model.pw1.",
+    "model.pw2.", "model.pw3.",       "model.pw4.", "model.pw5.",          "remaster.chara.pw5."};
 constexpr std::string_view kStable = "data/data/stable";
 
 // The scenario's own directory, empty on entry and removed on exit.
@@ -114,7 +130,9 @@ cc::ConvertOptions options_for(const fs::path& cache, std::string_view prefix,
   return options;
 }
 
-// A run that must succeed with no failed asset.
+// A run that must succeed with no failed asset. The authored rigs cook from
+// their descriptions alone, so a synthetic install builds them too
+// (conversion.hpp, "Authored descriptions").
 cc::ConvertResult convert(const content::InstallLocation& install, const fs::path& cache,
                           std::string_view prefix, std::uint32_t threads,
                           const cc::TexturePipelineOptions& texture = {}) {
@@ -128,13 +146,29 @@ cc::ConvertResult convert(const content::InstallLocation& install, const fs::pat
   return result;
 }
 
-// Every cooked asset of a cache, read back by its header.
+// Every cooked asset of a cache, read back by its header: every id, and
+// the ids, by kind, of the model a scenario counts.
 struct Census {
+  std::set<std::string> every_id{};
   std::map<content::AssetKind, std::set<std::string>> ids{};
-  // Texture ids named by materials (textures and the unmapped TR slots).
+  // Texture ids named by the counted model's materials (textures and the
+  // unmapped TR slots).
   std::set<std::string> named_textures{};
   std::uint64_t slots{};
 };
+
+// Whether an id, or a cache path relative to the cache whose segments are
+// an id's (asset_id.hpp, asset_relative_path), is under one of the
+// prefixes.
+bool id_under(std::string_view id, std::span<const std::string_view> prefixes) {
+  return std::any_of(prefixes.begin(), prefixes.end(),
+                     [id](std::string_view prefix) { return id.starts_with(prefix); });
+}
+bool path_under(const fs::path& relative, std::span<const std::string_view> prefixes) {
+  std::string as_id = relative.generic_string();
+  std::replace(as_id.begin(), as_id.end(), '/', '.');
+  return id_under(as_id, prefixes);
+}
 
 bool is_unmapped_file(const fs::path& path) {
   return path.string().ends_with(cc::kUnmappedFieldsSuffix);
@@ -170,7 +204,10 @@ void count_material(std::span<const std::byte> payload, Census& census, std::str
   }
 }
 
-Census take_census(const fs::path& cache) {
+// Every asset of the cache is read and checked; the ids under `prefixes`
+// (the scenario's own model) are counted by kind, with their materials'
+// texture slots.
+Census take_census(const fs::path& cache, std::span<const std::string_view> prefixes) {
   Census census;
   for (const fs::directory_entry& entry : fs::recursive_directory_iterator(cache)) {
     if (!entry.is_regular_file()) {
@@ -180,7 +217,9 @@ Census take_census(const fs::path& cache) {
       continue;
     }
     if (is_unmapped_file(entry.path())) {
-      count_unmapped_file(entry.path(), census);
+      if (path_under(fs::relative(entry.path(), cache), prefixes)) {
+        count_unmapped_file(entry.path(), census);
+      }
       continue;
     }
     const Bytes file = read_bytes(entry.path());
@@ -192,6 +231,10 @@ Census take_census(const fs::path& cache) {
     require(fs::relative(entry.path(), cache).generic_string() ==
                 content::asset_relative_path(content::make_asset_id(id).id),
             "the file sits at its id's path: " + id);
+    census.every_id.insert(id);
+    if (!id_under(id, prefixes)) {
+      continue;
+    }
     census.ids[parse.header.kind].insert(id);
     if (parse.header.kind == content::AssetKind::Material) {
       count_material(content::cooked_payload(file, parse.header), census, id);
@@ -232,12 +275,11 @@ void pw0_counts(const Arguments& arguments) {
   require(!arguments.install.empty() && !arguments.pw0_cache.empty(),
           "the install and the PW0 cache are given");
   const fs::path& cache = arguments.pw0_cache;
-  const Census census = take_census(cache);
+  const Census census = take_census(cache, kPw0Prefixes);
 
-  for (const auto& [kind, ids] : census.ids) {
-    for (const std::string& id : ids) {
-      require(id.starts_with(kPw0Prefix), "only ids with the prefix are written: " + id);
-    }
+  for (const std::string& id : census.every_id) {
+    require(id_under(id, kFixturePrefixes),
+            "only ids with the prefixes the fixture converts are written: " + id);
   }
   require(count(census, content::AssetKind::Mesh) == 1U, "one mesh");
   require(count(census, content::AssetKind::Skeleton) == 1U, "one skeleton");
@@ -304,6 +346,440 @@ void pw0_counts(const Arguments& arguments) {
   }
   require(census.slots > 0U, "the materials name textures");
   require_every_slot_resolved(census);
+}
+
+// A cooked asset of the PW0 cache: the whole file, its payload viewing it.
+struct CachedAsset {
+  Bytes file{};
+  std::span<const std::byte> payload{};
+};
+CachedAsset cached_asset(const fs::path& cache, std::string_view id, content::AssetKind kind) {
+  CachedAsset asset;
+  asset.file = read_bytes(cache / content::asset_relative_path(content::make_asset_id(id).id));
+  const content::CookedParse parse = content::parse_cooked_header(asset.file);
+  require(parse.ok() && parse.header.kind == kind,
+          "a cooked asset of its kind: " + std::string(id));
+  asset.payload = content::cooked_payload(asset.file, parse.header);
+  return asset;
+}
+
+// A clip of the PW0 cache, decoded; the asset outlives the view.
+struct CachedClip {
+  CachedAsset asset{};
+  bw::animation::ClipAssetView view{};
+};
+CachedClip cached_clip(const fs::path& cache, std::string_view clip) {
+  CachedClip out;
+  const std::string id = "model.pw0.motion.compress." + std::string(clip);
+  out.asset = cached_asset(cache, id, content::AssetKind::AnimationClip);
+  require(bw::animation::decode_clip_asset(out.asset.payload, out.view).error ==
+              bw::animation::ClipAssetError::None,
+          "the clip decodes: " + id);
+  return out;
+}
+
+// The starts of a clip's events of one kind, in order, and how many have an
+// end.
+struct EventStarts {
+  std::vector<std::int32_t> starts{};
+  std::size_t ended{};
+};
+EventStarts events_of(const bw::animation::ClipAssetView& clip, bw::animation::ClipEventKind kind) {
+  EventStarts out;
+  for (std::uint32_t e = 0; e < clip.event_count(); ++e) {
+    const bw::animation::ClipEventRecord event = clip.event(e);
+    if (event.kind == static_cast<std::uint32_t>(kind)) {
+      out.starts.push_back(event.start);
+      out.ended += event.end != -1 ? 1U : 0U;
+    }
+  }
+  return out;
+}
+
+// The u32 and f32 at `at` of a record's payload, little-endian.
+std::uint32_t u32_at(std::span<const std::byte> bytes, std::size_t at) {
+  require(at + 4U <= bytes.size(), "a word inside the record");
+  std::uint32_t value = 0;
+  std::memcpy(&value, bytes.data() + at, sizeof(value));
+  return value;
+}
+
+// (conversion.hpp: Clips, the Waist_direction rule, Space, Authored
+// descriptions, Meshes, deformable streams; clip_reader.hpp,
+// read_motion_clip; clip_record_reader.hpp, read_clip_record;
+// control_point_reader.hpp) over PW0's clips and rig as the fixture
+// converted them: every motion clip of the compress set and its 6 shape
+// clips; pw0_walk_l of the skeleton's 125 bones, ending at frame 60 at 60
+// frames a second and looping, with Waist_direction's rotation the
+// identity constant, its root track ending at z = +1.409 (the stored
+// value mirrored) and a rotation key the stored one with x and y negated;
+// pw0_die_snip_fr not looping; pw0_at_stagger with its blend-in of 10
+// frames at 60 a second, SE events at frames 26 and 38 and a KAK event
+// with a start and an end; pw0_stay with its eight FAC events at their
+// stored frames; the set remaster.chara.pw0.set.shoot_walk; two rig
+// assets, PW0's with its five layers and its root 0 at control point 6, and
+// M20's; the skeletons of PW0, PW1 and PW2 naming PW0's rig with their own
+// control points, PW0's point 6 in the engine's space, and M20's naming its
+// rig with none; PW0's deformable groups split into Position, Normal and
+// Tangent in stream 0 and the rest in stream 1; vertex_color set on M20's
+// materials and clear on PW0's. Alone catches a reader, a record table, the
+// mirror or the Waist_direction rule that stops matching the shipped
+// files.
+void pw0_animation(const Arguments& arguments) {
+  namespace a = bw::animation;
+  require(!arguments.pw0_cache.empty(), "the PW0 cache is given");
+  const fs::path& cache = arguments.pw0_cache;
+  const Census census = take_census(cache, kPw0Prefixes);
+  std::size_t motion = 0;
+  for (const std::string& id : census.ids.at(content::AssetKind::AnimationClip)) {
+    motion += id.starts_with("model.pw0.motion.compress.") ? 1U : 0U;
+  }
+  require(motion == 161U, "161 motion clips, found " + std::to_string(motion));
+  std::size_t shape_clips = 0;
+  for (const std::string& id : census.ids.at(content::AssetKind::AnimationClip)) {
+    shape_clips += id.starts_with("model.pw0.shape.") ? 1U : 0U;
+  }
+  require(shape_clips == 6U, "6 shape clips, found " + std::to_string(shape_clips));
+  require(census.ids.contains(content::AssetKind::ClipSet) &&
+              census.ids.at(content::AssetKind::ClipSet)
+                  .contains(std::string(kPw0AuthoredPrefix) + "set.shoot_walk"),
+          "the set remaster.chara.pw0.set.shoot_walk");
+
+  const CachedAsset skeleton_asset =
+      cached_asset(cache, std::string(kPw0Mesh) + ".skeleton", content::AssetKind::Skeleton);
+  a::SkeletonAssetView skeleton;
+  require(a::decode_skeleton_asset(skeleton_asset.payload, skeleton).error ==
+              a::SkeletonAssetError::None,
+          "the skeleton decodes");
+  std::uint32_t waist = skeleton.bone_count();
+  for (std::uint32_t b = 0; b < skeleton.bone_count(); ++b) {
+    waist = skeleton.name(b) == "Waist_direction" ? b : waist;
+  }
+  require(waist < skeleton.bone_count(), "the skeleton names Waist_direction");
+
+  const CachedClip walk = cached_clip(cache, "pw0_walk_l");
+  require(walk.view.header().bone_count == 125U && walk.view.header().end == 60.0F &&
+              walk.view.header().rate == 60.0F && walk.view.loops(),
+          "pw0_walk_l: 125 bones, end 60, rate 60, loops");
+  bool held = false;
+  for (std::uint32_t t = 0; t < walk.view.track_count(); ++t) {
+    const a::ClipTrackRecord track = walk.view.track(t);
+    if (track.bone == waist) {
+      held = track.rotation.key_count == 0U &&
+             track.rotation.constant == std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F};
+    }
+  }
+  require(held, "Waist_direction's rotation is the identity, with no keys");
+  {
+    // The root track's last translation key, mirrored in z.
+    std::uint32_t root = skeleton.bone_count();
+    for (std::uint32_t b = 0; b < skeleton.bone_count(); ++b) {
+      root = skeleton.bone(b).parent < 0 ? b : root;
+    }
+    float end_z = 0.0F;
+    for (std::uint32_t t = 0; t < walk.view.track_count(); ++t) {
+      const a::ClipTrackRecord track = walk.view.track(t);
+      if (track.bone == root && track.translation.key_count != 0U) {
+        const std::span<const std::byte> keys = walk.view.key_values(track.translation);
+        std::memcpy(&end_z, keys.data() + keys.size() - 4U, sizeof(end_z));
+      }
+    }
+    require(std::abs(end_z - 1.409F) < 0.001F,
+            "pw0_walk_l's root track ends at z = +1.409: " + std::to_string(end_z));
+  }
+  {
+    // A rotation key against the stored one, read by clip_reader.hpp's
+    // framing from the install's record.
+    const ReadContainer bundle(arguments.install / kPw0Directory / "motion/compress/bundler.cpr");
+    const cc::CprRecord* record = bundle.container.find_record("pw0_walk_l._ba");
+    require(record != nullptr, "the install holds pw0_walk_l._ba");
+    const std::span<const std::byte> stored = record->payload;
+    // The bone-to-track map at 0x18, the per-bone flags after it, then the
+    // track offsets.
+    const std::size_t bones = u32_at(stored, 0x14U);
+    const std::size_t offsets = 0x18U + (8U * bones);
+    bool compared = false;
+    for (std::uint32_t t = 0; t < walk.view.track_count() && !compared; ++t) {
+      const a::ClipTrackRecord track = walk.view.track(t);
+      if (track.rotation.key_count == 0U ||
+          track.rotation.encoding != static_cast<std::uint32_t>(a::ClipKeyEncoding::Half4)) {
+        continue;
+      }
+      const std::size_t mapped = u32_at(stored, 0x18U + (4U * std::size_t{track.bone}));
+      const std::uint32_t at = u32_at(stored, offsets + (4U * mapped));
+      const std::uint32_t descriptor = u32_at(stored, at + 0x30U);
+      const std::uint32_t values = u32_at(stored, descriptor + 28U);
+      const std::span<const std::byte> cooked = walk.view.key_values(track.rotation);
+      std::array<std::uint16_t, 4> want{};
+      std::array<std::uint16_t, 4> got{};
+      std::memcpy(want.data(), stored.data() + values, sizeof(want));
+      std::memcpy(got.data(), cooked.data(), sizeof(got));
+      want[0] ^= 0x8000U;
+      want[1] ^= 0x8000U;
+      require(got == want, "a rotation key is the stored one with x and y negated, bone " +
+                               std::to_string(track.bone));
+      compared = true;
+    }
+    require(compared, "pw0_walk_l has a keyed half-float rotation");
+  }
+  require(!cached_clip(cache, "pw0_die_snip_fr").view.loops(), "pw0_die_snip_fr does not loop");
+
+  const CachedClip stagger = cached_clip(cache, "pw0_at_stagger");
+  require((stagger.view.header().flags & a::kClipHasBlendIn) != 0U &&
+              stagger.view.header().blend_in_seconds == 10.0F / 60.0F,
+          "pw0_at_stagger blends in over 10 frames at 60 a second");
+  const EventStarts se = events_of(stagger.view, a::ClipEventKind::Se);
+  require(std::find(se.starts.begin(), se.starts.end(), 26) != se.starts.end() &&
+              std::find(se.starts.begin(), se.starts.end(), 38) != se.starts.end(),
+          "pw0_at_stagger has SE events at frames 26 and 38");
+  require(events_of(stagger.view, a::ClipEventKind::Kak).ended >= 1U,
+          "pw0_at_stagger has a KAK event with a start and an end");
+  require(events_of(cached_clip(cache, "pw0_stay").view, a::ClipEventKind::Fac).starts ==
+              std::vector<std::int32_t>{31, 34, 68, 141, 202, 215, 353, 357},
+          "pw0_stay has eight FAC events at frames 31, 34, 68, 141, 202, 215, 353 and 357");
+
+  const Census everything = take_census(cache, kFixturePrefixes);
+  require(everything.ids.at(content::AssetKind::Rig) ==
+              std::set<std::string>{"remaster.chara.m20.rig", "remaster.chara.pw0.rig",
+                                    "remaster.chara.pw5.rig"},
+          "three rig assets, PW0's description's, PW5's and M20's, none for the other models");
+  const CachedAsset rig_asset =
+      cached_asset(cache, std::string(kPw0AuthoredPrefix) + "rig", content::AssetKind::Rig);
+  a::RigAssetView rig;
+  require(a::decode_rig_asset(rig_asset.payload, rig).error == a::RigAssetError::None,
+          "the rig decodes");
+  require(rig.layer_count() == 5U, "PW0's rig has five layers");
+  require(rig.header().node_count == 41U && rig.header().collider_count == 3U &&
+              rig.header().root_count == 9U && rig.root(0).control_point == 6U,
+          "PW0's rig has 41 nodes, 3 colliders and 9 roots, root 0 at control point 6");
+  // The skeletons of the models the descriptions name carry the rig id and
+  // their own control points; control point 6's first point of PW0's is
+  // stored as (0.0329306, 1.6491134, -0.0794653).
+  for (const std::string_view model : {"model.pw0.mesh", "model.pw1.mesh", "model.pw2.mesh"}) {
+    const CachedAsset asset =
+        cached_asset(cache, std::string(model) + ".skeleton", content::AssetKind::Skeleton);
+    a::SkeletonAssetView view;
+    require(a::decode_skeleton_asset(asset.payload, view).error == a::SkeletonAssetError::None &&
+                view.rig_id() == "remaster.chara.pw0.rig" && view.control_point_count() > 6U &&
+                view.control_point(6).present == 1U,
+            std::string(model) + "'s skeleton names PW0's rig and holds control point 6");
+  }
+  const a::ControlPointRecord point = skeleton.control_point(6);
+  require(std::abs(point.points[0] - 0.0329306F) < 1e-6F &&
+              std::abs(point.points[1] - 1.6491134F) < 1e-6F &&
+              std::abs(point.points[2] - 0.0794653F) < 1e-6F,
+          "PW0's control point 6's first point in the engine's space");
+  {
+    const CachedAsset asset =
+        cached_asset(cache, "model.m20.mesh.skeleton", content::AssetKind::Skeleton);
+    a::SkeletonAssetView view;
+    require(a::decode_skeleton_asset(asset.payload, view).error == a::SkeletonAssetError::None &&
+                view.rig_id() == "remaster.chara.m20.rig" && view.control_point_count() == 0U,
+            "M20's skeleton names its rig and holds no control point");
+  }
+
+  {
+    // PW0's deformable groups' streams.
+    namespace geometry = bw::geometry;
+    const CachedAsset pw0 = cached_asset(cache, kPw0Mesh, content::AssetKind::Mesh);
+    geometry::MeshAssetView mesh;
+    require(geometry::decode_mesh_asset(pw0.payload, mesh).error == geometry::MeshAssetError::None,
+            "PW0's mesh decodes");
+    std::size_t deformable = 0;
+    for (std::uint32_t g = 0; g < mesh.group_count(); ++g) {
+      const geometry::MeshGroupRecord group = mesh.group(g);
+      const geometry::VertexStreamLayout layout = mesh.layout(group);
+      bool slots = false;
+      for (std::uint8_t k = 0; k < layout.attribute_count; ++k) {
+        slots = slots || layout.attributes[k].attribute == geometry::VertexAttribute::BoneSlots;
+      }
+      if (!slots && group.morph_set == geometry::kNoMorphSet) {
+        continue;
+      }
+      ++deformable;
+      std::vector<geometry::VertexAttribute> first;
+      std::uint32_t offset = 0;
+      bool ordered = true;
+      for (const geometry::VertexAttribute moving :
+           {geometry::VertexAttribute::Position, geometry::VertexAttribute::Normal,
+            geometry::VertexAttribute::Tangent}) {
+        for (std::uint8_t k = 0; k < layout.attribute_count; ++k) {
+          const geometry::VertexAttributeDescription& d = layout.attributes[k];
+          if (d.attribute == moving) {
+            ordered = ordered && d.stream == 0U && d.offset == offset;
+            offset += geometry::element_bytes(d.type);
+          }
+        }
+      }
+      for (std::uint8_t k = 0; k < layout.attribute_count; ++k) {
+        const geometry::VertexAttribute attribute = layout.attributes[k].attribute;
+        const bool moving = attribute == geometry::VertexAttribute::Position ||
+                            attribute == geometry::VertexAttribute::Normal ||
+                            attribute == geometry::VertexAttribute::Tangent;
+        ordered = ordered && (moving || layout.attributes[k].stream == 1U);
+      }
+      require(ordered && layout.streams[0].stride == offset, g,
+              "a deformable group: Position, Normal, Tangent in stream 0, the rest in stream 1");
+    }
+    require(deformable > 0U, "PW0 has deformable groups");
+    const auto vertex_colour = [&cache](std::string_view model, std::uint32_t material) {
+      const std::string id = std::string(model) + ".material." + std::to_string(material);
+      const CachedAsset asset = cached_asset(cache, id, content::AssetKind::Material);
+      bw::materials::MaterialAssetView view;
+      require(bw::materials::decode_material_asset(asset.payload, view).error ==
+                  bw::materials::MaterialAssetError::None,
+              "the material decodes: " + id);
+      const bw::materials::MaterialAssetView::SwitchLookup found =
+          view.find_switch(bw::materials::kVertexColorSwitch);
+      return found.found && found.value;
+    };
+    for (std::uint32_t k = 0; k < mesh.header().material_count; ++k) {
+      require(!vertex_colour(kPw0Mesh, k), k, "PW0's material has vertex_color clear");
+    }
+    const CachedAsset m20_mesh = cached_asset(cache, "model.m20.mesh", content::AssetKind::Mesh);
+    geometry::MeshAssetView m20_view;
+    require(geometry::decode_mesh_asset(m20_mesh.payload, m20_view).error ==
+                geometry::MeshAssetError::None,
+            "M20's mesh decodes");
+    for (std::uint32_t k = 0; k < m20_view.header().material_count; ++k) {
+      require(vertex_colour("model.m20.mesh", k), k, "M20's material has vertex_color set");
+    }
+  }
+
+  // M20: its material clip's weight tracks and its mesh's track bindings,
+  // the TANM chunks of first word 0, the `.t0` ones, to set 0's offsets,
+  // and of first word 1, the `.t1` ones, to set 1's.
+  const CachedAsset matanim =
+      cached_asset(cache, "model.m20.matanim.nocompress.matanim_m20_rotation_l",
+                   content::AssetKind::AnimationClip);
+  a::ClipAssetView material_clip;
+  require(a::decode_clip_asset(matanim.payload, material_clip).error == a::ClipAssetError::None,
+          "M20's material clip decodes");
+  std::set<std::string> tracks;
+  for (std::uint32_t t = 0; t < material_clip.weight_track_count(); ++t) {
+    tracks.insert(std::string(material_clip.weight_track_name(t)));
+  }
+  std::set<std::string> expected;
+  for (const char* material : {"Material6", "Material5", "Material4"}) {
+    for (const char* track : {".t0.u", ".t0.v", ".t1.u", ".t1.v"}) {
+      expected.insert(std::string(material) + track);
+    }
+  }
+  require(material_clip.weight_track_count() == 12U && tracks == expected,
+          "M20's material clip has the 12 tracks Material{6,5,4}.t{0,1}.{u,v}");
+  const CachedAsset m20 = cached_asset(cache, "model.m20.mesh", content::AssetKind::Mesh);
+  bw::geometry::MeshAssetView mesh;
+  require(bw::geometry::decode_mesh_asset(m20.payload, mesh).error ==
+              bw::geometry::MeshAssetError::None,
+          "M20's mesh decodes");
+  std::set<std::string> bound;
+  for (std::uint32_t b = 0; b < mesh.track_binding_count(); ++b) {
+    const std::string track(mesh.track_binding_track(b));
+    const std::string set = track.find(".t1.") != std::string::npos ? "1" : "0";
+    const std::string_view axis = track.ends_with(".u") ? "u" : "v";
+    require(mesh.track_binding_parameter(b) == "texcoord" + set + "_offset_" + std::string(axis),
+            "binding " + std::to_string(b) + " of " + track + " names its set's and axis' offset");
+    bound.insert(track);
+  }
+  require(bound == expected, "M20's bindings name the twelve .t0 and .t1 tracks");
+  require(mesh.track_binding_count() == 12U, "M20 has " +
+                                                 std::to_string(mesh.track_binding_count()) +
+                                                 " bindings, one per track per draw");
+}
+
+// (conversion.hpp, "Cloth and bodies"; cloth_conversion.hpp, rule 14;
+// bodies_asset.hpp; cloth_asset.hpp; mesh_asset.hpp, rule 8) over the six
+// player models as the fixture converted them: PW0 to PW3 each have a
+// cloth asset that decodes, which holds every piece to a kinematic
+// particle (cloth_asset.hpp, rule 9), a mesh naming it, and a bodies asset
+// whose bodies are the ones in the garment's reach; PW4, with no garment
+// triangle, and PW5, whose description has no garment, have neither and
+// their runs failed nothing (the fixture's exit); PW5's skeleton names its
+// own rig, which holds a chain driving the sway bones. Alone catches a
+// body kept out of reach or one in reach dropped, a piece left without a
+// fixed particle, or a model without a garment given cloth or bodies.
+void cloth_and_bodies(const Arguments& arguments) {
+  require(!arguments.pw0_cache.empty(), "the PW0 cache is given");
+  const fs::path& cache = arguments.pw0_cache;
+  const auto absent = [&cache](const std::string& id) {
+    return !fs::exists(cache / content::asset_relative_path(content::make_asset_id(id).id));
+  };
+  const std::array<std::pair<std::string_view, std::set<std::string_view>>, 6> models{{
+      {"pw0",
+       {"HipsBone", "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"}},
+      {"pw1", {"HipsBone", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"}},
+      {"pw2", {"HipsBone", "Spine", "LeftUpLeg", "RightUpLeg"}},
+      {"pw3", {"HipsBone", "LeftUpLeg", "RightUpLeg"}},
+      {"pw4", {}},
+      {"pw5", {}},
+  }};
+  for (const auto& [model, reach] : models) {
+    const std::string mesh_id = "model." + std::string(model) + ".mesh";
+    const CachedAsset mesh_asset = cached_asset(cache, mesh_id, content::AssetKind::Mesh);
+    bw::geometry::MeshAssetView mesh;
+    require(bw::geometry::decode_mesh_asset(mesh_asset.payload, mesh).error ==
+                bw::geometry::MeshAssetError::None,
+            mesh_id + " decodes");
+    const std::string cloth_id = mesh_id + ".cloth";
+    if (reach.empty()) {
+      require(mesh.cloth_id().empty() && absent(cloth_id) && absent(mesh_id + ".bodies"),
+              mesh_id + " has no garment: no cloth, no bodies and no cloth id");
+      continue;
+    }
+    const CachedAsset skeleton_asset =
+        cached_asset(cache, mesh_id + ".skeleton", content::AssetKind::Skeleton);
+    bw::animation::SkeletonAssetView skeleton;
+    require(bw::animation::decode_skeleton_asset(skeleton_asset.payload, skeleton).error ==
+                bw::animation::SkeletonAssetError::None,
+            mesh_id + "'s skeleton decodes");
+    const CachedAsset bodies_asset =
+        cached_asset(cache, mesh_id + ".bodies", content::AssetKind::Bodies);
+    bw::cloth::BodiesAssetView bodies;
+    require(bw::cloth::decode_bodies_asset(bodies_asset.payload, bodies).error ==
+                bw::cloth::BodiesAssetError::None,
+            mesh_id + "'s bodies decode");
+    std::set<std::string_view> on;
+    for (std::uint32_t b = 0; b < bodies.body_count(); ++b) {
+      on.insert(skeleton.name(bodies.body(b).bone));
+    }
+    require(on == reach, mesh_id + "'s bodies are those in the garment's reach");
+    require(bodies.collider_triangle_count() > 0U && bodies.collider_vertex_count() > 0U,
+            mesh_id + "'s bodies hold a body-surface collider (cloth_conversion.hpp, rule 16)");
+    const CachedAsset cloth_asset = cached_asset(cache, cloth_id, content::AssetKind::Cloth);
+    bw::cloth::ClothAssetView cloth;
+    require(bw::cloth::decode_cloth_asset(cloth_asset.payload, cloth).error ==
+                    bw::cloth::ClothAssetError::None &&
+                cloth.bodies_id() == mesh_id + ".bodies",
+            cloth_id + " decodes, every piece held, and names the bodies");
+    // The garment block of PW0's rig, through rule 15 (cloth_conversion.hpp).
+    const cc::GarmentConstants garment =
+        cc::garment_constants({{0.0F, -6.125F, 0.0F}, 0.25F, {0.3F, 0.45F, 0.3F}, 0.7F, 0.5F});
+    const bw::cloth::ClothConstantsRecord& k = cloth.constants();
+    require(k.gravity == garment.gravity && k.damping == garment.damping &&
+                k.linear_velocity_scale == garment.linear_velocity_scale &&
+                k.linear_velocity_noise_slope == garment.linear_velocity_noise_slope &&
+                k.linear_velocity_noise_offset == garment.linear_velocity_noise_offset,
+            cloth_id + " holds the garment block's values, converted");
+    require(mesh.cloth_id() == cloth_id, mesh_id + " names its cloth");
+  }
+  const CachedAsset skeleton_asset =
+      cached_asset(cache, "model.pw5.mesh.skeleton", content::AssetKind::Skeleton);
+  bw::animation::SkeletonAssetView skeleton;
+  require(bw::animation::decode_skeleton_asset(skeleton_asset.payload, skeleton).error ==
+                  bw::animation::SkeletonAssetError::None &&
+              skeleton.rig_id() == "remaster.chara.pw5.rig",
+          "PW5's skeleton names its own rig");
+  const CachedAsset rig_asset =
+      cached_asset(cache, "remaster.chara.pw5.rig", content::AssetKind::Rig);
+  bw::animation::RigAssetView rig;
+  require(bw::animation::decode_rig_asset(rig_asset.payload, rig).error ==
+              bw::animation::RigAssetError::None,
+          "PW5's rig decodes");
+  bool sway = false;
+  for (std::uint32_t n = 0; n < rig.header().node_count; ++n) {
+    sway = sway || rig.text(rig.node(n).bone).starts_with("zcp_");
+  }
+  require(sway, "PW5's rig holds a chain driving the sway bones");
 }
 
 // ---- a synthetic install ----------------------------------------------------
@@ -815,6 +1291,8 @@ void input_hash_from_items(const Arguments& arguments) {
 using Scenario = bw::testing::Scenario<Arguments>;
 constexpr std::array kScenarios{
     Scenario{"pw0_counts", &pw0_counts},
+    Scenario{"pw0_animation", &pw0_animation},
+    Scenario{"cloth_and_bodies", &cloth_and_bodies},
     Scenario{"incremental_reconverts_dependents", &incremental_reconverts_dependents},
     Scenario{"shared_texture_resolves", &shared_texture_resolves},
     Scenario{"collision_fails_second_container", &collision_fails_second_container},

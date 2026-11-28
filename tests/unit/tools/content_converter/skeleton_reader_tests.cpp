@@ -114,11 +114,15 @@ void synthetic_pair_and_errors() {
     require(b.name == e.name && b.id == e.id && b.parent == e.parent && b.field_12 == e.field_12 &&
                 b.field_20 == e.field_20,
             k, "name, id, parent and the two fields as stored");
-    require(b.a.rotation[0] == value(k, 0) && b.a.rotation[3] == value(k, 3) &&
-                b.a.translation[0] == value(k, 4) && b.a.scale[2] == value(k, 9),
+    // In the engine's space (conversion.hpp, "Space"): rotation x and y
+    // and translation z negated, the rest as stored.
+    require(b.a.rotation[0] == -value(k, 0) && b.a.rotation[1] == -value(k, 1) &&
+                b.a.rotation[3] == value(k, 3) && b.a.translation[0] == value(k, 4) &&
+                b.a.translation[2] == -value(k, 6) && b.a.scale[2] == value(k, 9),
             k, "block A");
-    require(b.b.rotation[0] == value(k, 10) && b.b.translation[2] == value(k, 16) &&
-                b.b.scale[0] == value(k, 17) && b.b.scale[2] == value(k, 19),
+    require(b.b.rotation[0] == -value(k, 10) && b.b.rotation[1] == -value(k, 11) &&
+                b.b.translation[2] == -value(k, 16) && b.b.scale[0] == value(k, 17) &&
+                b.b.scale[2] == value(k, 19),
             k, "block B");
   }
 

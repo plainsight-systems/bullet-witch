@@ -1,0 +1,16 @@
+# Upper body over lower: pw0_reload_walk_magazine on the override layer
+# over pw0_walk_l on the base, then the layer stopped over 1/3 s; dumped
+# 40 ticks in, 10 ticks into the stop and 30 ticks after it. Dumps are
+# written relative to the working directory.
+# Seen from the camera's default, which faces her front.
+play base model.pw0.motion.compress.pw0_walk_l loop
+play upper model.pw0.motion.compress.pw0_reload_walk_magazine blend 0.3 linear hold
+tick 12
+tick 27
+dump override_reload.png
+stop upper blend 0.3333333 linear
+tick 9
+dump override_stop_mid.png
+tick 1
+tick 18
+dump override_after.png

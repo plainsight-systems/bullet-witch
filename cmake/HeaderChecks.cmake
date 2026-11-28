@@ -119,6 +119,30 @@ set(BW_PUBLIC_HEADERS
   bw/rendering/postprocess/grade_bake.hpp
   bw/rendering/postprocess/tone_mapping.hpp
   bw/rendering/postprocess/post_chain.hpp
+  bw/rendering/geometry/deformation_shaders.hpp
+  bw/rendering/geometry/weight_binding.hpp
+  bw/rendering/geometry/bone_buffer.hpp
+  bw/rendering/geometry/skinned_instances.hpp
+  bw/rendering/materials/track_binding.hpp
+  bw/animation/pose.hpp
+  bw/animation/clip_asset.hpp
+  bw/animation/sampling.hpp
+  bw/animation/clip_set_asset.hpp
+  bw/animation/weighted_set.hpp
+  bw/animation/rig_asset.hpp
+  bw/animation/bound_rig.hpp
+  bw/animation/layers.hpp
+  bw/animation/controls.hpp
+  bw/animation/player.hpp
+  bw/content_converter/clip_reader.hpp
+  bw/content_converter/clip_record_reader.hpp
+  bw/content_converter/control_point_reader.hpp
+  bw/content_converter/rig_text.hpp
+  bw/content_converter/clip_set_text.hpp
+  bw/cloth/bodies_asset.hpp
+  bw/cloth/cloth_asset.hpp
+  bw/cloth/simulation.hpp
+  bw/content_converter/cloth_conversion.hpp
 )
 # The shader_compiler tool's headers exist as a target only with the shader
 # toolchain configured (tools/shader_compiler is added under it).
@@ -165,7 +189,7 @@ foreach(check IN ITEMS public_header_contracts internal_header_contracts)
     bw_platform_time_headers bw_macos_time_headers bw_platform_tasks_headers
     bw_platform_diagnostics_headers bw_platform_process_headers bw_shaders_headers bw_rhi_headers
     bw_platform_window_headers bw_macos_window_headers bw_geometry_headers
-    bw_game_host_options_headers bw_content_headers bw_animation_headers
+    bw_game_host_options_headers bw_content_headers bw_animation_headers bw_cloth_headers
     bw_texture_asset_headers bw_materials_headers bw_content_converter_headers
     bw_scene_headers bw_graph_headers bw_capture_headers bw_character_viewer_headers
     bw_postprocess_headers

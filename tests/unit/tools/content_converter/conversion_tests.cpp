@@ -358,9 +358,10 @@ cc::MeshGroupData handed_group(std::span<const HandedVertex> vertices, bool texc
   return group;
 }
 
-// Group 0: triangle A (v0, v1, v2) is not mirrored, B (v0, v2, v3) is, so v0
-// and v2 split; C (v4, v5, v6) has no texture area. Group 1 has Tangent and
-// no texture coordinate set 0. The morph set is group 0's, two targets, each
+// Group 0, two draws: draw 0 holds triangle A (v0, v1, v2), not mirrored,
+// and B (v0, v2, v3), mirrored, so v0 and v2 split; draw 1 holds C (v4, v5,
+// v6) at base vertex 4, with no texture area. Group 1 has Tangent and no
+// texture coordinate set 0. The morph set is group 0's, two targets, each
 // vertex's delta distinct.
 struct HandedMesh {
   cc::MeshAssetData mesh;
@@ -377,9 +378,12 @@ HandedMesh handed_mesh() {
       {{2.0F, 1.0F, 0.0F}, {kHalfHalf, kHalfHalf}},
   }};
   HandedMesh m;
-  m.mesh.groups.push_back(handed_group(vertices, true, {0, 1, 2, 0, 2, 3, 4, 5, 6}, 0));
-  m.mesh.groups.push_back(handed_group(std::span(vertices).first(3), false, {0, 1, 2}, 1));
-  m.mesh.draws = {{0, 0, 7, 0, 9, 0, g::kNoBoneMap, 0}, {0, 0, 3, 0, 3, 0, g::kNoBoneMap, 0}};
+  m.mesh.groups.push_back(handed_group(vertices, true, {0, 1, 2, 0, 2, 3, 0, 1, 2}, 0));
+  m.mesh.groups[0].draw_count = 2;
+  m.mesh.groups.push_back(handed_group(std::span(vertices).first(3), false, {0, 1, 2}, 2));
+  m.mesh.draws = {{0, 0, 4, 0, 6, 0, g::kNoBoneMap, 0},
+                  {4, 0, 3, 6, 3, 0, g::kNoBoneMap, 0},
+                  {0, 0, 3, 0, 3, 0, g::kNoBoneMap, 0}};
   m.mesh.material_count = 1;
   cc::MorphTargetsData set{0, 7, {}};
   for (std::uint8_t t = 0; t < 2; ++t) {
@@ -395,10 +399,12 @@ HandedMesh handed_mesh() {
 
 // (conversion.hpp, write_tangent_handedness, Meshes, tangent handedness,
 // TangentHandednessError): w per corner, -1 unmirrored and +1 mirrored; a
-// vertex whose corners disagree keeps -1 and its copy, appended after the
-// originals in their order, takes +1 with both streams and every target's
-// delta repeated and the mirrored triangle's indices naming it; the draw's
-// vertex_count widened to the last index it names, min_index kept. A vertex
+// vertex whose corners disagree keeps -1 and its copy, placed after the last
+// vertex of its draw in the originals' order, takes +1 with both streams and
+// every target's delta repeated and the mirrored triangle's indices naming
+// it; the draw's vertex_count grows by its copies, min_index kept; the later
+// draw's base vertex rises by the copies, its vertices, deltas and indices
+// unchanged. A vertex
 // used only by a triangle with no texture area, and every vertex of a group
 // without texture coordinate set 0, takes -1. Then one row per error name,
 // each breaking one rule, naming its group. Alone catches a sign written per
@@ -415,13 +421,13 @@ void tangent_handedness() {
           "v0 and v2 are copied once each");
   constexpr std::int16_t kMinus = -32767;
   constexpr std::int16_t kPlus = 32767;
-  const std::array<std::int16_t, 9> w{kMinus, kMinus, kMinus, kPlus, kMinus,
-                                      kMinus, kMinus, kPlus,  kPlus};
+  const std::array<std::int16_t, 9> w{kMinus, kMinus, kMinus, kPlus, kPlus,
+                                      kPlus,  kMinus, kMinus, kMinus};
   for (std::size_t v = 0; v < w.size(); ++v) {
     require(i16_at(group.stream0, (v * kStride0) + kTangentW0) == w[v], v, "w per corner");
   }
   // Each copy and its original.
-  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> kCopies{{{7, 0}, {8, 2}}};
+  constexpr std::array<std::pair<std::size_t, std::size_t>, 2> kCopies{{{4, 0}, {5, 2}}};
   const auto same = [](std::span<const std::byte> bytes, std::size_t a, std::size_t b,
                        std::size_t length) {
     return std::equal(bytes.begin() + static_cast<std::ptrdiff_t>(a),
@@ -434,10 +440,17 @@ void tangent_handedness() {
                      kPositionStride),
             copy, "the copy repeats both streams of its original but w");
   }
-  require(group.indices == std::vector<std::uint16_t>{0, 1, 2, 7, 8, 3, 4, 5, 6},
+  require(group.indices == std::vector<std::uint16_t>{0, 1, 2, 4, 5, 3, 0, 1, 2},
           "the mirrored triangle names the copies");
-  require(m.mesh.draws[0].vertex_count == 9U && m.mesh.draws[0].min_index == 0U,
-          "the draw's vertex_count reaches the copies, min_index kept");
+  require(m.mesh.draws[0].vertex_count == 6U && m.mesh.draws[0].min_index == 0U,
+          "the draw's vertex_count grows by its copies, min_index kept");
+  const HandedMesh before = handed_mesh();
+  require(m.mesh.draws[1].base_vertex == 6U && m.mesh.draws[1].vertex_count == 3U &&
+              std::equal(before.mesh.groups[0].stream1.begin() +
+                             static_cast<std::ptrdiff_t>(4 * kPositionStride),
+                         before.mesh.groups[0].stream1.end(),
+                         group.stream1.begin() + static_cast<std::ptrdiff_t>(6 * kPositionStride)),
+          "the later draw's base rises by the copies, its vertices unchanged");
   const cc::MorphTargetsData& set = m.morph_sets[0];
   require(set.vertex_count == 9U, "the morph set counts the copies");
   for (std::size_t t = 0; t < set.targets.size(); ++t) {
@@ -449,6 +462,12 @@ void tangent_handedness() {
                    g::kMorphDeltaBytes),
               t, "the copy repeats its original's delta");
     }
+    const std::vector<std::byte>& stored = before.morph_sets[0].targets[t].deltas;
+    require(std::equal(
+                stored.begin() + static_cast<std::ptrdiff_t>(std::size_t{4} * g::kMorphDeltaBytes),
+                stored.end(),
+                deltas.begin() + static_cast<std::ptrdiff_t>(std::size_t{6} * g::kMorphDeltaBytes)),
+            t, "the later draw's deltas move with its vertices");
   }
   const cc::MeshGroupData& bare = m.mesh.groups[1];
   for (std::size_t v = 0; v < bare.vertex_count; ++v) {
@@ -469,11 +488,11 @@ void tangent_handedness() {
          h.mesh.groups[1].layout.attributes[2].type = g::VertexElementType::UByte4Norm;
        },
        E::TangentTypeUnsupported, 1},
-      {"a draw past the group's indices", [](HandedMesh& h) { h.mesh.draws[1].index_count = 6; },
+      {"a draw past the group's indices", [](HandedMesh& h) { h.mesh.draws[2].index_count = 6; },
        E::DrawOutOfRange, 1},
       {"two draws sharing an index position",
        [](HandedMesh& h) {
-         h.mesh.draws.push_back(h.mesh.draws[1]);
+         h.mesh.draws.push_back(h.mesh.draws[2]);
          h.mesh.groups[1].draw_count = 2;
        },
        E::DrawRangesOverlap, 1},

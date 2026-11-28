@@ -1,19 +1,26 @@
 #include "bw/rendering/materials/material_buffer.hpp"
 
 #include "bw/memory/alignment.hpp"
+#include "bw/rendering/graph/access.hpp"
+#include "bw/rendering/graph/builder.hpp"
+#include "bw/rendering/graph/declaration.hpp"
 #include "bw/rendering/materials/material.hpp"
 #include "bw/rendering/rhi/access.hpp"
+#include "bw/rendering/rhi/command_list.hpp"
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/resources.hpp"
 #include "bw/rendering/shaders/parameter_block.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Responsibility: the out-of-line part of bw/rendering/materials/material_buffer.hpp.
 //
@@ -28,7 +35,16 @@
 //     order; update finds the slot there by binary search on the offset and
 //     accepts it only when offset and size both match. Any other slot, a
 //     forged one inside the placed bytes included, is SlotInvalid, as is a
-//     slot whose size differs from the instance's block.
+//     slot whose size differs from the instance's block. queue finds the
+//     slot the same way.
+//   - The buffer is imported into each frame entering and leaving
+//     ShaderResourcePixel, the access it is created in, so it leaves every
+//     frame as it entered the first.
+//   - A declared upload packs the queued blocks, in the order first queued,
+//     into one new buffer made with them as its initial data; the Copy pass
+//     copies the k-th block from the sum of the earlier blocks' sizes to its
+//     range. The bytes packed are what the CPU copy holds at the
+//     declaration, the last value queued for each range.
 //
 // A block is refilled when its values change, then reused by every draw.
 // Every block is a range of one buffer, not a buffer of its own, which is
@@ -51,6 +67,17 @@ namespace {
   return device.unlock_buffer(buffer) == rhi::LockError::None;
 }
 
+// Whether `slot` is a range add returned (`slots` is in offset order) and
+// the block it is given has the range's size.
+[[nodiscard]] bool issued(const std::vector<MaterialSlot>& slots, MaterialSlot slot,
+                          std::size_t block_size) noexcept {
+  const auto found = std::lower_bound(
+      slots.begin(), slots.end(), slot.offset,
+      [](const MaterialSlot& held, std::uint32_t offset) { return held.offset < offset; });
+  return found != slots.end() && found->offset == slot.offset && found->size == slot.size &&
+         slot.size == block_size;
+}
+
 } // namespace
 
 MaterialBufferFailure create_material_buffer(rhi::Device& device, std::uint32_t capacity_bytes,
@@ -62,7 +89,8 @@ MaterialBufferFailure create_material_buffer(rhi::Device& device, std::uint32_t 
   }
   rhi::BufferDescription description{};
   description.size = capacity_bytes;
-  description.usage = rhi::BufferUsage::ShaderResource | rhi::BufferUsage::Upload;
+  description.usage = rhi::BufferUsage::ShaderResource | rhi::BufferUsage::Upload |
+                      rhi::BufferUsage::CopyDestination;
   description.initial_access = rhi::Access::ShaderResourcePixel;
   description.debug_name = debug_name;
   rhi::BufferResult created = device.create_buffer(description);
@@ -107,11 +135,7 @@ MaterialBufferFailure MaterialBuffer::update(rhi::Device& device, MaterialSlot s
                                              const MaterialInstance& instance, bool& wrote) {
   wrote = false;
   const std::span<const std::byte> block = instance.block();
-  const auto issued = std::lower_bound(
-      slots_.begin(), slots_.end(), slot.offset,
-      [](const MaterialSlot& held, std::uint32_t offset) { return held.offset < offset; });
-  if (issued == slots_.end() || issued->offset != slot.offset || issued->size != slot.size ||
-      slot.size != block.size()) {
+  if (!issued(slots_, slot, block.size())) {
     return failed(MaterialBufferError::SlotInvalid);
   }
   const auto held = bytes_.begin() + slot.offset;
@@ -124,6 +148,88 @@ MaterialBufferFailure MaterialBuffer::update(rhi::Device& device, MaterialSlot s
   std::copy(block.begin(), block.end(), held);
   wrote = true;
   return {};
+}
+
+MaterialBufferFailure MaterialBuffer::queue(MaterialSlot slot, const MaterialInstance& instance,
+                                            bool& queued) {
+  queued = false;
+  const std::span<const std::byte> block = instance.block();
+  if (!issued(slots_, slot, block.size())) {
+    return failed(MaterialBufferError::SlotInvalid);
+  }
+  const auto held = bytes_.begin() + slot.offset;
+  if (std::equal(block.begin(), block.end(), held)) {
+    return {};
+  }
+  std::copy(block.begin(), block.end(), held);
+  if (std::none_of(queued_.begin(), queued_.end(),
+                   [slot](const MaterialSlot& q) { return q.offset == slot.offset; })) {
+    queued_.push_back(slot);
+  }
+  queued = true;
+  return {};
+}
+
+// The private access declare_material_upload needs.
+struct MaterialBufferUpload {
+  static MaterialBufferFailure declare(rhi::Device& device, MaterialBuffer& buffer,
+                                       MaterialUpload& upload, graph::FrameGraph& graph) {
+    // The frame's buffer first, so a refusal declares nothing.
+    rhi::Ref<rhi::Buffer> staging;
+    if (!buffer.queued_.empty()) {
+      std::vector<std::byte> packed;
+      for (const MaterialSlot& slot : buffer.queued_) {
+        const auto from = buffer.bytes_.begin() + slot.offset;
+        packed.insert(packed.end(), from, from + slot.size);
+      }
+      rhi::BufferDescription description{};
+      description.size = packed.size();
+      description.usage = rhi::BufferUsage::CopySource;
+      description.initial_access = rhi::Access::CopySource;
+      description.debug_name = "material upload";
+      rhi::BufferResult created = device.create_buffer(description, packed);
+      if (!created.ok()) {
+        return MaterialBufferFailure{MaterialBufferError::BufferFailed, created.error(),
+                                     std::string(created.detail())};
+      }
+      staging = std::move(created.value());
+    }
+    upload.handle = graph.import_buffer(graph::ImportedBuffer{
+        buffer.buffer_.get(), rhi::Access::ShaderResourcePixel, rhi::Access::ShaderResourcePixel});
+    upload.target = buffer.buffer_.get();
+    upload.staging = std::move(staging);
+    upload.staging_handle = {};
+    upload.ranges.clear();
+    if (buffer.queued_.empty()) {
+      return {};
+    }
+    upload.ranges = buffer.queued_;
+    upload.staging_handle = graph.import_buffer(graph::ImportedBuffer{
+        upload.staging.get(), rhi::Access::CopySource, rhi::Access::CopySource});
+    const std::array<graph::BufferUse, 2> uses{
+        graph::BufferUse{upload.handle, graph::Access::CopyDestination},
+        graph::BufferUse{upload.staging_handle, graph::Access::CopySource}};
+    graph.add_pass(
+        graph::PassDeclaration{"material upload", graph::PassKind::Copy, {}, uses, upload.record});
+    buffer.queued_.clear();
+    return {};
+  }
+};
+
+MaterialBufferFailure declare_material_upload(rhi::Device& device, MaterialBuffer& buffer,
+                                              MaterialUpload& upload, graph::FrameGraph& graph) {
+  return MaterialBufferUpload::declare(device, buffer, upload, graph);
+}
+
+void MaterialUpload::Record::operator()(graph::RecordContext& context) const {
+  rhi::Buffer* source = context.buffer(upload->staging_handle);
+  rhi::Buffer* destination = context.buffer(upload->handle);
+  std::uint64_t offset = 0;
+  for (const MaterialSlot& range : upload->ranges) {
+    context.list().copy_buffer(*source, *destination,
+                               rhi::BufferCopy{offset, range.offset, range.size});
+    offset += range.size;
+  }
 }
 
 MaterialReference MaterialBuffer::reference(MaterialSlot slot) const noexcept {

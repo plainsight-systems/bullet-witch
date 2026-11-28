@@ -1,6 +1,8 @@
 #ifndef BW_RENDERING_MATERIALS_MATERIAL_BUFFER_HPP
 #define BW_RENDERING_MATERIALS_MATERIAL_BUFFER_HPP
 
+#include "bw/rendering/graph/builder.hpp"
+#include "bw/rendering/graph/declaration.hpp"
 #include "bw/rendering/materials/material.hpp"
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/resources.hpp"
@@ -24,7 +26,8 @@
 // Contract.
 //   1. create_material_buffer makes a buffer of `capacity_bytes` (a
 //      multiple of shaders::kBlockAlignment and at least that many bytes;
-//      anything else is CapacityInvalid), usage ShaderResource and Upload, initial
+//      anything else is CapacityInvalid), usage ShaderResource, Upload and
+//      CopyDestination, initial
 //      access ShaderResourcePixel, named `debug_name`, with one raw view
 //      over the whole buffer (BufferFailed, ViewFailed with the device's
 //      error and detail). On a failure `out` is left empty.
@@ -42,10 +45,27 @@
 //      buffer index and the range's offset. It is the same value for every
 //      draw of that instance, and add and update are the only calls that
 //      write the buffer.
-//   5. A write lands in the bytes a frame still in flight may read. Every
-//      block of this slice is written before the first frame that draws
-//      it. Changing an instance that frames in flight are drawing is not
-//      supported here: such a frame reads either value.
+//   5. A write by add or update lands in the bytes a frame still in
+//      flight may read, so both are for a block no frame in flight draws:
+//      one written before the first frame that draws it.
+//   5a. A block that changes while frames draw it is changed by a command
+//      of the frame. queue(slot, instance) compares as update does and,
+//      when the block differs, keeps it for the next declared upload and
+//      takes it as what the range holds; nothing is written to the device
+//      by the call. declare_material_upload(device, buffer, upload, graph)
+//      imports the buffer into `graph`, entering and leaving the frame
+//      readable by shaders, and sets upload.handle; when blocks are
+//      queued it makes one buffer holding them and declares one Copy pass
+//      that copies each to its range, then the queue is empty. Every pass
+//      of that frame whose shaders read a material block declares
+//      upload.handle Sampled. A frame the device has not run yet reads
+//      each block as its own and earlier frames' copies left it, whatever
+//      later frames have queued. A device refusal is returned by its
+//      ResourceError with the device's detail text; the queue is kept and
+//      nothing is declared. A scene none of whose blocks change after its
+//      first frame need never declare an upload.
+//      This follows no source read: it is the form of the instance
+//      records' upload (bw/rendering/scene/instance_set.hpp, contract 7).
 //   6. A MaterialBuffer is movable and not copyable. The device must
 //      outlive it.
 //
@@ -101,6 +121,9 @@ public:
                                           MaterialSlot& slot);
   [[nodiscard]] MaterialBufferFailure update(rhi::Device& device, MaterialSlot slot,
                                              const MaterialInstance& instance, bool& wrote);
+  // SlotInvalid as update; `queued` says whether the block differed.
+  [[nodiscard]] MaterialBufferFailure queue(MaterialSlot slot, const MaterialInstance& instance,
+                                            bool& queued);
   [[nodiscard]] MaterialReference reference(MaterialSlot slot) const noexcept;
 
   [[nodiscard]] std::uint32_t capacity_bytes() const noexcept {
@@ -111,6 +134,7 @@ public:
 private:
   friend MaterialBufferFailure create_material_buffer(rhi::Device&, std::uint32_t, std::string_view,
                                                       MaterialBuffer&);
+  friend struct MaterialBufferUpload;
   rhi::Ref<rhi::Buffer> buffer_{};
   rhi::Ref<rhi::ShaderResourceView> view_{};
   // What the GPU buffer holds, so update can compare without reading it
@@ -120,7 +144,37 @@ private:
   // Every range add returned, in offset order, so update can tell a range
   // it issued from any other.
   std::vector<MaterialSlot> slots_{};
+  // The ranges queued since the last declared upload, each once.
+  std::vector<MaterialSlot> queued_{};
 };
+
+// The upload of the frame declared last. Neither copied nor moved: the
+// Copy pass borrows `record` until the frame is executed.
+struct MaterialUpload {
+  struct Record {
+    MaterialUpload* upload;
+    void operator()(graph::RecordContext& context) const;
+  };
+  graph::BufferHandle handle{};
+  rhi::Ref<rhi::Buffer> staging{};
+  graph::BufferHandle staging_handle{};
+  // Each queued range and where its bytes sit in `staging`.
+  std::vector<MaterialSlot> ranges{};
+  rhi::Buffer* target{};
+  Record record{this};
+
+  MaterialUpload() = default;
+  MaterialUpload(const MaterialUpload&) = delete;
+  MaterialUpload& operator=(const MaterialUpload&) = delete;
+  MaterialUpload(MaterialUpload&&) = delete;
+  MaterialUpload& operator=(MaterialUpload&&) = delete;
+  ~MaterialUpload() = default;
+};
+
+[[nodiscard]] MaterialBufferFailure declare_material_upload(rhi::Device& device,
+                                                            MaterialBuffer& buffer,
+                                                            MaterialUpload& upload,
+                                                            graph::FrameGraph& graph);
 
 [[nodiscard]] MaterialBufferFailure create_material_buffer(rhi::Device& device,
                                                            std::uint32_t capacity_bytes,

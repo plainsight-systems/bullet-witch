@@ -29,7 +29,11 @@
 // per-group reset); a CM1R applies to the next DIP inside the same
 // innermost DVOL or DGRP (7,768 of 7,768 maps; 11 DIPs sit directly under
 // a DGRP). Container framing: DGRP and DVOL carry one leading u32 and MCTL
-// two zero u32 before their children (every one of the 857 headers).
+// two zero u32 before their children (every one of the 857 headers). A
+// DGRP's leading u32 is the number the game shows and hides the group's
+// draws by, a bit of its model's 256-bit mask: a DIP takes the number of
+// the DGRP that holds it (each of the 53,783 DIPs sits under exactly one
+// DGRP; the largest number is 200).
 // Buffer record names carry three digits (vertex_000). Ten files nest a
 // VDCL inside DGRP or DVOL; the walk is by document order, so they read
 // the same.
@@ -38,7 +42,9 @@
 //   Types 2, 5, 8, 10, 15 are float3, ubyte4, ubyte4n, short4n, half2;
 //   usages 0 position, 1/0 bone slots, 1/1 bone weights, 3 normal, 5/n
 //   texture coordinate n (1..4), 6 tangent, 10/n color n (0..2). Anything
-//   else is DeclarationUnsupported, by name. The content numbers its
+//   else is DeclarationUnsupported, by name, as is a position, a normal
+//   or a tangent in a type other than float3 or short4n, the two types
+//   the space conversion negates z in. The content numbers its
 //   texture coordinates from 1; usage 5/n is the mesh's TexCoord(n - 1),
 //   so 5/1 is TexCoord0.
 //   VTX/VTXS data: u32 stream, buffer number, 0, stride; the buffer is the
@@ -58,15 +64,21 @@
 //   TS2V ("shapeoffset_NNN.bin"): "TS2V", 0x11223344, version, vertex
 //   count at +0x0c, shape count at +0x10, entry table offset at +0x48,
 //   data offset at +0x4c; 16-byte entries with a name offset counted from
-//   the record start; 32-byte names; deltas shape-major, 8 bytes per
-//   vertex. NNN pairs the set with
-//   the group whose VTXS names shapevertex_NNN.
+//   the record start; 32-byte names; deltas vertex-major, four half-floats
+//   each (x, y, z and 1.0): the delta of vertex v for shape s is the 8
+//   bytes at data offset + (v * shape count + s) * 8. NNN pairs the set
+//   with the group whose VTXS names shapevertex_NNN.
 //
 // Contract.
 //   read_mesh_container fills MeshSource from a parsed container: every
 //   group with its layout (validated by validate_vertex_stream_layout),
 //   buffers copied out, draws with their material and bone map indices,
-//   materials as raw blocks, bone maps, bounds, morph sets. A
+//   materials as raw blocks, bone maps, bounds, morph sets; each draw's
+//   visibility number is its DGRP's (DrawGroupMissing for a DIP under no
+//   DGRP, DrawGroupNumberInvalid for a number at or above
+//   geometry::kVisibilityNumbers). Positions, normals, tangents, indices,
+//   bounds and morph deltas are given in the engine's space
+//   (conversion.hpp, "Space"). A
 //   failure is returned as a MeshReadError with the chunk offset in
 //   the header payload. A material without its own knsS takes the nearest
 //   preceding knsS. A mesh with no CF1I material has material_count 0 and
@@ -113,6 +125,8 @@ enum class MeshReadError : std::uint8_t {
   MaterialBlockMalformed,
   MorphSetMalformed,
   MorphSetGroupMissing,
+  DrawGroupMissing,
+  DrawGroupNumberInvalid,
 };
 
 struct MeshReadFailure {

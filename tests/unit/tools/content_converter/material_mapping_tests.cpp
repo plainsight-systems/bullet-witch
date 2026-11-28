@@ -168,16 +168,17 @@ cc::MaterialBlock fixture_block() {
 
 // (material_mapping.hpp, map_material and the mapping onto the lit
 // template): row by row from a fixture block. Slots:
-// the three lit slots to texture and switch, the first of a repeated tag;
-// BTX1, BLDT, LENV and LUMX each to its switch = 1 and its id kept; an
-// unknown tag kept.
+// the four lit slots to texture and switch, the first of a repeated tag;
+// the vertex colour argument to switch vertex_color; BLDT, LENV and
+// LUMX each to its switch = 1 and its id kept; an unknown tag kept.
 // CF1I: CCOL as stored, LUMI r as (r, r, r, 0); SPCC, REFP x and an authored
 // FRSR through highlight_reflectance to the reflectance curve; the tint, the
 // base brightness weight and the opacity curve clamped; threshold 0.5; the
 // tags kept whole, then the rest unmapped in the stated order. Then
 // highlight_reflectance at two exponents, a block with no highlight
 // keeping the template's defaults, one with no FRSR writing no curve, and
-// one whose FRSR y + z, FRSA z and REFP z pass 1.
+// one whose FRSR y + z, FRSA z and REFP z pass 1; with no vertex colour,
+// vertex_color clear.
 void lit_mapping() {
   cc::MaterialBlock block = fixture_block();
   block.has_sssm = true;
@@ -194,38 +195,40 @@ void lit_mapping() {
                                               slot(tag_of("BLDT"), "model.pw0.texture.dds.e"),
                                               slot(tag_of("LENV"), "model.pw0.texture.dds.f"),
                                               slot(tag_of("LUMX"), "model.pw0.texture.dds.h")};
-  const cc::MaterialMapping mapped = cc::map_material(block, slots, cc::BaseAlpha::Opaque);
+  const cc::MaterialMapping mapped = cc::map_material(block, slots, cc::BaseAlpha::Opaque, true);
   require(mapped.ok(), "the block maps");
   const cc::MaterialAssetData& data = mapped.asset;
   require(data.template_name == m::kLitTemplate, "the lit template");
 
-  const std::array<std::pair<std::string_view, bool>, 7> switches{
+  const std::array<std::pair<std::string_view, bool>, 8> switches{
       {{m::kBaseColorMapSwitch, true},
        {m::kNormalMapSwitch, true},
        {m::kOcclusionReflectanceMapSwitch, true},
-       {cc::kSecondBaseColorSwitch, true},
+       {m::kBaseColor1MapSwitch, true},
+       {m::kVertexColorSwitch, true},
        {cc::kBlendMaskSwitch, true},
        {cc::kEnvironmentMapSwitch, true},
        {cc::kIlluminanceMapSwitch, true}}};
   require(data.switches.size() == switches.size(),
-          "the three lit switches, then base_color_1, blend_mask, environment_map and "
+          "the four lit switches, then vertex_color, blend_mask, environment_map and "
           "illuminance_map");
   for (std::size_t i = 0; i < switches.size(); ++i) {
     require(data.switches[i].name == switches[i].first &&
                 data.switches[i].value == switches[i].second,
             i, "switch in record order");
   }
-  const std::array<std::pair<std::string_view, std::string_view>, 3> textures{
+  const std::array<std::pair<std::string_view, std::string_view>, 4> textures{
       {{m::kBaseColorTexture, "model.pw0.texture.dds.a"},
        {m::kNormalTexture, "model.pw0.texture.dds.n"},
-       {m::kOcclusionReflectanceTexture, "model.pw0.texture.dds.g"}}};
-  require(data.textures.size() == textures.size(), "the three lit textures");
+       {m::kOcclusionReflectanceTexture, "model.pw0.texture.dds.g"},
+       {m::kBaseColor1Texture, "model.pw0.texture.dds.b"}}};
+  require(data.textures.size() == textures.size(), "the four lit textures");
   for (std::size_t i = 0; i < textures.size(); ++i) {
     require(data.textures[i].name == textures[i].first && data.textures[i].id == textures[i].second,
             i, "texture in slot order, the first of a repeated tag");
   }
   const float w = cc::highlight_reflectance(40.0F, 0.1F, 0.15F);
-  const std::array<std::pair<std::string_view, float>, 11> scalars{
+  const std::array<std::pair<std::string_view, float>, 12> scalars{
       {{m::kBlendModeParameter, 0.0F},
        {m::kRoughness, cc::roughness_from_exponent(40.0F)},
        {m::kReflectance, w * 0.2F},
@@ -236,8 +239,9 @@ void lit_mapping() {
        {m::kOpacityFacing, 0.5F},
        {m::kOpacityGrazing, 1.0F},
        {m::kOpacityFresnelExponent, 3.0F},
-       {m::kOpacityMaskThreshold, 0.5F}}};
-  require(data.scalars.size() == scalars.size(), "the eleven scalars");
+       {m::kOpacityMaskThreshold, 0.5F},
+       {m::kSpecularOcclusion, 0.0F}}};
+  require(data.scalars.size() == scalars.size(), "the twelve scalars");
   for (std::size_t i = 0; i < scalars.size(); ++i) {
     require(data.scalars[i].name == scalars[i].first && data.scalars[i].value == scalars[i].second,
             i, "scalar in record order, the curve's ends saturated, the weights clamped");
@@ -251,9 +255,9 @@ void lit_mapping() {
               data.vectors[1].value == std::array{5.0F, 5.0F, 5.0F, 0.0F},
           "CCOL as stored, LUMI's r as (r, r, r, 0)");
 
-  const std::array<std::string_view, 12> names{
-      "FRSR", "FRSA",       "REFP",         "ENVP",        "SPCC",    "PARF",
-      "FRSB", "SSSM.level", "knsS.feature", "knsS.second", "TR.BTX1", "TR.ZZZZ"};
+  const std::array<std::string_view, 11> names{
+      "FRSR", "FRSA",       "REFP",         "ENVP",        "SPCC",   "PARF",
+      "FRSB", "SSSM.level", "knsS.feature", "knsS.second", "TR.ZZZZ"};
   const std::vector<cc::UnmappedField>& unmapped = mapped.unmapped;
   require(unmapped.size() == names.size() + 4U, "every unmapped field");
   for (std::size_t i = 0; i < names.size(); ++i) {
@@ -265,7 +269,7 @@ void lit_mapping() {
           "decimal");
   std::uint32_t feature = 0;
   require(hex_value(unmapped[8].value, feature) && feature == block.knss_feature &&
-              unmapped[10].value == "model.pw0.texture.dds.b",
+              unmapped[10].value == "model.pw0.texture.dds.c",
           "the knsS word in hexadecimal; a slot's id as text");
 
   struct Highlight {
@@ -293,20 +297,26 @@ void lit_mapping() {
   };
   cc::MaterialBlock dull = fixture_block();
   dull.cf1i[7].value = {40.0F, 0.0F, 0.0F, 0.0F};
-  const cc::MaterialMapping dull_mapped = cc::map_material(dull, {}, cc::BaseAlpha::NoTexture);
-  require(dull_mapped.ok() && dull_mapped.asset.scalars[1].name == m::kRoughness &&
+  const cc::MaterialMapping dull_mapped =
+      cc::map_material(dull, {}, cc::BaseAlpha::NoTexture, false);
+  require(dull_mapped.ok() && dull_mapped.asset.switches.size() == 5U &&
+              dull_mapped.asset.switches[4].name == m::kVertexColorSwitch &&
+              !dull_mapped.asset.switches[4].value &&
+              dull_mapped.asset.scalars[1].name == m::kRoughness &&
               dull_mapped.asset.scalars[1].value == 1.0F &&
               scalar_of(dull_mapped, m::kReflectance) < 0.0F &&
               scalar_of(dull_mapped, m::kGrazingReflectance) < 0.0F &&
               scalar_of(dull_mapped, m::kFresnelExponent) < 0.0F &&
               scalar_of(dull_mapped, m::kSpecularTint) >= 0.0F,
-          "no highlight: roughness 1 and no reflectance scalar, so the defaults apply");
+          "no highlight: roughness 1 and no reflectance scalar, so the defaults apply; "
+          "vertex_color clear");
 
   // A highlight with no FRSR: roughness from SPCC, and the curve needs all
   // three records, so none of its scalars is written.
   cc::MaterialBlock no_frsr = fixture_block();
   no_frsr.cf1i[4].tag = tag_of("XXXX");
-  const cc::MaterialMapping no_curve = cc::map_material(no_frsr, {}, cc::BaseAlpha::NoTexture);
+  const cc::MaterialMapping no_curve =
+      cc::map_material(no_frsr, {}, cc::BaseAlpha::NoTexture, false);
   require(no_curve.ok() &&
               scalar_of(no_curve, m::kRoughness) == cc::roughness_from_exponent(40.0F) &&
               scalar_of(no_curve, m::kReflectance) < 0.0F &&
@@ -320,7 +330,7 @@ void lit_mapping() {
   bright.cf1i[4].value = {5.0F, 0.4F, 0.8F, 0.0F};  // FRSR
   bright.cf1i[2].value = {3.0F, 0.0F, 1.5F, 0.0F};  // FRSA
   bright.cf1i[6].value = {0.15F, 0.0F, 1.2F, 0.0F}; // REFP
-  const cc::MaterialMapping clamped = cc::map_material(bright, {}, cc::BaseAlpha::NoTexture);
+  const cc::MaterialMapping clamped = cc::map_material(bright, {}, cc::BaseAlpha::NoTexture, false);
   require(w < 1.0F && clamped.ok() && scalar_of(clamped, m::kGrazingReflectance) == w &&
               scalar_of(clamped, m::kOpacityFacing) == 1.0F &&
               scalar_of(clamped, m::kReflectanceBaseLuminance) == 1.0F,
@@ -401,7 +411,7 @@ void blend_rule() {
   // The cell where map_material adds to blend_mode_of: an unmarked graded
   // base keeps Opaque and is marked graded.
   const std::array<cc::ResolvedSlot, 1> base{slot(tag_of("BTX0"), "model.pw0.texture.dds.a")};
-  const cc::MaterialMapping mapped = cc::map_material(fixture_block(), base, A::Graded);
+  const cc::MaterialMapping mapped = cc::map_material(fixture_block(), base, A::Graded, false);
   const auto graded =
       std::find_if(mapped.unmapped.begin(), mapped.unmapped.end(),
                    [](const cc::UnmappedField& f) { return f.name == "base_alpha"; });
@@ -435,7 +445,7 @@ void refusals_named() {
     }
     const std::array<cc::ResolvedSlot, 1> slots{
         slot(tag_of(rows[i].slot), "model.pw0.texture.dds.a")};
-    const cc::MaterialMapping mapped = cc::map_material(block, slots, cc::BaseAlpha::Opaque);
+    const cc::MaterialMapping mapped = cc::map_material(block, slots, cc::BaseAlpha::Opaque, false);
     require(mapped.error == rows[i].error && mapped.name == rows[i].name &&
                 mapped.asset.template_name.empty() && mapped.asset.switches.empty() &&
                 mapped.unmapped.empty(),
@@ -443,7 +453,8 @@ void refusals_named() {
   }
   // SwitchesNotAdmitted when the unmet requirement is the masked one: a
   // binary base alpha, so Masked, with no base slot.
-  const cc::MaterialMapping masked = cc::map_material(fixture_block(), {}, cc::BaseAlpha::Binary);
+  const cc::MaterialMapping masked =
+      cc::map_material(fixture_block(), {}, cc::BaseAlpha::Binary, false);
   require(masked.error == cc::MaterialMappingError::SwitchesNotAdmitted && masked.name == "masked",
           "the masked requirement named \"masked\"");
 }

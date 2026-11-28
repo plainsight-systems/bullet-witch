@@ -16,11 +16,12 @@ target_link_libraries(bw_texture_asset PUBLIC bw_texture_asset_headers)
 # graph opens (bw/rendering/graph/executor.hpp). The modules a model is made of are linked publicly because the
 # headers name their types; the post-processing module gives the scene its
 # pre-exposure block (bw/rendering/postprocess/exposure.hpp), which the
-# forward pass binds.
+# forward pass binds. The cloth module gives a model its cloth and the scene
+# the cloth's bodies and state.
 add_library(bw_model
   model_resources.cpp
   model_draw.cpp
   model_scene.cpp
   pulled_cube_fixture.cpp)
-target_link_libraries(bw_model PUBLIC bw_mesh_resources bw_texture_asset bw_content bw_materials
-  bw_material_buffer bw_scene bw_animation bw_math bw_postprocess bw_graph)
+target_link_libraries(bw_model PUBLIC bw_mesh_resources bw_geometry_feed bw_texture_asset bw_content bw_materials
+  bw_material_buffer bw_scene bw_animation bw_cloth bw_math bw_postprocess bw_graph)

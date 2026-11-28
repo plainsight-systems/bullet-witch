@@ -49,7 +49,7 @@ endforeach()
 # (instance_set.hpp, frame_views.hpp, detail_level.hpp, cpu_order.hpp,
 # scene_geometry.hpp, draw_records.hpp), one CTest entry per scenario. No
 # device; each links the scene module.
-set(scene_instance_set_scenarios ids_and_previous_transform)
+set(scene_instance_set_scenarios ids_and_previous_transform feed_fields)
 set(scene_frame_views_scenarios planes_and_previous)
 set(scene_detail_level_scenarios choice_and_dither)
 set(scene_cpu_order_scenarios key_and_frustum)

@@ -16,7 +16,9 @@ using bw::testing::require;
 
 // (lit_template.hpp, contract 2): position and normal always, texture
 // coordinate set 0 with a base color or normal map, tangent with a normal
-// map, nothing for the occlusion and reflectance map or masked.
+// map, texture coordinate set 1 with a second base color map, colour 0
+// with vertex colour, nothing for the occlusion and reflectance map or
+// masked.
 void vertex_attributes() {
   const auto bit = [](VertexAttribute a) { return 1U << static_cast<std::uint32_t>(a); };
   const std::uint32_t always = bit(VertexAttribute::Position) | bit(VertexAttribute::Normal);
@@ -26,7 +28,7 @@ void vertex_attributes() {
     m::LitSwitches switches;
     std::uint32_t expected;
   };
-  const std::array<Row, 5> rows{{
+  const std::array<Row, 7> rows{{
       {"no switch", {}, always},
       {"base color map", {.base_color_map = true}, always | uv},
       {"normal map", {.normal_map = true}, always | uv | bit(VertexAttribute::Tangent)},
@@ -34,6 +36,10 @@ void vertex_attributes() {
        {.base_color_map = true, .occlusion_reflectance_map = true},
        always | uv},
       {"base and masked", {.base_color_map = true, .masked = true}, always | uv},
+      {"base and second base",
+       {.base_color_map = true, .base_color_1_map = true},
+       always | uv | bit(VertexAttribute::TexCoord1)},
+      {"vertex colour", {.vertex_color = true}, always | bit(VertexAttribute::Color0)},
   }};
   for (std::size_t i = 0; i < rows.size(); ++i) {
     require(m::lit_vertex_attributes(rows[i].switches) == rows[i].expected, i, rows[i].name);

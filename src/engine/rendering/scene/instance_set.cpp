@@ -151,6 +151,67 @@ InstanceError InstanceSet::set_flags(InstanceId id, std::uint32_t flags) {
   return InstanceError::None;
 }
 
+// The nine fields in the record's order; the record is marked only when
+// one of them differs.
+InstanceError InstanceSet::set_deformation(InstanceId id,
+                                           const geometry::DrawDeformation& deformation) {
+  if (!id.valid() || id.index >= records_.size() || generations_[id.index] != id.generation ||
+      (records_[id.index].kind_and_flags & kInstanceLive) == 0U) {
+    return InstanceError::IdStale;
+  }
+  InstanceRecord& record = records_[id.index];
+  const geometry::DrawDeformation held{
+      record.deformed_current, record.deformed_previous,   record.bone_first,
+      record.bone_count,       record.bone_slot,           record.box_current,
+      record.box_previous,     record.cluster_box_current, record.cluster_box_previous};
+  if (held == deformation) {
+    return InstanceError::None;
+  }
+  record.deformed_current = deformation.deformed_current;
+  record.deformed_previous = deformation.deformed_previous;
+  record.bone_first = deformation.bone_first;
+  record.bone_count = deformation.bone_count;
+  record.bone_slot = deformation.bone_slot;
+  record.box_current = deformation.box_current;
+  record.box_previous = deformation.box_previous;
+  record.cluster_box_current = deformation.cluster_box_current;
+  record.cluster_box_previous = deformation.cluster_box_previous;
+  mark_changed(changed_, marks_, id.index);
+  return InstanceError::None;
+}
+
+// Source: Unreal Engine, f45729c0b6f0,
+// Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:2169-2176,
+// 2225-2293 (bounds of a skinned component on the CPU: from the boxes of its bodies under
+// their bones when it has them, else its asset's box under its transform).
+// Omitted: the fixed-bounds override of that function; no character
+// of the game states one.
+// The current world box is made under the record's own transform, as move
+// makes it; the moved mark makes the next begin_frame roll it into the
+// previous box.
+InstanceError InstanceSet::set_local_bounds(InstanceId id, const Box& bounds) {
+  if (!id.valid() || id.index >= records_.size() || generations_[id.index] != id.generation ||
+      (records_[id.index].kind_and_flags & kInstanceLive) == 0U) {
+    return InstanceError::IdStale;
+  }
+  InstanceRecord& record = records_[id.index];
+  math::Matrix4f transform{};
+  for (std::size_t r = 0; r < 4; ++r) {
+    const shaders::Float4& row = record.object_to_world.rows[r];
+    transform.m[r][0] = row.x;
+    transform.m[r][1] = row.y;
+    transform.m[r][2] = row.z;
+    transform.m[r][3] = row.w;
+  }
+  local_bounds_[id.index] = bounds;
+  const CenterExtent box = center_extent(world_box(bounds, transform, record.max_displacement));
+  record.bounds_center = box.center;
+  record.bounds_extent = box.extent;
+  marks_[id.index] = static_cast<std::uint8_t>(marks_[id.index] | kMoved);
+  mark_changed(changed_, marks_, id.index);
+  return InstanceError::None;
+}
+
 InstanceError InstanceSet::remove(InstanceId id) {
   if (!id.valid() || id.index >= records_.size() || generations_[id.index] != id.generation ||
       (records_[id.index].kind_and_flags & kInstanceLive) == 0U) {

@@ -1,9 +1,11 @@
 // character_viewer's input script (bw/character_viewer/script.hpp): the
-// grammar's parse, a pure function of the text. Each line is split into
+// grammar's parse, a pure function of the text. A SOURCE is checked by the
+// content module's asset id rule, a constexpr header function. Each line is split into
 // words that view the text, so an error's word is a view of the caller's
 // text; each command is built with window.hpp's input constructors.
 #include "bw/character_viewer/script.hpp"
 
+#include "bw/content/asset_id.hpp"
 #include "bw/platform/window/window.hpp"
 
 #include <algorithm>
@@ -27,8 +29,9 @@ using platform::PixelPoint;
 
 constexpr std::string_view kBlanks = " \t";
 
-// The most words a command takes: move X Y left right middle.
-constexpr std::size_t kMaxWords = 6;
+// The most words a command takes: a play with every option, `play LAYER
+// SOURCE loop blend S linear rate R at S out S hold`, is 14.
+constexpr std::size_t kMaxWords = 14;
 
 // The words of one line, at most kMaxWords kept; `count` is every word on
 // the line, so a line with more is still seen as too long.
@@ -234,19 +237,232 @@ LineResult parse_key(const Words& words) {
   return event_command(platform::key_event(*key, pressed));
 }
 
-// dump FILE: the line after the command word, trimmed of blanks. `command`
-// views `line`.
-LineResult parse_dump(std::string_view line, std::string_view command) {
+// dump FILE and export DIR: the line after the command word, trimmed of
+// blanks, or `empty` when nothing is left. `command` views `line`.
+LineResult parse_rest(std::string_view line, std::string_view command, ScriptCommandKind kind,
+                      ScriptError empty) {
   const std::size_t after = static_cast<std::size_t>(command.data() - line.data()) + command.size();
   std::string_view rest = line.substr(after);
   const std::size_t first = rest.find_first_not_of(kBlanks);
   if (first == std::string_view::npos) {
-    return failed(ScriptError::EmptyDumpFile, command);
+    return failed(empty, command);
   }
   rest = rest.substr(first, rest.find_last_not_of(kBlanks) - first + 1U);
   LineResult result;
-  result.command.kind = ScriptCommandKind::Dump;
+  result.command.kind = kind;
   result.command.file = std::string(rest);
+  return result;
+}
+
+// tick N
+LineResult parse_tick(const Words& words) {
+  if (words.count != 2U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  const std::optional<std::int32_t> count = integer_of(words.word[1]);
+  if (!count.has_value()) {
+    return failed(ScriptError::InvalidNumber, words.word[1]);
+  }
+  if (*count <= 0) {
+    return failed(ScriptError::InvalidCount, words.word[1]);
+  }
+  LineResult result;
+  result.command.kind = ScriptCommandKind::Tick;
+  result.command.count = static_cast<std::uint32_t>(*count);
+  return result;
+}
+
+// A float word at words[at], into `out`.
+bool float_at(const Words& words, std::size_t at, float& out, LineResult& error) {
+  const std::optional<float> value = lines_of(words.word.at(at));
+  if (!value.has_value()) {
+    error = failed(ScriptError::InvalidNumber, words.word.at(at));
+    return false;
+  }
+  out = *value;
+  return true;
+}
+
+// play LAYER SOURCE [OPTION]...
+LineResult parse_play(const Words& words) {
+  if (words.count < 3U || words.count > kMaxWords) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  LineResult result;
+  ScriptCommand& command = result.command;
+  command.kind = ScriptCommandKind::Play;
+  command.name = std::string(words.word[1]);
+  if (content::validate_asset_id(words.word[2]) != content::AssetIdError::None) {
+    return failed(ScriptError::InvalidSource, words.word[2]);
+  }
+  command.source = std::string(words.word[2]);
+  // Options seen, each at most once; the three starts count as one.
+  bool loop = false;
+  bool blend = false;
+  bool linear = false;
+  bool rate = false;
+  bool start = false;
+  bool out = false;
+  bool hold = false;
+  const auto once = [](bool& seen) {
+    const bool first = !seen;
+    seen = true;
+    return first;
+  };
+  for (std::size_t at = 3; at < words.count; ++at) {
+    const std::string_view word = words.word.at(at);
+    const bool takes_value =
+        word == "blend" || word == "rate" || word == "at" || word == "phase" || word == "out";
+    if (takes_value && at + 1U >= words.count) {
+      return failed(ScriptError::ArgumentCount, word);
+    }
+    bool fresh = false;
+    if (word == "loop") {
+      fresh = once(loop);
+      command.loop = true;
+    } else if (word == "linear") {
+      fresh = once(linear);
+      command.linear = true;
+    } else if (word == "hold") {
+      fresh = once(hold);
+      command.hold = true;
+    } else if (word == "layer_phase") {
+      fresh = once(start);
+      command.start = ScriptStart::LayerPhase;
+    } else if (takes_value) {
+      float value = 0.0F;
+      if (!float_at(words, at + 1U, value, result)) {
+        return result;
+      }
+      ++at;
+      if (word == "blend") {
+        fresh = once(blend);
+        command.blend_seconds = value;
+      } else if (word == "rate") {
+        fresh = once(rate);
+        command.value = value;
+      } else if (word == "out") {
+        fresh = once(out);
+        command.blend_out_seconds = value;
+      } else {
+        fresh = once(start);
+        command.start = word == "at" ? ScriptStart::Time : ScriptStart::Phase;
+        command.start_value = value;
+      }
+    } else {
+      return failed(ScriptError::InvalidOption, word);
+    }
+    if (!fresh) {
+      return failed(ScriptError::InvalidOption, word);
+    }
+  }
+  return result;
+}
+
+// stop LAYER [blend SECONDS] [linear]
+LineResult parse_stop(const Words& words) {
+  if (words.count < 2U || words.count > 5U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  LineResult result;
+  result.command.kind = ScriptCommandKind::Stop;
+  result.command.name = std::string(words.word[1]);
+  bool blend = false;
+  bool linear = false;
+  for (std::size_t at = 2; at < words.count; ++at) {
+    const std::string_view word = words.word.at(at);
+    if (word == "blend") {
+      if (at + 1U >= words.count) {
+        return failed(ScriptError::ArgumentCount, word);
+      }
+      if (blend) {
+        return failed(ScriptError::InvalidOption, word);
+      }
+      blend = true;
+      if (!float_at(words, at + 1U, result.command.blend_seconds, result)) {
+        return result;
+      }
+      ++at;
+    } else if (word == "linear") {
+      if (linear) {
+        return failed(ScriptError::InvalidOption, word);
+      }
+      linear = true;
+      result.command.linear = true;
+    } else {
+      return failed(ScriptError::InvalidOption, word);
+    }
+  }
+  return result;
+}
+
+// rate LAYER R, coordinate LAYER VALUE
+LineResult parse_layer_value(const Words& words, ScriptCommandKind kind) {
+  if (words.count != 3U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  LineResult result;
+  result.command.kind = kind;
+  result.command.name = std::string(words.word[1]);
+  if (!float_at(words, 2U, result.command.value, result)) {
+    return result;
+  }
+  return result;
+}
+
+// aim AIM X Y Z, aim AIM off
+LineResult parse_aim(const Words& words) {
+  LineResult result;
+  result.command.kind = ScriptCommandKind::Aim;
+  if (words.count == 3U && words.word[2] == "off") {
+    result.command.name = std::string(words.word[1]);
+    return result;
+  }
+  if (words.count != 5U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  result.command.name = std::string(words.word[1]);
+  result.command.has_point = true;
+  for (std::size_t k = 0; k < 3; ++k) {
+    if (!float_at(words, 2U + k, result.command.vector.at(k), result)) {
+      return result;
+    }
+  }
+  return result;
+}
+
+// gust X Y Z SPEED SECONDS
+LineResult parse_gust(const Words& words) {
+  if (words.count != 6U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  LineResult result;
+  result.command.kind = ScriptCommandKind::Gust;
+  for (std::size_t k = 0; k < 3; ++k) {
+    if (!float_at(words, 1U + k, result.command.vector.at(k), result)) {
+      return result;
+    }
+  }
+  if (!float_at(words, 4U, result.command.strength, result) ||
+      !float_at(words, 5U, result.command.seconds, result)) {
+    return result;
+  }
+  return result;
+}
+
+// show NUMBER, hide NUMBER: a decimal integer from 0; the scene refuses a
+// number past its range when the command is applied.
+LineResult parse_visibility(const Words& words, ScriptCommandKind kind) {
+  if (words.count != 2U) {
+    return failed(ScriptError::ArgumentCount, words.word[0]);
+  }
+  const std::optional<std::int32_t> number = integer_of(words.word[1]);
+  if (!number.has_value() || *number < 0) {
+    return failed(ScriptError::InvalidNumber, words.word[1]);
+  }
+  LineResult result;
+  result.command.kind = kind;
+  result.command.count = static_cast<std::uint32_t>(*number);
   return result;
 }
 
@@ -265,7 +481,45 @@ LineResult parse_line(std::string_view line, const Words& words) {
     return parse_key(words);
   }
   if (command == "dump") {
-    return parse_dump(line, command);
+    return parse_rest(line, command, ScriptCommandKind::Dump, ScriptError::EmptyDumpFile);
+  }
+  if (command == "export") {
+    return parse_rest(line, command, ScriptCommandKind::Export, ScriptError::EmptyExportDirectory);
+  }
+  if (command == "tick") {
+    return parse_tick(words);
+  }
+  if (command == "play") {
+    return parse_play(words);
+  }
+  if (command == "stop") {
+    return parse_stop(words);
+  }
+  if (command == "rate") {
+    return parse_layer_value(words, ScriptCommandKind::Rate);
+  }
+  if (command == "coordinate") {
+    return parse_layer_value(words, ScriptCommandKind::Coordinate);
+  }
+  if (command == "aim") {
+    return parse_aim(words);
+  }
+  if (command == "gust") {
+    return parse_gust(words);
+  }
+  if (command == "show") {
+    return parse_visibility(words, ScriptCommandKind::Show);
+  }
+  if (command == "hide") {
+    return parse_visibility(words, ScriptCommandKind::Hide);
+  }
+  if (command == "teleport") {
+    if (words.count != 1U) {
+      return failed(ScriptError::ArgumentCount, command);
+    }
+    LineResult result;
+    result.command.kind = ScriptCommandKind::Teleport;
+    return result;
   }
   return failed(ScriptError::UnknownCommand, command);
 }
@@ -294,6 +548,7 @@ ScriptParse parse_script(std::string_view text) {
       parse.word = result.word;
       return parse;
     }
+    result.command.line = number;
     parse.commands.push_back(std::move(result.command));
   }
   return parse;

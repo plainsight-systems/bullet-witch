@@ -7,7 +7,8 @@
 // its shading model does not read does not compile, and the compiler names
 // the member.
 //
-// Bits are the MaterialAttribute enumerators. World position offset (11) and
+// Bits are the MaterialAttribute enumerators; specular occlusion is bit 13.
+// World position offset (11) and
 // pixel depth offset (12) have no member whatever the mask: no pass has an
 // input for either (bw/rendering/scene/forward_pass.hpp, contract 3), so a
 // template that writes one does not compile either.
@@ -54,6 +55,22 @@ struct BwMaterialAttributes {
 #if BW_ATTRIBUTE_ACTIVE(10)
   float opacity_mask;
 #endif
+#if BW_ATTRIBUTE_ACTIVE(13)
+  // How much of its surroundings the surface reflects, 0 to 1.
+  float specular_occlusion;
+#endif
 };
+
+// The value a template starts from: every member zero but specular
+// occlusion, which is 1, so a template that does not write it reflects its
+// surroundings by its reflectance (bw/rendering/materials/shading.hpp,
+// MaterialAttribute::SpecularOcclusion).
+BwMaterialAttributes bw_material_attributes_initial() {
+  BwMaterialAttributes attributes = (BwMaterialAttributes)0;
+#if BW_ATTRIBUTE_ACTIVE(13)
+  attributes.specular_occlusion = 1.0;
+#endif
+  return attributes;
+}
 
 #endif

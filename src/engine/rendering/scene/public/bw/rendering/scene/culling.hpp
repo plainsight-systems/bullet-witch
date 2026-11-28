@@ -42,16 +42,40 @@
 //      that passes, and its count their number; the records' fields are
 //      draw_records.hpp's.
 //   2. What passes, for a view. An instance is tested when it is live and
-//      has a pipeline index. It fails when its current world box is
-//      box_outside the view's planes (cpu_order.hpp). A surviving
+//      has a pipeline index. It fails when its box is box_outside the
+//      view's planes (cpu_order.hpp). A surviving
 //      instance's clusters are those of the detail levels chosen for it
-//      (contract 5); a cluster's box is its cooked box under the
-//      instance's transform, grown by the instance's max_displacement, and
-//      it fails when that box is box_outside the planes.
+//      (contract 5), and a cluster fails when its box is box_outside the
+//      planes.
+//   2a. The boxes (docs/architecture/geometry.md, invariants 9 and 10;
+//      docs/architecture/scene.md, "The instance"). Each is the
+//      axis-aligned box of eight transformed corners, grown by the
+//      instance's max_displacement on every side.
+//        The instance's box. When the record's box_current is not kNone:
+//        the feed's box at that index (six floats, minimum then maximum,
+//        in the instance's own space) under the instance's transform.
+//        Otherwise the record's world box.
+//        A cluster's box. When the record's box_current is not kNone and
+//        the cluster has no bone: the feed's box at cluster_box_current +
+//        the cluster's index in the scene's cluster table, under the
+//        instance's transform. When the cluster has a bone and the
+//        instance has a bone range: the cluster's cooked box under that
+//        bone's current transform and then the instance's transform.
+//        Otherwise the cooked box under the instance's transform.
+//      The previous boxes, which contract 3 reads, are the same with
+//      box_previous, cluster_box_previous, the bone range's previous slot,
+//      the previous transform and the record's previous world box.
+//      A box the feed holds as empty (minimum above maximum) fails the
+//      frustum test.
+//      Source: Unreal Engine, f45729c0b6f0,
+//      Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:205-214, 1069-1084 (bounds the skin
+//      dispatch writes, read by instance culling).
+//      Omitted: the per-view dynamic bounds setting; every dispatched
+//      instance here is culled by its dispatched boxes.
 //   3. Occlusion, main view only, phase one, and only when `inputs.history`
 //      is usable (the hierarchy has a history and the views have a
-//      previous main view): the instance's previous world box, and a
-//      cluster's box under the previous transform, are projected with the
+//      previous main view): the instance's previous box and a
+//      cluster's previous box (contract 2a) are projected with the
 //      previous main view. A box with a corner at or behind the near plane
 //      is not tested and passes. Otherwise its screen rectangle is the
 //      pixels whose centres the projected corners' rectangle covers,
@@ -92,7 +116,9 @@
 //      ListTooLarge at declare_culling_phase_one, with nothing declared.
 //      Every failure is returned by name with a detail text.
 //   Preconditions of phase one: declare_instance_upload and
-//   upload_geometry succeeded this frame, and each pass whose kernel reads
+//   upload_geometry succeeded this frame, the feed's frame was declared
+//   before it when `inputs` names one (the boxes the dispatch reads are
+//   the ones that frame's bounds dispatch writes), and each pass whose kernel reads
 //   the instance records declares the frame's handle of them Sampled
 //   (instance_set.hpp, contract 7); everything `inputs` names outlives the frame's
 //   execution (the struct itself is read during the call only).
@@ -139,6 +165,11 @@ struct CullingInputs {
   // The frame's import of the hierarchy's history (depth_hierarchy.hpp);
   // read by phase one when usable (contract 3).
   graph::TextureHandle history{};
+  // The geometry feed's frame (geometry/skinned_instances.hpp), or null
+  // when the scene holds no skinned instance, and then no record names a
+  // bone or a box. Both phases declare its bone and box buffers Sampled
+  // and name them in CullingDispatch::bones and ::deformed_boxes.
+  const geometry::FeedFrame* feed{};
 };
 
 // What a frame's dispatch gives the passes that draw. records_index is

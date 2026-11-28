@@ -22,6 +22,8 @@
 //   read_skeleton fills SkeletonAssetData from the two records when both
 //   exist; the counts must agree and each entry's index must equal its
 //   position; parent must be -1 or below the index, with exactly one root.
+//   Both blocks' rotations and translations are given in the engine's
+//   space (conversion.hpp, "Space").
 //   The bind block is left Unknown by this reader and set by the caller
 //   from the established fact (conversion.hpp). NoSkeleton is returned
 //   when the container has neither record (230 of 857 model files), and

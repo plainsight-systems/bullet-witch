@@ -3,8 +3,10 @@
 // permutation defines, so the struct is the same on both sides. Only the
 // masked permutations have a pixel stage (bw/rendering/scene/
 // depth_shaders.hpp, contract 1), and only they carry texture coordinate
-// set 0 and the instance index the pixel stage finds its material through;
-// every other permutation hands on the position alone.
+// set 0, the vertex colour with BW_VERTEX_COLOR (its alpha is in base.a),
+// and the instance index the pixel stage finds its material through;
+// every other permutation hands on the position alone. Texture coordinate
+// set 1 is not carried: the second base layer moves base.rgb only.
 #ifndef BW_DEPTH_LIT_HLSLI
 #define BW_DEPTH_LIT_HLSLI
 
@@ -13,6 +15,9 @@ struct BwDepthLitVaryings {
 #if BW_MASKED
   float2 uv0 : TEXCOORD0;
   nointerpolation uint instance : TEXCOORD1;
+#if BW_VERTEX_COLOR
+  float4 color : TEXCOORD2;
+#endif
 #endif
 };
 

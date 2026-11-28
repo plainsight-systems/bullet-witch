@@ -14,8 +14,9 @@
 add_executable(character_viewer_tests character_viewer_tests.cpp)
 # The orbit constants and the script's frame time give the camera the
 # scripted run's dump lines are checked against.
+# animation_frames reads each script's first play with the script parse.
 target_link_libraries(character_viewer_tests PRIVATE bw_test_harness bw_contracts
-  bw_scene_headers bw_character_viewer_headers)
+  bw_scene_headers bw_character_viewer_headers bw_viewer_script)
 add_dependencies(character_viewer_tests character_viewer shader_artifacts)
 add_test(NAME integration.tools.character_viewer.dumps_first_frame
   COMMAND character_viewer_tests dumps_first_frame "$<TARGET_FILE:character_viewer>"
@@ -65,5 +66,60 @@ set_tests_properties(integration.tools.character_viewer.image_unchanged
   PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
 if(BW_GAME_DATA STREQUAL "" OR BW_SCENE_REFERENCE_FRAME STREQUAL "")
   set_tests_properties(integration.tools.character_viewer.image_unchanged
+    PROPERTIES DISABLED TRUE)
+endif()
+# animation_frames runs each scenario script of tools/scenarios/animation
+# (the slice's frames) with the model its first play names, one entry per
+# script, from a working directory of its own under this directory's binary
+# directory, where the script's dumps land; it needs what dumps_first_frame
+# needs. With BW_ANIMATION_REFERENCE_FRAMES (tests/CMakeLists.txt) given,
+# the entry also compares each dump with the frame of its name there;
+# without it, it asserts the run alone. animation_command_refused runs a
+# script whose play names a layer PW0's rig does not have.
+file(GLOB bw_animation_scripts CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/tools/scenarios/animation/*.txt")
+foreach(script IN LISTS bw_animation_scripts)
+  get_filename_component(name "${script}" NAME_WE)
+  set(directory "${CMAKE_CURRENT_BINARY_DIR}/animation_frames/${name}")
+  file(MAKE_DIRECTORY "${directory}")
+  set(arguments "$<TARGET_FILE:character_viewer>" "${CMAKE_BINARY_DIR}/shaders/metal"
+    "${directory}" "${BW_PW0_TEST_CACHE}" "${script}")
+  if(NOT BW_ANIMATION_REFERENCE_FRAMES STREQUAL "")
+    list(APPEND arguments "${BW_ANIMATION_REFERENCE_FRAMES}")
+  endif()
+  add_test(NAME integration.tools.character_viewer.animation_frames.${name}
+    COMMAND character_viewer_tests animation_frames ${arguments}
+    WORKING_DIRECTORY "${directory}")
+  set_tests_properties(integration.tools.character_viewer.animation_frames.${name}
+    PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
+  if(BW_GAME_DATA STREQUAL "")
+    set_tests_properties(integration.tools.character_viewer.animation_frames.${name}
+      PROPERTIES DISABLED TRUE)
+  endif()
+endforeach()
+# The player character's other models play her clips: override.txt, which
+# shows and hides the magazine by the reload's events, on PW1 and on PW2.
+foreach(costume IN ITEMS pw1 pw2)
+  set(directory "${CMAKE_CURRENT_BINARY_DIR}/animation_frames/override_${costume}")
+  file(MAKE_DIRECTORY "${directory}")
+  add_test(NAME integration.tools.character_viewer.animation_frames.override_${costume}
+    COMMAND character_viewer_tests animation_frames "$<TARGET_FILE:character_viewer>"
+      "${CMAKE_BINARY_DIR}/shaders/metal" "${directory}" "${BW_PW0_TEST_CACHE}"
+      "${PROJECT_SOURCE_DIR}/tools/scenarios/animation/override.txt" "" model.${costume}.mesh
+    WORKING_DIRECTORY "${directory}")
+  set_tests_properties(integration.tools.character_viewer.animation_frames.override_${costume}
+    PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
+  if(BW_GAME_DATA STREQUAL "")
+    set_tests_properties(integration.tools.character_viewer.animation_frames.override_${costume}
+      PROPERTIES DISABLED TRUE)
+  endif()
+endforeach()
+add_test(NAME integration.tools.character_viewer.animation_command_refused
+  COMMAND character_viewer_tests animation_command_refused "$<TARGET_FILE:character_viewer>"
+    "${CMAKE_BINARY_DIR}/shaders/metal" "${CMAKE_CURRENT_BINARY_DIR}" "${BW_PW0_TEST_CACHE}")
+set_tests_properties(integration.tools.character_viewer.animation_command_refused
+  PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
+if(BW_GAME_DATA STREQUAL "")
+  set_tests_properties(integration.tools.character_viewer.animation_command_refused
     PROPERTIES DISABLED TRUE)
 endif()

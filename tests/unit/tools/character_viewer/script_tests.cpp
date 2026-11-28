@@ -25,11 +25,12 @@ using bw::platform::PixelPoint;
 using bw::testing::require;
 
 ScriptCommand event_of(bw::platform::WindowEvent event) {
-  return ScriptCommand{ScriptCommandKind::Event, event, {}};
+  return ScriptCommand{ScriptCommandKind::Event, 0, event, {}};
 }
 
-// (script.hpp, contracts 1 and 2): each form parses to its constructor's
-// event, or to the dump's trimmed remainder, in line order, past a comment,
+// (script.hpp, contracts 1 and 2, ScriptCommand::line): each form parses
+// to its constructor's event, or to the dump's or export's trimmed remainder, with its
+// 1-based line, in line order, past a comment,
 // a blank line, a tab and a CRLF ending, a button named twice counting once; then each error name,
 // with its 1-based line and the word it views in the text.
 void parse_table() {
@@ -59,7 +60,8 @@ void parse_table() {
                                      "key A up\n"
                                      "key S down\n"
                                      "key D\n"
-                                     "dump  out dir/f.png \n";
+                                     "dump  out dir/f.png \n"
+                                     "export some dir\n";
   const std::vector<ScriptCommand> expected{
       event_of(bw::platform::mouse_moved_event(PixelPoint{10, 20}, 0)),
       event_of(bw::platform::mouse_moved_event(PixelPoint{-5, 7}, left)),
@@ -81,7 +83,8 @@ void parse_table() {
       event_of(bw::platform::key_event(Key::A, false)),
       event_of(bw::platform::key_event(Key::S, true)),
       event_of(bw::platform::key_event(Key::D, true)),
-      ScriptCommand{ScriptCommandKind::Dump, {}, "out dir/f.png"},
+      ScriptCommand{ScriptCommandKind::Dump, 0, {}, "out dir/f.png"},
+      ScriptCommand{ScriptCommandKind::Export, 0, {}, "some dir"},
   };
   const bw::character_viewer::ScriptParse parsed = bw::character_viewer::parse_script(kText);
   require(parsed.ok(), "the forms parse: error " +
@@ -91,9 +94,11 @@ void parse_table() {
           "commands: " + std::to_string(parsed.commands.size()));
   for (std::size_t i = 0; i < expected.size(); ++i) {
     const ScriptCommand& got = parsed.commands[i];
+    // The comment and the blank line are lines 5 and 6.
+    const std::size_t line = i < 4U ? i + 1U : i + 3U;
     require(got.kind == expected[i].kind && got.event == expected[i].event &&
-                got.file == expected[i].file,
-            i, "the command is the line's");
+                got.file == expected[i].file && got.line == line,
+            i, "the command is the line's, with its line");
   }
 
   struct Row {
@@ -106,9 +111,14 @@ void parse_table() {
       Row{"# c\n\nkey R\njump 1", ScriptError::UnknownCommand, 4, "jump"},
       Row{"scroll", ScriptError::ArgumentCount, 1, "scroll"},
       Row{"move 10 2x", ScriptError::InvalidNumber, 1, "2x"},
+      Row{"hide -1", ScriptError::InvalidNumber, 1, "-1"},
       Row{"key Q", ScriptError::UnknownKey, 1, "Q"},
       Row{"button left press 1 2", ScriptError::UnknownButton, 1, "press"},
       Row{"dump \t ", ScriptError::EmptyDumpFile, 1, "dump"},
+      Row{"play base model.a.motion loop loop", ScriptError::InvalidOption, 1, "loop"},
+      Row{"play base model..a", ScriptError::InvalidSource, 1, "model..a"},
+      Row{"tick 0", ScriptError::InvalidCount, 1, "0"},
+      Row{"export", ScriptError::EmptyExportDirectory, 1, "export"},
   };
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const Row& row = rows[i];
@@ -124,10 +134,64 @@ void parse_table() {
   }
 }
 
+// (script.hpp, grammar, contracts 1 and 2): the tick and animation
+// commands carry their words in the fields ScriptCommand names, a play's
+// options in any order and its absent ones at PlayRequest's defaults.
+void animation_commands() {
+  using bw::character_viewer::ScriptStart;
+  constexpr std::string_view kText = "tick 14\n"
+                                     "play base model.pw0.motion.walk\n"
+                                     "play upper model.x hold out 0.25 phase 0.5 rate 2 linear "
+                                     "blend 0.3 loop\n"
+                                     "play face1 model.y layer_phase\n"
+                                     "stop upper linear blend 0.5\n"
+                                     "rate base 1.5\n"
+                                     "coordinate base -45\n"
+                                     "aim gun 1 2.5 -3\n"
+                                     "aim gun off\n"
+                                     "gust 0 0 1 6.8 2\n"
+                                     "teleport\n"
+                                     "show 3\n"
+                                     "hide 0\n";
+  const bw::character_viewer::ScriptParse parsed = bw::character_viewer::parse_script(kText);
+  require(parsed.ok() && parsed.commands.size() == 13U,
+          "the forms parse: error " + std::to_string(static_cast<unsigned>(parsed.error)) +
+              " at '" + std::string(parsed.word) + "'");
+  const std::vector<ScriptCommand>& c = parsed.commands;
+  require(c[0].kind == ScriptCommandKind::Tick && c[0].count == 14U, "tick N");
+  require(c[1].kind == ScriptCommandKind::Play && c[1].name == "base" &&
+              c[1].source == "model.pw0.motion.walk" && !c[1].loop && !c[1].linear && !c[1].hold &&
+              c[1].start == ScriptStart::Time && c[1].start_value == 0.0F &&
+              c[1].blend_seconds == 0.0F && c[1].value == 1.0F && c[1].blend_out_seconds == 0.0F,
+          "a play with no option: the defaults");
+  require(c[2].loop && c[2].linear && c[2].hold && c[2].start == ScriptStart::Phase &&
+              c[2].start_value == 0.5F && c[2].blend_seconds == 0.3F && c[2].value == 2.0F &&
+              c[2].blend_out_seconds == 0.25F,
+          "a play's options in any order");
+  require(c[3].start == ScriptStart::LayerPhase, "layer_phase");
+  require(c[4].kind == ScriptCommandKind::Stop && c[4].name == "upper" && c[4].linear &&
+              c[4].blend_seconds == 0.5F,
+          "stop LAYER blend S linear");
+  require(c[5].kind == ScriptCommandKind::Rate && c[5].value == 1.5F &&
+              c[6].kind == ScriptCommandKind::Coordinate && c[6].value == -45.0F,
+          "rate and coordinate");
+  require(c[7].kind == ScriptCommandKind::Aim && c[7].name == "gun" && c[7].has_point &&
+              c[7].vector == std::array<float, 3>{1.0F, 2.5F, -3.0F} && !c[8].has_point,
+          "aim X Y Z and aim off");
+  require(c[9].kind == ScriptCommandKind::Gust &&
+              c[9].vector == std::array<float, 3>{0.0F, 0.0F, 1.0F} && c[9].strength == 6.8F &&
+              c[9].seconds == 2.0F && c[10].kind == ScriptCommandKind::Teleport,
+          "gust and teleport");
+  require(c[11].kind == ScriptCommandKind::Show && c[11].count == 3U &&
+              c[12].kind == ScriptCommandKind::Hide && c[12].count == 0U,
+          "show NUMBER and hide NUMBER");
+}
+
 using Scenario = bw::testing::Scenario<void>;
 
 constexpr std::array kScenarios{
     Scenario{"parse_table", &parse_table},
+    Scenario{"animation_commands", &animation_commands},
 };
 
 } // namespace

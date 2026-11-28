@@ -1,5 +1,6 @@
 #include "bw/rendering/shaders/permutation.hpp"
 
+#include "bw/rendering/geometry/deformation_shaders.hpp"
 #include "bw/rendering/geometry/pulled_mesh_fixture.hpp"
 #include "bw/rendering/geometry/vertex_streams.hpp"
 #include "bw/rendering/materials/lit_template.hpp"
@@ -337,6 +338,19 @@ using DepthHierarchyReduceShader =
     SceneCompute<scene::kDepthHierarchyReduceShader, kReduceSource, kNoBlocks,
                  &BlockLayoutOf<DepthHierarchyReduce>::value>;
 
+// The geometry feed's kernels (bw/rendering/geometry/deformation_shaders.hpp,
+// contract 4): no permutation, no static block, no buffer block, and the
+// per-dispatch block each names.
+constexpr std::string_view kShapeSource = "geometry_shape.hlsl";
+constexpr std::string_view kSkinSource = "geometry_skin.hlsl";
+constexpr std::string_view kBoundsSource = "geometry_bounds.hlsl";
+using GeometryShape = SceneCompute<geometry::kShapeShader, kShapeSource, kNoBlocks,
+                                   &BlockLayoutOf<ShapeDispatch>::value>;
+using GeometrySkin = SceneCompute<geometry::kSkinShader, kSkinSource, kNoBlocks,
+                                  &BlockLayoutOf<SkinDispatch>::value>;
+using GeometryBounds = SceneCompute<geometry::kBoundsShader, kBoundsSource, kNoBlocks,
+                                    &BlockLayoutOf<BoundsDispatch>::value>;
+
 // The post-processing module's shaders (bw/rendering/postprocess/
 // post_shaders.hpp, contracts 2 and 3): no permutation, no static block, no
 // buffer block, and the per-draw block each names; the vertex shader has
@@ -403,6 +417,9 @@ constexpr std::array kRegistry{
     describe_shader<SceneCountRecords>(),
     describe_shader<SceneWriteRecords>(),
     describe_shader<DepthHierarchyReduceShader>(),
+    describe_shader<GeometryShape>(),
+    describe_shader<GeometrySkin>(),
+    describe_shader<GeometryBounds>(),
     describe_shader<PostFullscreenShader>(),
     describe_shader<PostHistogramShader>(),
     describe_shader<PostAdaptationShader>(),

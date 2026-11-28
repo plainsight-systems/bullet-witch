@@ -115,6 +115,7 @@ The attribute set a template may write, and which shading models read each.
 | Tangent | | | | yes, the fibre direction | |
 | Emissive | yes | yes | | yes | |
 | Ambient occlusion | yes | | yes | yes | yes |
+| Specular occlusion, how much of its surroundings the surface reflects | yes | | yes | yes | yes |
 | Subsurface profile | | | yes | | yes |
 | Scatter scale | | | yes | | |
 | Hair shift, hair scatter | | | | yes | |

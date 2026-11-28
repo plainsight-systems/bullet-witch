@@ -18,6 +18,7 @@ instance pass through the feed, and one instance can be all three:
 | Skinned instance | its mesh is skinned and animation publishes a pose for it | a range in the bone buffer, uploaded when the pose changes |
 | Dispatched instance | a skinned instance with at least one weighted draw, or any instance with an active shape; it stays one until it has neither, and its copies are released after the frame that rewrote its last delta buffer to zero | two copies of stream 0, the shape, skinning and bounds dispatches |
 | Offset instance | its template writes a vertex offset, on a traced target | a position write-out buffer for the acceleration structure |
+| Bound instance | a skinned instance whose mesh has a group with a [cloth](cloth.md) binding | a range in the particle buffer, uploaded every frame once its cloth has stepped; it is a dispatched instance |
 
 A shape is active while the absolute value of its weight is above
 0.00000001. A rigid instance is none of these and reads its mesh's own
@@ -140,9 +141,20 @@ flowchart LR
     dispatched, and over the mesh's stream 0 otherwise, applying a
     rigid-to-bone draw's bone, and writes positions.
 13. Every dispatch is sized from counts the mesh and the instance carry. A
-    copy, a delta buffer, a write-out buffer or a bone range that cannot be
-    allocated fails by name; nothing is skipped or drawn in bind pose in its
-    place.
+    copy, a delta buffer, a write-out buffer, a bone range or a particle
+    range that cannot be allocated fails by name; nothing is skipped or
+    drawn in bind pose in its place.
+14. A group with a cloth binding holds one binding a vertex: three
+    particles, barycentrics and a distance for the position and for the
+    tips of the normal and the tangent, and a blend, 0 simulated to 1
+    skinned. The skinning dispatch skins such a vertex first, then reads
+    this frame's particles, makes the simulated position from the three
+    particles' positions and normals and the simulated normal and tangent
+    from their tips less that position, normalized, and writes the skinned
+    vertex blended toward the simulated one by one minus its blend. A bound
+    instance is dispatched every frame its particles were uploaded. A
+    binding that names a particle the model's cloth does not have fails the
+    instance's registration by name.
 
 ## The frame
 
@@ -166,7 +178,8 @@ flowchart TD
 | Pose upload | the poses animation marked changed | the bone buffer's current slot, the instance's range | every skinned instance with a changed pose |
 | Weight binding | animation's weight tracks, the group's target names, the active targets and weights of the group's last dispatch | the group's active targets and their clamped weights, and whether they differ | every group with shapes of every instance, on the CPU |
 | Shape dispatch | the group's shape deltas, the active weights | the group's delta buffer, one position delta and one normal delta per vertex, zero when no target is active | every group whose active targets or weights differ from its last dispatch |
-| Skinning dispatch | stream 0 of the mesh, the delta buffer if any, the draw's bone map, the bone buffer's current slot | the instance's current copy: position, normal, tangent | every dispatched instance whose pose changed or whose shape dispatch ran |
+| Particle upload | the particles the cloth step wrote | the instance's range of the particle buffer | every bound instance, every frame once its cloth has stepped |
+| Skinning dispatch | stream 0 of the mesh, the delta buffer if any, the draw's bone map, the bone buffer's current slot, the group's bindings and the particle buffer when bound | the instance's current copy: position, normal, tangent | every dispatched instance whose pose changed, whose particles were uploaded or whose shape dispatch ran |
 | Bounds dispatch | the current copy, the mesh's cluster index ranges, the bone buffer for rigid-to-bone clusters, the instance's maximum displacement | the instance's cluster boxes and instance box for this frame, the previous frame's kept beside them for phase one | the same instances |
 | Write-out | the template's vertex function with current frame values, over the current copy or the mesh's stream 0, with a rigid-to-bone draw's bone | the instance's write-out buffer of positions | every offset instance on a traced target |
 | Rebuild signal | the pose, the mesh's rest box per bone | refit or rebuild for the instance this frame | every dispatched skinned instance on a traced target |
@@ -218,6 +231,8 @@ same for the same pose whatever the dispatch order.
 | Bone maps | per draw, with the rigid-to-bone mark and bone index where every weight is one | the converter |
 | Shapes | per group, a position delta and a normal delta for every vertex per target, named, as the morph set asset | the converter |
 | Rest box per bone | per skinned mesh, one box per bone | the converter |
+| Cloth bindings | per group that holds garment vertices, one binding a vertex | the converter |
+| Particles | a position and a unit normal per particle, in the model's space | the cloth step, each tick it runs |
 | Pose | skinning transforms per bone | animation, each frame it changes |
 | Weight tracks | one float per named track | animation, every frame |
 
@@ -227,6 +242,7 @@ same for the same pose whatever the dispatch order.
 |---|---|---|
 | Registry of skinned, dispatched and offset instances: copies, ranges, write-out buffers, the previous-copy rule | `src/engine/rendering/geometry` | the scene's instance records |
 | Bone buffer and pose upload | `src/engine/rendering/geometry` | skinning dispatch, rigid-to-bone fetch |
+| Particle buffer and particle upload | `src/engine/rendering/geometry` | skinning dispatch |
 | Binding of weight tracks to shape targets: the active rule, the clamp and the comparison with the last dispatch | `src/engine/rendering/geometry` | the shape dispatch |
 | Shape, skinning and bounds dispatches and their shaders | `src/engine/rendering/geometry` | the scene's culling, every pass |
 | Write-out buffers | `src/engine/rendering/geometry` | the ray tracing capability |

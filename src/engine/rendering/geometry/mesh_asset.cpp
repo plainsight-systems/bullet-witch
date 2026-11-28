@@ -22,13 +22,12 @@
 // to be within the payload. Index values are not read (contract 6).
 //
 // Readings of the header that the checks encode:
-//   SectionMisaligned and SectionOutOfBounds cover the seven sections the
+//   SectionMisaligned and SectionOutOfBounds cover the eight sections the
 //   payload header names (groups, draws, bone maps, bone entries, strings,
-//   clusters, levels), reported with index 0. A group's stream or index range that is not
-//   16-aligned or runs past the payload is StreamOutOfBounds or
-//   IndexOutOfBounds for that group, as contracts 3 and 4 place alignment.
-//   AttributeUnknown scans the first min(attribute_count,
-//   kVertexAttributeCount) attribute records; a larger count is the layout
+//   clusters, levels, track bindings), reported with index 0. A group's stream or index range that
+//   is not 16-aligned or runs past the payload is StreamOutOfBounds or IndexOutOfBounds for that
+//   group, as contracts 3 and 4 place alignment. AttributeUnknown scans the first
+//   min(attribute_count, kVertexAttributeCount) attribute records; a larger count is the layout
 //   validator's TooManyAttributes, reported as LayoutInvalid.
 //   "stream1 fields are zero when stream_count is 1" has no enumerator of
 //   its own; stride1, stream1_offset or stream1_size non-zero on a
@@ -47,6 +46,22 @@
 //   cluster count, is LevelRangeInvalid for that level. ClusterOrderInvalid
 //   names the cluster whose draw is below the draw of the cluster before
 //   it in the same level.
+//   Rules 12 to 14 run after rule 11, in that order. Rule 12 reads "stream
+//   0 holds Position, Normal and, when the layout has one, Tangent, and
+//   nothing else" as: two streams; Position and Normal present and in
+//   stream 0; every attribute of stream 0 one of the three; so Tangent,
+//   when present, is in stream 0 and every other attribute in stream 1.
+//   Their order inside stream 0 is not checked. Rule 13 compares each draw
+//   of a group with every earlier draw of the same group and names the
+//   first later draw that overlaps one; an empty range overlaps nothing.
+//   A track binding whose draw has no material is TrackBindingDrawInvalid,
+//   as one whose draw is out of range.
+//   The cloth id (rule 8) is read like the skeleton id: empty is "no
+//   garment" whatever its offset; a present one whose slice leaves the
+//   string table, or that does not validate, is ClothIdInvalid. It and the
+//   cloth binding sections (rule 15) run last, in that order; a binding
+//   section that is not 16-aligned or runs past the payload is
+//   ClothBindingOutOfBounds for that group.
 namespace bw::geometry {
 
 namespace {
@@ -97,6 +112,25 @@ MeshLevelRecord read_level(std::span<const std::byte> payload, const MeshPayload
   return read_record<MeshLevelRecord>(
       payload, element_offset(header.levels_offset, index, sizeof(MeshLevelRecord)));
 }
+MeshTrackBindingRecord read_track_binding(std::span<const std::byte> payload,
+                                          const MeshPayloadHeader& header,
+                                          std::uint32_t index) noexcept {
+  return read_record<MeshTrackBindingRecord>(
+      payload, element_offset(header.track_bindings_offset, index, sizeof(MeshTrackBindingRecord)));
+}
+
+// Precondition: the slice is within the string table.
+std::string_view string_at(std::span<const std::byte> payload, const MeshPayloadHeader& header,
+                           std::uint32_t offset, std::uint32_t length) noexcept {
+  if (length == 0U) {
+    return {};
+  }
+  const std::span<const std::byte> bytes =
+      payload.subspan(static_cast<std::size_t>(header.strings_offset) + offset, length);
+  // Viewing bytes as characters is the one cast the language allows for
+  // this (char may alias any object).
+  return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
 
 std::uint32_t scanned_attributes(const MeshGroupRecord& group) noexcept {
   return group.attribute_count < kVertexAttributeCount ? group.attribute_count
@@ -127,7 +161,7 @@ struct Section {
 };
 
 MeshAssetFailure check_sections(const MeshPayloadHeader& h, std::uint64_t size) noexcept {
-  const std::array<Section, 7> sections{
+  const std::array<Section, 8> sections{
       Section{h.groups_offset, static_cast<std::uint64_t>(h.group_count) * sizeof(MeshGroupRecord)},
       Section{h.draws_offset, static_cast<std::uint64_t>(h.draw_count) * sizeof(MeshDrawRecord)},
       Section{h.bone_maps_offset,
@@ -138,6 +172,8 @@ MeshAssetFailure check_sections(const MeshPayloadHeader& h, std::uint64_t size) 
       Section{h.clusters_offset,
               static_cast<std::uint64_t>(h.cluster_count) * sizeof(MeshClusterRecord)},
       Section{h.levels_offset, static_cast<std::uint64_t>(h.level_count) * sizeof(MeshLevelRecord)},
+      Section{h.track_bindings_offset,
+              static_cast<std::uint64_t>(h.track_binding_count) * sizeof(MeshTrackBindingRecord)},
   };
   for (const Section& s : sections) {
     if (!aligned(s.offset)) {
@@ -265,6 +301,11 @@ MeshAssetFailure check_draws(std::span<const std::byte> payload,
       return {E::BoneMapOutOfRange, d, VertexStreamError::None};
     }
   }
+  for (std::uint32_t d = 0; d < h.draw_count; ++d) {
+    if (read_draw(payload, h, d).visibility >= kVisibilityNumbers) {
+      return {E::DrawVisibilityInvalid, d, VertexStreamError::None};
+    }
+  }
   return {};
 }
 
@@ -332,7 +373,143 @@ MeshAssetFailure check_levels(std::span<const std::byte> payload,
   return {};
 }
 
+bool has_attribute(const MeshGroupRecord& group, VertexAttribute attribute) noexcept {
+  for (std::uint32_t i = 0; i < scanned_attributes(group); ++i) {
+    if (group.attributes[i].attribute == static_cast<std::uint8_t>(attribute)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Source: Unreal Engine, f45729c0b6f0,
+// Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:296-358
+// Rule 12. Runs after rule 2, so every scanned attribute byte is an
+// enumerator and the layout is valid.
+MeshAssetFailure check_deformable_streams(std::span<const std::byte> payload,
+                                          const MeshPayloadHeader& h) noexcept {
+  for (std::uint32_t g = 0; g < h.group_count; ++g) {
+    const MeshGroupRecord group = read_group(payload, h, g);
+    const bool deformable =
+        has_attribute(group, VertexAttribute::BoneSlots) || group.morph_set != kNoMorphSet;
+    if (!deformable) {
+      continue;
+    }
+    bool valid = group.stream_count == 2U;
+    bool position = false;
+    bool normal = false;
+    for (std::uint32_t i = 0; i < scanned_attributes(group); ++i) {
+      const auto attribute = static_cast<VertexAttribute>(group.attributes[i].attribute);
+      const bool moving = attribute == VertexAttribute::Position ||
+                          attribute == VertexAttribute::Normal ||
+                          attribute == VertexAttribute::Tangent;
+      const bool in_stream0 = group.attributes[i].stream == 0U;
+      valid = valid && moving == in_stream0;
+      position = position || (attribute == VertexAttribute::Position && in_stream0);
+      normal = normal || (attribute == VertexAttribute::Normal && in_stream0);
+    }
+    if (!valid || !position || !normal) {
+      return {MeshAssetError::DeformableStreamsInvalid, g, VertexStreamError::None};
+    }
+  }
+  return {};
+}
+
+// Rule 13. Runs after rule 6, so every draw's range is within its group.
+MeshAssetFailure check_draw_vertex_ranges(std::span<const std::byte> payload,
+                                          const MeshPayloadHeader& h) noexcept {
+  for (std::uint32_t g = 0; g < h.group_count; ++g) {
+    const MeshGroupRecord group = read_group(payload, h, g);
+    if (!has_attribute(group, VertexAttribute::BoneSlots)) {
+      continue;
+    }
+    for (std::uint32_t d = group.first_draw + 1U; d < group.first_draw + group.draw_count; ++d) {
+      const MeshDrawRecord later = read_draw(payload, h, d);
+      const std::uint64_t later_first =
+          static_cast<std::uint64_t>(later.base_vertex) + later.min_index;
+      const std::uint64_t later_end = later_first + later.vertex_count;
+      for (std::uint32_t e = group.first_draw; e < d; ++e) {
+        const MeshDrawRecord earlier = read_draw(payload, h, e);
+        const std::uint64_t earlier_first =
+            static_cast<std::uint64_t>(earlier.base_vertex) + earlier.min_index;
+        const std::uint64_t earlier_end = earlier_first + earlier.vertex_count;
+        if (later_first < earlier_end && earlier_first < later_end) {
+          return {MeshAssetError::DrawVertexRangesOverlap, d, VertexStreamError::None};
+        }
+      }
+    }
+  }
+  return {};
+}
+
+// Rule 14, one pass per error over every binding.
+MeshAssetFailure check_track_bindings(std::span<const std::byte> payload,
+                                      const MeshPayloadHeader& h) noexcept {
+  using E = MeshAssetError;
+  for (std::uint32_t b = 0; b < h.track_binding_count; ++b) {
+    const MeshTrackBindingRecord binding = read_track_binding(payload, h, b);
+    if (binding.draw >= h.draw_count ||
+        read_draw(payload, h, binding.draw).material == kNoMaterial) {
+      return {E::TrackBindingDrawInvalid, b, VertexStreamError::None};
+    }
+  }
+  for (std::uint32_t b = 0; b < h.track_binding_count; ++b) {
+    const MeshTrackBindingRecord binding = read_track_binding(payload, h, b);
+    const bool track = binding.track_length != 0U &&
+                       within(binding.track_offset, binding.track_length, h.string_bytes);
+    const bool parameter =
+        binding.parameter_length != 0U &&
+        within(binding.parameter_offset, binding.parameter_length, h.string_bytes);
+    if (!track || !parameter) {
+      return {E::TrackBindingNameInvalid, b, VertexStreamError::None};
+    }
+  }
+  return {};
+}
+
+// Rule 8's cloth id: empty, or within the string table and a valid asset
+// id.
+bool cloth_id_valid(std::span<const std::byte> payload, const MeshPayloadHeader& h) noexcept {
+  if (h.cloth_id_length == 0U) {
+    return true;
+  }
+  return within(h.cloth_id_offset, h.cloth_id_length, h.string_bytes) &&
+         content::validate_asset_id(payload.subspan(
+             static_cast<std::size_t>(h.strings_offset) + h.cloth_id_offset, h.cloth_id_length)) ==
+             content::AssetIdError::None;
+}
+
+// Rule 15, over every group.
+MeshAssetFailure check_cloth_bindings(std::span<const std::byte> payload,
+                                      const MeshPayloadHeader& h) noexcept {
+  for (std::uint32_t g = 0; g < h.group_count; ++g) {
+    const MeshGroupRecord group = read_group(payload, h, g);
+    if (group.cloth_binding_offset == kNoClothBinding) {
+      continue;
+    }
+    const std::uint64_t bytes =
+        static_cast<std::uint64_t>(group.vertex_count) * sizeof(MeshClothBindingRecord);
+    if (!aligned(group.cloth_binding_offset) ||
+        !within(group.cloth_binding_offset, bytes, payload.size())) {
+      return {MeshAssetError::ClothBindingOutOfBounds, g, VertexStreamError::None};
+    }
+  }
+  return {};
+}
+
 } // namespace
+
+MeshTrackBindingRecord MeshAssetView::track_binding(std::uint32_t index) const noexcept {
+  return read_track_binding(payload_, header_, index);
+}
+std::string_view MeshAssetView::track_binding_track(std::uint32_t index) const noexcept {
+  const MeshTrackBindingRecord binding = read_track_binding(payload_, header_, index);
+  return string_at(payload_, header_, binding.track_offset, binding.track_length);
+}
+std::string_view MeshAssetView::track_binding_parameter(std::uint32_t index) const noexcept {
+  const MeshTrackBindingRecord binding = read_track_binding(payload_, header_, index);
+  return string_at(payload_, header_, binding.parameter_offset, binding.parameter_length);
+}
 
 MeshClusterRecord MeshAssetView::cluster(std::uint32_t index) const noexcept {
   return read_cluster(payload_, header_, index);
@@ -370,15 +547,17 @@ std::span<const std::byte> MeshAssetView::index_bytes(const MeshGroupRecord& gro
 }
 
 std::string_view MeshAssetView::skeleton_id() const noexcept {
-  if (header_.skeleton_id_length == 0U) {
-    return {};
-  }
-  const std::span<const std::byte> bytes = payload_.subspan(
-      static_cast<std::size_t>(header_.strings_offset) + header_.skeleton_id_offset,
-      header_.skeleton_id_length);
-  // Viewing bytes as characters is the one cast the language allows for
-  // this (char may alias any object).
-  return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+  return string_at(payload_, header_, header_.skeleton_id_offset, header_.skeleton_id_length);
+}
+
+std::string_view MeshAssetView::cloth_id() const noexcept {
+  return string_at(payload_, header_, header_.cloth_id_offset, header_.cloth_id_length);
+}
+
+MeshClothBindingRecord MeshAssetView::cloth_binding(const MeshGroupRecord& group,
+                                                    std::uint32_t vertex) const noexcept {
+  return read_record<MeshClothBindingRecord>(
+      payload_, element_offset(group.cloth_binding_offset, vertex, sizeof(MeshClothBindingRecord)));
 }
 
 MeshAssetFailure decode_mesh_asset(std::span<const std::byte> payload,
@@ -419,6 +598,21 @@ MeshAssetFailure decode_mesh_asset(std::span<const std::byte> payload,
     return f;
   }
   if (const MeshAssetFailure f = check_levels(payload, h); f.error != E::None) {
+    return f;
+  }
+  if (const MeshAssetFailure f = check_deformable_streams(payload, h); f.error != E::None) {
+    return f;
+  }
+  if (const MeshAssetFailure f = check_draw_vertex_ranges(payload, h); f.error != E::None) {
+    return f;
+  }
+  if (const MeshAssetFailure f = check_track_bindings(payload, h); f.error != E::None) {
+    return f;
+  }
+  if (!cloth_id_valid(payload, h)) {
+    return {E::ClothIdInvalid, 0, VertexStreamError::None};
+  }
+  if (const MeshAssetFailure f = check_cloth_bindings(payload, h); f.error != E::None) {
     return f;
   }
   view.payload_ = payload;

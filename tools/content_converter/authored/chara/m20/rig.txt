@@ -1,0 +1,8 @@
+# The rig of M20 (bw/content_converter/rig_text.hpp): a base layer for its
+# motion clip and two additive layers, one for its shape clip and one for
+# its material clip. It has no mask, chain or aim.
+character m20
+
+layer base base
+layer shape additive
+layer material additive

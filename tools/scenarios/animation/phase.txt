@@ -1,0 +1,12 @@
+# Phase kept: pw0_walk_l to pw0_dash_l starting at the layer's phase, dumped
+# before the 0.3 s (18 tick) linear fade, 9 ticks into it and 12 ticks after
+# its end. Dumps are written relative to the working directory.
+# Seen from the camera's default, which faces her front.
+play base model.pw0.motion.compress.pw0_walk_l loop
+tick 39
+dump phase_before.png
+play base model.pw0.motion.compress.pw0_dash_l loop blend 0.3 linear layer_phase
+tick 8
+dump phase_mid.png
+tick 20
+dump phase_after.png

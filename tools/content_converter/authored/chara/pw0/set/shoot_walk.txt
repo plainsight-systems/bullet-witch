@@ -1,0 +1,10 @@
+# The player character's direction set while walking and shooting
+# (bw/content_converter/clip_set_text.hpp): the four shoot_walk clips on one
+# wrapped axis of the travel's yaw in degrees, each at the yaw it stores
+# (fr 0, ba 180, le +90, ri -90), with ba at both ends of the axis.
+axis -180 180 wrap
+sample model.pw0.motion.compress.pw0_shoot_walk_ba_l -180
+sample model.pw0.motion.compress.pw0_shoot_walk_ri_l -90
+sample model.pw0.motion.compress.pw0_shoot_walk_fr_l 0
+sample model.pw0.motion.compress.pw0_shoot_walk_le_l 90
+sample model.pw0.motion.compress.pw0_shoot_walk_ba_l 180

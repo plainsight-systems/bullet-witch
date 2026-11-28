@@ -83,6 +83,8 @@
 //      the name is no parameter of that kind; TextureUnused when the
 //      texture's switch is clear in the instance's permutation. A failed
 //      set changes nothing. No call compiles or creates anything.
+//      scalar(name) is the value of a scalar parameter as the instance's
+//      block holds it, or no value when the name is no scalar parameter.
 //   7. An override of a static switch is not an instance: there is no
 //      call for it (materials.md, invariant 5).
 //   Draws.
@@ -223,6 +225,7 @@ public:
   // Each returns None, ParameterUnknown or, for set_texture, TextureUnused.
   // Precondition: the instance was made from a material.
   [[nodiscard]] MaterialError set_scalar(std::string_view name, float value) noexcept;
+  [[nodiscard]] std::optional<float> scalar(std::string_view name) const noexcept;
   [[nodiscard]] MaterialError set_vector(std::string_view name,
                                          const std::array<float, 4>& value) noexcept;
   [[nodiscard]] MaterialError set_texture(std::string_view name,

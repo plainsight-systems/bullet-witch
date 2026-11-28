@@ -193,6 +193,7 @@ add_subdirectory(unit/rendering/geometry)
 add_subdirectory(unit/rendering)
 add_subdirectory(unit/rendering/materials)
 add_subdirectory(unit/animation)
+add_subdirectory(unit/cloth)
 add_subdirectory(unit/rendering/rhi)
 add_subdirectory(unit/platform/window)
 # Content: the module's pure contracts (unit) and its file system paths over
@@ -211,12 +212,20 @@ set(BW_PW0_TEST_CACHE "${CMAKE_BINARY_DIR}/tests/pw0_cache")
 # DISABLED (integration/tools/character_viewer).
 set(BW_SCENE_REFERENCE_FRAME "" CACHE PATH
   "Reference frame of the PW0 asset for the character viewer's image comparison")
+# A directory of the PNGs the scenario scripts of tools/scenarios/animation
+# dumped at 320 by 180 points at an earlier run, by file name, given on the
+# configure command line and never written into a tracked file; empty
+# makes each script's entry check its run alone, with no comparison
+# (integration/tools/character_viewer).
+set(BW_ANIMATION_REFERENCE_FRAMES "" CACHE PATH
+  "Reference frames of the animation scenario scripts for the character viewer's comparison")
 add_subdirectory(unit/content)
 add_subdirectory(unit/tools/content_converter)
 add_subdirectory(unit/tools/capture)
 add_subdirectory(unit/tools/character_viewer)
 add_subdirectory(integration/content)
 add_subdirectory(integration/tools/content_converter)
+add_subdirectory(integration/animation)
 # game_host's command line, the pure parse the Apple host links.
 if(APPLE)
   add_subdirectory(unit/hosts)

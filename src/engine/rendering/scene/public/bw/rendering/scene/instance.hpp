@@ -28,7 +28,7 @@
 //   1. InstanceId is an index and a generation. A value-initialized id is
 //      invalid. The index is the record's position in the record buffer
 //      and the number a shader fetches the record by.
-//   2. InstanceRecord is the GPU record, one per index, 336 bytes, in the
+//   2. InstanceRecord is the GPU record, one per index, 352 bytes, in the
 //      parameter block layout so C++ and HLSL read the same bytes:
 //        object_to_world            the transform, row vectors
 //        previous_object_to_world   the transform the frame before
@@ -47,17 +47,34 @@
 //        kind_and_flags             InstanceKind in bits 0 to 7, the flag
 //                                   bits above
 //        sort_priority              read by the CPU order only
-//        deformed_current, _previous  the geometry feed's copy indices, or
-//                                   kNone
-//        bone_first, bone_count     the instance's range in the bone
+//        deformed_current, _previous  the index, in the buffer array, of
+//                                   the geometry feed's copy of the draw's
+//                                   group's stream 0 for this frame and
+//                                   the frame before, or kNone: a vertex
+//                                   shader reads stream 0 from it in
+//                                   place of streams.buffer0, at the same
+//                                   stride and base vertex
+//        bone_first, bone_count     the placed mesh's range in the bone
 //                                   buffer, or kNone and 0
-//        bone_slot                  which of the range's two slots is
-//                                   current
+//        bone_slot                  bit 0 the range's current slot, bit 1
+//                                   its previous slot: bone b of slot s is
+//                                   transform bone_first + s * bone_count
+//                                   + b
+//        box_current, _previous     the index of the instance's box in the
+//                                   feed's box buffer for this frame and
+//                                   the frame before, or kNone
+//        cluster_box_current, _previous  what is added, modulo 2^32, to a
+//                                   cluster's index in the scene's cluster
+//                                   table to give that cluster's box in
+//                                   the feed's box buffer; read only when
+//                                   box_current is not kNone
 //        max_displacement           the template's declared maximum
-//      The four geometry-feed fields are kNone, 0 and 0 in every record:
-//      nothing in the tree writes them, and while bone_first is kNone a
-//      cluster's bone index is not applied by culling or by a vertex
-//      shader.
+//      The nine geometry-feed fields are a geometry::DrawDeformation
+//      (bw/rendering/geometry/skinned_instances.hpp), written through
+//      InstanceSet::set_deformation and by nothing else; in the record of
+//      an instance no feed has stated they are kNone, kNone, kNone, 0, 0
+//      and four kNone, and every shader then reads the mesh's own streams
+//      and cooked boxes and applies no bone.
 //   3. world_box(local, transform, pad) is the axis-aligned box of the
 //      eight transformed corners of `local`, grown by `pad` on every side.
 //      An empty local box (min above max on any axis) gives an empty box.
@@ -146,9 +163,13 @@ struct alignas(shaders::kBlockAlignment) InstanceRecord {
   std::uint32_t bone_first{kNone};
   std::uint32_t bone_count{};
   std::uint32_t bone_slot{};
+  std::uint32_t box_current{kNone};
+  std::uint32_t box_previous{kNone};
+  std::uint32_t cluster_box_current{kNone};
+  std::uint32_t cluster_box_previous{kNone};
   float max_displacement{};
 };
-inline constexpr std::uint32_t kInstanceRecordBytes = 336;
+inline constexpr std::uint32_t kInstanceRecordBytes = 352;
 static_assert(sizeof(InstanceRecord) == kInstanceRecordBytes);
 
 } // namespace bw::scene
@@ -173,6 +194,10 @@ BW_PARAMETER_BLOCK_LAYOUT(InstanceRecord, BW_PARAMETER_MEMBER(InstanceRecord, ob
                           BW_PARAMETER_MEMBER(InstanceRecord, bone_first),
                           BW_PARAMETER_MEMBER(InstanceRecord, bone_count),
                           BW_PARAMETER_MEMBER(InstanceRecord, bone_slot),
+                          BW_PARAMETER_MEMBER(InstanceRecord, box_current),
+                          BW_PARAMETER_MEMBER(InstanceRecord, box_previous),
+                          BW_PARAMETER_MEMBER(InstanceRecord, cluster_box_current),
+                          BW_PARAMETER_MEMBER(InstanceRecord, cluster_box_previous),
                           BW_PARAMETER_MEMBER(InstanceRecord, max_displacement));
 
 #endif

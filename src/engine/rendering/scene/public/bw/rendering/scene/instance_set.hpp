@@ -2,6 +2,7 @@
 #define BW_RENDERING_SCENE_INSTANCE_SET_HPP
 
 #include "bw/math/matrix/matrix4.hpp"
+#include "bw/rendering/geometry/skinned_instances.hpp"
 #include "bw/rendering/graph/builder.hpp"
 #include "bw/rendering/graph/declaration.hpp"
 #include "bw/rendering/rhi/device.hpp"
@@ -47,8 +48,29 @@
 //      set_flags replaces the two flag bits a publisher states and marks
 //      the record changed. remove value-initializes the record, so it is
 //      not live, and marks it changed.
+//   4a. set_deformation(id, deformation) writes the record's nine
+//      geometry-feed fields (instance.hpp, contract 2) from what the feed
+//      states for the instance's draw this frame, and marks the record
+//      changed only when a field differs. set_local_bounds(id, box)
+//      replaces the instance's box in its mesh's space, makes the current
+//      world box from it as move does, and marks the record changed: the
+//      publisher of a skinned instance whose draw is bound whole to one
+//      bone states it on each frame the pose changed
+//      (geometry::bone_bound_box). Both leave the previous fields to
+//      begin_frame, and both are IdStale like move.
+//      Source: Unreal Engine, f45729c0b6f0,
+//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:2169-2176,
+//      2225-2293 (bounds of a skinned component on the CPU: from the boxes of its bodies under
+//      their bones when it has them, else its asset's box under its transform).
+//      Here the posed box of a draw bound whole to a bone is its cooked
+//      cluster boxes under that bone (geometry::bone_bound_box), the
+//      counterpart of the bodies' boxes; a weighted draw keeps its
+//      asset's box on the CPU and its posed box is the feed's, on the GPU.
+//      Omitted: the fixed-bounds override of that function; no character
+//      of the game states one.
 //   5. begin_frame() is the frame start: for every record marked changed by
-//      a move since the frame start before, previous_object_to_world and
+//      a move or a set_local_bounds since the frame start before,
+//      previous_object_to_world and
 //      the previous world box become the current ones and the record is
 //      marked changed again. A frame calls it once, before the frame's
 //      publications.
@@ -105,6 +127,9 @@ public:
   [[nodiscard]] InstanceError enter(const InstanceDescription& description, InstanceId& id);
   [[nodiscard]] InstanceError move(InstanceId id, const math::Matrix4f& transform);
   [[nodiscard]] InstanceError set_flags(InstanceId id, std::uint32_t flags);
+  [[nodiscard]] InstanceError set_deformation(InstanceId id,
+                                              const geometry::DrawDeformation& deformation);
+  [[nodiscard]] InstanceError set_local_bounds(InstanceId id, const Box& bounds);
   [[nodiscard]] InstanceError remove(InstanceId id);
 
   void begin_frame();

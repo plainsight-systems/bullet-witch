@@ -1,11 +1,13 @@
 #include "bw/rendering/model_resources.hpp"
 
 #include "bw/animation/skeleton_asset.hpp"
+#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/loader.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
 #include "bw/rendering/geometry/mesh_resources.hpp"
+#include "bw/rendering/geometry/morph_targets_asset.hpp"
 #include "bw/rendering/geometry/vertex_streams.hpp"
 #include "bw/rendering/materials/material_asset.hpp"
 #include "bw/rendering/rhi/access.hpp"
@@ -22,8 +24,10 @@
 #include <vector>
 
 // Responsibility: the out-of-line part of bw/rendering/model_resources.hpp:
-// the mesh, then its skeleton, then every material, then the textures the
-// materials name under the asked parameters, each failure ending the load.
+// the mesh, then its skeleton, then its cloth, then its morph sets, then
+// every material,
+// then the textures the materials name under the asked parameters, each
+// failure ending the load.
 namespace bw::rendering {
 
 namespace {
@@ -100,6 +104,74 @@ ModelLoadFailure load_skeleton(const content::Loader& loader, ModelResources& mo
   if (decoded.error != animation::SkeletonAssetError::None) {
     return failed(ModelLoadError::SkeletonDecodeFailed, text,
                   decode_text(static_cast<unsigned>(decoded.error), decoded.index));
+  }
+  return {};
+}
+
+// Contract 2b: the cloth the mesh names.
+ModelLoadFailure load_cloth(const content::Loader& loader, ModelResources& model) {
+  const std::string_view text = model.mesh_view.cloth_id();
+  if (text.empty()) {
+    return {};
+  }
+  const content::AssetIdResult id = content::make_asset_id(text);
+  if (!id.ok()) {
+    return failed(ModelLoadError::ClothIdInvalid, text,
+                  "error " + std::to_string(static_cast<unsigned>(id.error)));
+  }
+  content::LoadResult loaded = loader.load(id.id, content::AssetKind::Cloth);
+  if (!loaded.ok()) {
+    return failed(ModelLoadError::ClothLoadFailed, text,
+                  content::load_failure_text(loaded.failure));
+  }
+  model.cloth_asset = std::move(loaded.handle);
+  const cloth::ClothAssetFailure decoded =
+      cloth::decode_cloth_asset(model.cloth_asset->payload(), model.cloth);
+  if (decoded.error != cloth::ClothAssetError::None) {
+    return failed(ModelLoadError::ClothDecodeFailed, text,
+                  decode_text(static_cast<unsigned>(decoded.error), decoded.index));
+  }
+  return {};
+}
+
+// Contract 2a: each morph set a group names, at its number, with the
+// group's vertex count.
+ModelLoadFailure load_morph_sets(const content::Loader& loader, const content::AssetId& mesh_id,
+                                 ModelResources& model) {
+  for (std::uint32_t g = 0; g < model.mesh_view.group_count(); ++g) {
+    const geometry::MeshGroupRecord group = model.mesh_view.group(g);
+    if (group.morph_set == geometry::kNoMorphSet) {
+      continue;
+    }
+    const content::AssetIdResult id =
+        content::split_asset_id(mesh_id, content::SplitKind::Shapes, group.morph_set);
+    if (!id.ok()) {
+      return failed(ModelLoadError::MorphSetIdInvalid, mesh_id.view(),
+                    "morph set " + std::to_string(group.morph_set) + ": error " +
+                        std::to_string(static_cast<unsigned>(id.error)));
+    }
+    content::LoadResult loaded = loader.load(id.id, content::AssetKind::MorphTargets);
+    if (!loaded.ok()) {
+      return failed(ModelLoadError::MorphSetLoadFailed, id.id.view(),
+                    content::load_failure_text(loaded.failure));
+    }
+    if (model.morph_sets.size() <= group.morph_set) {
+      model.morph_sets.resize(std::size_t{group.morph_set} + 1U);
+    }
+    ModelMorphSet& set = model.morph_sets[group.morph_set];
+    set.asset = std::move(loaded.handle);
+    const geometry::MorphTargetsFailure decoded =
+        geometry::decode_morph_targets(set.asset.payload(), set.view);
+    if (decoded.error != geometry::MorphTargetsError::None) {
+      return failed(ModelLoadError::MorphSetDecodeFailed, id.id.view(),
+                    decode_text(static_cast<unsigned>(decoded.error), decoded.index));
+    }
+    if (set.view.header().vertex_count != group.vertex_count) {
+      return failed(ModelLoadError::MorphSetMismatch, id.id.view(),
+                    "the set holds " + std::to_string(set.view.header().vertex_count) +
+                        " vertices and group " + std::to_string(g) + " " +
+                        std::to_string(group.vertex_count));
+    }
   }
   return {};
 }
@@ -235,6 +307,12 @@ ModelLoadFailure load_model(rhi::Device& device, const content::Loader& loader,
   ModelLoadFailure failure = load_mesh(device, loader, mesh_id, model);
   if (failure.ok()) {
     failure = load_skeleton(loader, model);
+  }
+  if (failure.ok()) {
+    failure = load_cloth(loader, model);
+  }
+  if (failure.ok()) {
+    failure = load_morph_sets(loader, mesh_id, model);
   }
   if (failure.ok()) {
     failure = load_materials(loader, mesh_id, model);

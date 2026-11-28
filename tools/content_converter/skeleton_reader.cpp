@@ -52,6 +52,9 @@ const CprRecord* find_user(const CprContainer& container, std::string_view name)
   return record != nullptr && record->tag == RecordTag::User ? record : nullptr;
 }
 
+// One stored transform, taken into the engine's space (conversion.hpp,
+// "Space"): rotation (x, y, z, w) becomes (-x, -y, z, w), translation
+// (x, y, z) becomes (x, y, -z), scale is kept.
 animation::BoneTransformRecord read_transform(std::span<const std::byte> data,
                                               std::size_t at) noexcept {
   animation::BoneTransformRecord t{};
@@ -62,6 +65,9 @@ animation::BoneTransformRecord read_transform(std::span<const std::byte> data,
     t.translation[k] = bytes::f32(data, at + 16U + (4U * k));
     t.scale[k] = bytes::f32(data, at + 28U + (4U * k));
   }
+  t.rotation[0] = -t.rotation[0];
+  t.rotation[1] = -t.rotation[1];
+  t.translation[2] = -t.translation[2];
   return t;
 }
 

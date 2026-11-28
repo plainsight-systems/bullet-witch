@@ -6,15 +6,27 @@
 #include "bw/content/install.hpp"
 #include "bw/content/layers.hpp"
 #include "bw/content_converter/asset_data.hpp"
+#include "bw/content_converter/clip_reader.hpp"
+#include "bw/content_converter/clip_record_reader.hpp"
+#include "bw/content_converter/clip_set_text.hpp"
 #include "bw/content_converter/clusters.hpp"
+#include "bw/content_converter/control_point_reader.hpp"
 #include "bw/content_converter/cpr_container.hpp"
 #include "bw/content_converter/material_mapping.hpp"
 #include "bw/content_converter/mesh_reader.hpp"
 #include "bw/content_converter/rat_index.hpp"
+#include "bw/content_converter/rig_text.hpp"
 #include "bw/content_converter/skeleton_reader.hpp"
 #include "bw/content_converter/texture_reader.hpp"
+#include "bw/rendering/geometry/mesh_asset.hpp"
+#include "bw/rendering/geometry/morph_targets_asset.hpp"
+#include "bw/rendering/geometry/vertex_streams.hpp"
 
+#include "authored.hpp"
 #include "bytes.hpp"
+#include "cloth_model.hpp"
+#include "deformable_mesh.hpp"
+#include "description_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,7 +77,7 @@
 //   Input hash framing as the header states it; the length before every
 //   item means moving bytes across the boundary of two items changes the
 //   hash. add and add_text frame alike: text is its bytes.
-//   Material inputs: first the text "material-mapping 3"; then "the
+//   Material inputs: first the text "material-mapping <revision>"; then "the
 //   material's block bytes", the MaterialBlock the mesh reader read,
 //   written field by field in declaration order as little-endian words
 //   (floats as their bit patterns, flags as one byte): the block is parsed
@@ -74,7 +86,8 @@
 //   name of the texture table, in order; then, when the block has a BTX0
 //   slot, the descriptor (the record's slot bytes) and the payload (the
 //   PNG of a DDS record) of the texture record its first BTX0 slot names,
-//   found by qualified name where the index saw it. A BTX0 slot naming a
+//   found by qualified name where the index saw it; last the text
+//   "vertex-color 1" when the material is written with that switch. A BTX0 slot naming a
 //   DDSC (cube) record fails the material: its base alpha has no stated
 //   class. The record's container is read and parsed once per job, for the
 //   hash; the PNG is decoded only for a material that is converted. A
@@ -83,10 +96,11 @@
 //   that file names it ("unmapped fields file: " and the OS message); the
 //   file's bytes count in bytes_written, and the material counts once, as
 //   converted, when its asset is written.
-//   Mesh inputs: the text "mesh-conversion 3", header.bin, then every
+//   Mesh inputs: the text "mesh-conversion <kMeshConversionRevision>", header.bin, then every
 //   buffer record a VTX, VTXS or IDX chunk names, in document order of the
 //   chunks, then motion.bil and motion._bl when present, then each
-//   shapeoffset record a VTXS names that exists, in document order. A morph
+//   shapeoffset record a VTXS names that exists, in document order, then
+//   anim_mat.bin when present. A morph
 //   set's inputs are the same revision text, its shapeoffset record (the
 //   s-th of that list), header.bin and the buffer records in the order
 //   above. The handedness rule runs once per model job, before the mesh and
@@ -143,6 +157,40 @@
 //   Report text: one line per item, "<label>: <value>"; failures as
 //   "failed: <id>: <reason>" and unmapped fields as "unmapped: <field>:
 //   <count>", in the report's order; seconds with three decimals.
+//   Clips. A character's clip container is one whose path holds
+//   "graphics/chara/" and ends "/motion/compress/bundler.cpr",
+//   "/motion/nocompress/bundler.cpr", "/shape/nocompress/bundler.cpr" or
+//   "/matanim/nocompress/bundler.cpr"; <dir> is the path between
+//   "graphics/chara/" and that ending, so the model is
+//   ".../graphics/chara/<dir>/model/mesh.cpr" spelled as the clip
+//   container spells it. A motion clip is a vfx.motion.create CALL whose
+//   motion.a argument names its record; a CALL without that argument, or
+//   whose record the bundler lacks, fails under the CALL's id. A model
+//   container that is absent or does not parse fails every clip as
+//   NoSkeleton, as one without skeleton records does. The `.fp` record of
+//   clip record `<stem>._ba` is `<stem>.fp`. Shape and material clips take
+//   their ids from the bundler's sibling list file `nocompress.cpr`: its
+//   shape.l arguments (a shape clip's record is the motion.a-like shape.a
+//   argument of the bundler's CALL of that name) and its matanim.a and
+//   matanim.i arguments (the `._ma` and `.cil` records by qualified name).
+//   A list file that is absent or does not parse fails the container.
+//   Authored descriptions: a path that is neither form names no asset and
+//   fails under its path. A rig description gives one rig, the id its path
+//   names; a text that does not parse, or that lists a name an earlier
+//   description in path order also lists (compared lower-cased), fails
+//   under that id. Under --only, an authored job reads nothing for an id
+//   that lacks the prefix.
+//   A model's skeleton: its model directory is the container's path less
+//   "/model/mesh.cpr", and its name that directory's last component,
+//   lower-cased. The rig id is the first rig description's, in path order,
+//   whose `character` line lists the name, when the name resolves to this
+//   directory: `graphics/chara/<name>` when any catalog container lies
+//   under it, ignoring case, and `concept/<name>` otherwise. The control
+//   points are the first USER record starting `_CPB` of the catalog's
+//   "<directory>/controlpoint/controlpoint.cpr", matched ignoring case; a
+//   container that exists and does not read or parse, or a record that
+//   does not read, fails the skeleton by name. A clip's names hash is
+//   taken from its skeleton as the model job encodes it.
 namespace bw::content_converter {
 
 namespace {
@@ -162,6 +210,26 @@ constexpr std::string_view kAsStored = "as-stored";
 constexpr std::string_view kFlipGreen = "flip";
 
 constexpr std::string_view kMeshCreateCall = "vfx2.mesh.create";
+constexpr std::string_view kMotionCreateCall = "vfx.motion.create";
+constexpr std::string_view kMotionArgument = "motion.a";
+constexpr std::string_view kShapeCreateCall = "vfx.shape.create";
+constexpr std::string_view kShapeArgument = "shape.a";
+constexpr std::string_view kShapeListArgument = "shape.l";
+constexpr std::string_view kMaterialClipArgument = "matanim.a";
+constexpr std::string_view kMaterialNamesArgument = "matanim.i";
+constexpr std::string_view kCharaDirectory = "graphics/chara/";
+constexpr std::string_view kMotionCompressEnd = "/motion/compress/bundler.cpr";
+constexpr std::string_view kMotionNocompressEnd = "/motion/nocompress/bundler.cpr";
+constexpr std::string_view kShapeEnd = "/shape/nocompress/bundler.cpr";
+constexpr std::string_view kMaterialClipEnd = "/matanim/nocompress/bundler.cpr";
+constexpr std::string_view kListFile = "nocompress.cpr";
+constexpr std::string_view kClipParameters = "Param/compressParam.cpr";
+constexpr std::string_view kMotionRecordSuffix = "._ba";
+constexpr std::string_view kClipRecordSuffix = ".fp";
+constexpr std::string_view kWaistBone = "Waist_direction";
+constexpr std::string_view kPlayerMeshPrefix = "model.pw0.";
+constexpr std::array<char, 4> kControlPointMagic{'_', 'C', 'P', 'B'};
+constexpr std::string_view kModelContainerEnd = "/model/mesh.cpr";
 constexpr std::string_view kHeaderRecord = "header.bin";
 constexpr std::string_view kBilRecord = "motion.bil";
 constexpr std::string_view kBlRecord = "motion._bl";
@@ -173,6 +241,23 @@ constexpr std::size_t kCubeTableBytes = 48;
 constexpr Tag kVtxTag{'V', 'T', 'X', ' '};
 constexpr Tag kVtxsTag{'V', 'T', 'X', 'S'};
 constexpr Tag kIdxTag{'I', 'D', 'X', ' '};
+constexpr Tag kTanmTag{'T', 'A', 'N', 'M'};
+constexpr Tag kKns2Tag{'k', 'n', 's', '2'};
+constexpr Tag kKnsCTag{'k', 'n', 's', 'C'};
+constexpr Tag kCf1iTag{'C', 'F', '1', 'I'};
+// The texture-motion name list of a model container: "TLST", a count, then
+// per entry a zero word and a 32-byte NUL-padded name.
+constexpr std::string_view kAnimMatRecord = "anim_mat.bin";
+constexpr Tag kTlstMagic{'T', 'L', 'S', 'T'};
+constexpr std::size_t kTlstHeaderBytes = 8;
+constexpr std::size_t kTlstEntryBytes = 36;
+constexpr std::size_t kTlstNameAt = 4;
+constexpr std::size_t kTlstNameBytes = 32;
+constexpr std::size_t kTanmBytes = 8;
+// The lit template's parameters a texture-motion track binds to, by the
+// TANM's first word: the texture coordinate set it moves.
+constexpr std::array<std::string_view, 2> kOffsetU{"texcoord0_offset_u", "texcoord1_offset_u"};
+constexpr std::array<std::string_view, 2> kOffsetV{"texcoord0_offset_v", "texcoord1_offset_v"};
 
 // ---- names ----------------------------------------------------------------
 
@@ -275,6 +360,45 @@ std::string_view name_of(TangentHandednessError e) noexcept {
 std::string_view name_of(ClusterError e) noexcept {
   static constexpr std::array<std::string_view, 4> kNames{"None", "PositionMissing",
                                                           "DrawRangeInvalid", "SlotOutOfRange"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(ClipReadError e) noexcept {
+  static constexpr std::array<std::string_view, 9> kNames{"None",
+                                                          "BadMagic",
+                                                          "Truncated",
+                                                          "BoneCountMismatch",
+                                                          "TrackMapInvalid",
+                                                          "ChannelFormatUnsupported",
+                                                          "KeyCountInvalid",
+                                                          "NameInvalid",
+                                                          "ChannelNamesDiffer"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(ClipRecordError e) noexcept {
+  static constexpr std::array<std::string_view, 5> kNames{"None", "BadMagic", "Truncated",
+                                                          "TagMismatch", "FrameInvalid"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(ControlPointError e) noexcept {
+  static constexpr std::array<std::string_view, 5> kNames{
+      "None", "BadMagic", "Truncated", "PointCountUnsupported", "InfluenceCountInvalid"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(RigTextError e) noexcept {
+  static constexpr std::array<std::string_view, 7> kNames{
+      "None",           "UnknownStatement", "ArgumentCount", "InvalidNumber",
+      "UnknownKeyword", "OutOfPlace",       "NodeOrder"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(RigCookError e) noexcept {
+  static constexpr std::array<std::string_view, 4> kNames{"None", "MaskUnknown", "ReferenceInvalid",
+                                                          "EncodeFailed"};
+  return enum_name(e, kNames);
+}
+std::string_view name_of(ClipSetTextError e) noexcept {
+  static constexpr std::array<std::string_view, 7> kNames{
+      "None",           "UnknownStatement", "ArgumentCount", "InvalidNumber",
+      "UnknownKeyword", "OutOfPlace",       "ClipIdInvalid"};
   return enum_name(e, kNames);
 }
 std::string_view name_of(EncodeError e) noexcept {
@@ -427,7 +551,29 @@ PathTail path_tail(std::string_view path) {
   return tail;
 }
 
+// The <dir> of a character's clip container, or no value.
+std::optional<std::string_view> chara_directory(std::string_view container,
+                                                std::string_view ending) {
+  const std::size_t chara = container.find(kCharaDirectory);
+  if (chara == std::string_view::npos || !container.ends_with(ending) ||
+      container.size() < chara + kCharaDirectory.size() + ending.size() + 1U) {
+    return std::nullopt;
+  }
+  const std::size_t first = chara + kCharaDirectory.size();
+  return container.substr(first, container.size() - ending.size() - first);
+}
+
 JobKind kind_by_name(std::string_view container) {
+  if (chara_directory(container, kMotionCompressEnd) ||
+      chara_directory(container, kMotionNocompressEnd)) {
+    return JobKind::Motion;
+  }
+  if (chara_directory(container, kShapeEnd)) {
+    return JobKind::Shapes;
+  }
+  if (chara_directory(container, kMaterialClipEnd)) {
+    return JobKind::MaterialClips;
+  }
   const PathTail tail = path_tail(container);
   if (tail.directory == "model" && tail.file == "mesh.cpr") {
     return JobKind::Model;
@@ -547,6 +693,9 @@ const CprRecord* mesh_create_call(const CprContainer& container) noexcept {
 IndexedContainer index_container(const fs::path& install, const ConversionJob& job) {
   IndexedContainer out;
   out.kind = job.kind;
+  if (job.kind == JobKind::Authored) {
+    return out; // a description of the tree, not a container of the install
+  }
   const FileBytes file = read_file(install / job.container);
   if (!file.error.empty()) {
     out.error = "container unreadable: " + file.error;
@@ -657,6 +806,8 @@ struct JobContext {
   const fs::path* install{};
   const ConvertOptions* options{};
   const IndexedResolver* resolver{};
+  // The catalog's containers, sorted.
+  const std::vector<std::string>* containers{};
 };
 
 bool wanted(std::string_view id, const ConvertOptions& options) noexcept {
@@ -894,6 +1045,147 @@ ModelRecords model_records(const CprContainer& container, std::span<const std::b
   return out;
 }
 
+// The names of an anim_mat.bin list, or the reason it does not read.
+std::string read_texture_motion_names(std::span<const std::byte> list,
+                                      std::vector<std::string>& names) {
+  if (list.size() < kTlstHeaderBytes || bytes::tag(list, 0) != kTlstMagic) {
+    return "anim_mat.bin is not a TLST list";
+  }
+  const std::uint32_t count = bytes::u32(list, 4);
+  if (list.size() != kTlstHeaderBytes + (std::size_t{count} * kTlstEntryBytes)) {
+    return "anim_mat.bin holds " + decimal(list.size()) + " bytes for " + decimal(count) +
+           " entries";
+  }
+  for (std::uint32_t k = 0; k < count; ++k) {
+    const std::span<const std::byte> field = list.subspan(
+        kTlstHeaderBytes + (std::size_t{k} * kTlstEntryBytes) + kTlstNameAt, kTlstNameBytes);
+    std::string name;
+    for (const std::byte b : field) {
+      if (b == std::byte{0}) {
+        break;
+      }
+      name.push_back(std::to_integer<char>(b));
+    }
+    if (name.empty()) {
+      return "anim_mat.bin entry " + decimal(k) + " has no name";
+    }
+    names.push_back(std::move(name));
+  }
+  return {};
+}
+
+// A character mesh's track bindings (conversion.hpp, "Meshes, track
+// bindings"). A TANM is a sibling that follows its material's kns2 or knsC;
+// materials are numbered as the mesh reader numbers them, a kns2 or knsC
+// that holds a CF1I taking the next index when it closes, so the material a
+// TANM follows is the last one closed before it.
+struct TrackBindingRead {
+  std::vector<MeshTrackBindingData> bindings{};
+  // A TANM whose first word is above 1 was seen.
+  bool unbound{};
+  std::string error{};
+};
+TrackBindingRead read_track_bindings(std::span<const std::byte> header, const CprRecord* list,
+                                     const MeshAssetData& mesh) {
+  TrackBindingRead out;
+  std::vector<Chunk> chunks;
+  const MeshReadFailure walk = walk_chunks(header, chunks);
+  if (!walk.ok()) {
+    out.error = "mesh chunk walk: " + std::string(name_of(walk.error));
+    return out;
+  }
+  struct Open {
+    std::uint64_t end{};
+    bool material{};
+  };
+  std::vector<Open> open;
+  std::uint32_t material_count = 0;
+  std::uint32_t current = geometry::kNoMaterial;
+  std::vector<std::string> names;
+  bool names_read = false;
+  for (const Chunk& chunk : chunks) {
+    while (!open.empty() && open.back().end <= chunk.offset) {
+      if (open.back().material) {
+        current = material_count++;
+      }
+      open.pop_back();
+    }
+    if (chunk.tag == kKns2Tag || chunk.tag == kKnsCTag) {
+      open.push_back(Open{std::uint64_t{chunk.offset} + 8U + chunk.data.size(), false});
+    } else if (chunk.tag == kCf1iTag && !open.empty()) {
+      open.back().material = true;
+    } else if (chunk.tag == kTanmTag) {
+      if (chunk.data.size() < kTanmBytes) {
+        out.error = "TANM at " + decimal(chunk.offset) + " is shorter than two words";
+        return out;
+      }
+      const std::uint32_t set = bytes::u32(chunk.data, 0);
+      if (set >= kOffsetU.size()) {
+        out.unbound = true;
+        continue;
+      }
+      if (current == geometry::kNoMaterial) {
+        out.error = "TANM at " + decimal(chunk.offset) + " follows no material";
+        return out;
+      }
+      if (!names_read) {
+        if (list == nullptr) {
+          out.error = "TANM at " + decimal(chunk.offset) + " and no anim_mat.bin";
+          return out;
+        }
+        out.error = read_texture_motion_names(list->payload, names);
+        if (!out.error.empty()) {
+          return out;
+        }
+        names_read = true;
+      }
+      const std::uint32_t entry = bytes::u32(chunk.data, 4);
+      if (entry >= names.size()) {
+        out.error = "TANM at " + decimal(chunk.offset) + " names entry " + decimal(entry) + " of " +
+                    decimal(names.size()) + " in anim_mat.bin";
+        return out;
+      }
+      for (std::uint32_t d = 0; d < mesh.draws.size(); ++d) {
+        if (mesh.draws[d].material != current) {
+          continue;
+        }
+        out.bindings.push_back({names[entry] + ".u", std::string(kOffsetU[set]), d});
+        out.bindings.push_back({names[entry] + ".v", std::string(kOffsetV[set]), d});
+      }
+    }
+  }
+  return out;
+}
+
+// Whether a character mesh's material is drawn with a vertex colour
+// (conversion.hpp, "Materials, vertex colour"): All when every draw that
+// uses it comes from a group whose layout has Color0, Mixed when some do
+// and some do not. A material no draw uses is None: nothing is drawn with
+// it, so no draw carries a colour for it.
+enum class VertexColorUse : std::uint8_t { None, All, Mixed };
+VertexColorUse vertex_color_use(const MeshAssetData& mesh, std::uint32_t material) {
+  bool with = false;
+  bool without = false;
+  for (const MeshGroupData& group : mesh.groups) {
+    const bool color = std::any_of(group.layout.attributes.begin(),
+                                   group.layout.attributes.begin() + group.layout.attribute_count,
+                                   [](const geometry::VertexAttributeDescription& a) {
+                                     return a.attribute == geometry::VertexAttribute::Color0;
+                                   });
+    for (std::uint32_t d = group.first_draw;
+         d < group.first_draw + group.draw_count && d < mesh.draws.size(); ++d) {
+      if (mesh.draws[d].material == material) {
+        with = with || color;
+        without = without || !color;
+      }
+    }
+  }
+  if (with && without) {
+    return VertexColorUse::Mixed;
+  }
+  return with ? VertexColorUse::All : VertexColorUse::None;
+}
+
 void append_u32(std::vector<std::byte>& out, std::uint32_t value) {
   for (std::size_t i = 0; i < 4; ++i) {
     out.push_back(static_cast<std::byte>((value >> (8U * i)) & 0xFFU));
@@ -1113,6 +1405,311 @@ void fail_collided_model(const ConvertOptions& options, const content::AssetId& 
   }
 }
 
+// The failure text of the first morph set whose deltas the normal delta
+// rule cannot read (conversion.hpp, "Morph sets, normal delta"): its
+// group's position is not float3, its vertex count is not its group's, or
+// a target does not hold one delta a vertex. Empty when every set reads.
+// A set whose group is not one of the mesh's is left to the encoder.
+std::string invalid_morph_set(const MeshAssetData& mesh,
+                              const std::vector<MorphTargetsData>& morph_sets) {
+  for (std::size_t s = 0; s < morph_sets.size(); ++s) {
+    const MorphTargetsData& set = morph_sets[s];
+    if (set.group >= mesh.groups.size()) {
+      continue;
+    }
+    const MeshGroupData& group = mesh.groups[set.group];
+    bool float3_position = false;
+    for (std::uint8_t a = 0; a < group.layout.attribute_count; ++a) {
+      if (group.layout.attributes[a].attribute == geometry::VertexAttribute::Position) {
+        float3_position = group.layout.attributes[a].type == geometry::VertexElementType::Float3;
+      }
+    }
+    const bool deltas_whole =
+        std::all_of(set.targets.begin(), set.targets.end(), [&](const MorphTargetData& target) {
+          return target.deltas.size() == std::size_t{set.vertex_count} * geometry::kMorphDeltaBytes;
+        });
+    if (!float3_position || set.vertex_count != group.vertex_count || !deltas_whole) {
+      return "MorphDeltaInvalid morph set " + decimal(s);
+    }
+  }
+  return {};
+}
+
+// ---- a model's rig and control points ---------------------------------------
+
+// A container of the install, read and parsed; `error` empty when it did.
+struct OpenContainer {
+  FileBytes file{};
+  CprContainer container{};
+  std::string error{};
+};
+OpenContainer open_container(const fs::path& path) {
+  OpenContainer out;
+  out.file = read_file(path);
+  if (!out.file.error.empty()) {
+    out.error = "container unreadable: " + out.file.error;
+    return out;
+  }
+  const CprError error = parse_cpr(out.file.bytes, out.container);
+  if (error != CprError::None) {
+    out.error = "container does not parse: " + std::string(name_of(error));
+  }
+  return out;
+}
+
+// The asset id a description's path names, or no value.
+std::optional<std::string> authored_id(std::string_view path) {
+  constexpr std::string_view kChara = "chara/";
+  constexpr std::string_view kRig = "/rig.txt";
+  constexpr std::string_view kSet = "/set/";
+  constexpr std::string_view kText = ".txt";
+  if (!path.starts_with(kChara) || !path.ends_with(kText)) {
+    return std::nullopt;
+  }
+  const std::string_view rest = path.substr(kChara.size());
+  const std::size_t slash = rest.find('/');
+  if (slash == std::string_view::npos || slash == 0U) {
+    return std::nullopt;
+  }
+  const std::string_view name = rest.substr(0, slash);
+  const std::string_view tail = rest.substr(slash);
+  if (tail == kRig) {
+    return "remaster.chara." + std::string(name) + ".rig";
+  }
+  if (tail.starts_with(kSet) && tail.size() > kSet.size() + kText.size() &&
+      tail.find('/', kSet.size()) == std::string_view::npos) {
+    return "remaster.chara." + std::string(name) + ".set." +
+           std::string(tail.substr(kSet.size(), tail.size() - kSet.size() - kText.size()));
+  }
+  return std::nullopt;
+}
+
+// The catalog's container whose path, lower-cased, ends with `tail`.
+const std::string* container_ending(const std::vector<std::string>& containers,
+                                    std::string_view tail) {
+  for (const std::string& container : containers) {
+    if (lower_ascii(container).ends_with(tail)) {
+      return &container;
+    }
+  }
+  return nullptr;
+}
+
+// The directory a rig's character is read from (conversion.hpp,
+// "Authored descriptions"): `graphics/chara/<name>` when the catalog holds
+// any container under it, `concept/<name>` otherwise, lower-cased; and the
+// text a missing record's failure names.
+struct CharacterDirectory {
+  std::string path{};
+  std::string named{};
+};
+
+CharacterDirectory character_directory(const std::vector<std::string>& containers,
+                                       std::string_view name) {
+  const std::string lowered = lower_ascii(name);
+  const std::string chara = "graphics/chara/" + lowered;
+  const std::string inside = "/" + chara + "/";
+  const bool present = std::any_of(containers.begin(), containers.end(), [&](const std::string& c) {
+    return lower_ascii(c).find(inside) != std::string::npos;
+  });
+  if (present) {
+    return {chara, chara};
+  }
+  const std::string concept_path = "concept/" + lowered;
+  return {concept_path, chara + " or " + concept_path};
+}
+
+// The rig the descriptions name a model for: its id.
+struct ModelRig {
+  std::string id{};
+};
+
+// The rig the descriptions name a model for (conversion.hpp, "Authored
+// descriptions"): the first rig description, in path order, whose
+// `character` line lists the model directory's name, when that name
+// resolves to this directory; an empty id otherwise.
+// `model_directory` is the container path less "/model/mesh.cpr".
+ModelRig rig_for(const std::vector<std::string>& containers, std::string_view model_directory) {
+  const std::string directory = lower_ascii(model_directory);
+  const std::size_t slash = directory.rfind('/');
+  const std::string name = directory.substr(slash == std::string::npos ? 0U : slash + 1U);
+  for (const AuthoredDescription& description : authored_descriptions()) {
+    const std::optional<std::string> id = authored_id(description.path);
+    if (!id || !id->ends_with(".rig")) {
+      continue;
+    }
+    const RigTextParse parse = parse_rig_text(description.text);
+    const bool lists =
+        std::any_of(parse.description.characters.begin(), parse.description.characters.end(),
+                    [&](const std::string& listed) { return lower_ascii(listed) == name; });
+    if (!parse.ok() || !lists) {
+      continue;
+    }
+    const std::string resolved = character_directory(containers, name).path;
+    if (directory != resolved && !directory.ends_with("/" + resolved)) {
+      return {};
+    }
+    return {*id};
+  }
+  return {};
+}
+
+// The description whose `character` line lists a model for its cloth and
+// bodies (conversion.hpp, "Cloth and bodies"): the first rig description,
+// in path order, that lists the model directory's name, parsed or not, when
+// that name resolves to this directory. `lines` are its `garment`
+// statements with the statements of their blocks, `body_min_size` and
+// `cloth_wind`, each as its words joined by one space, in file order.
+struct ClothDescription {
+  bool listed{};
+  RigTextParse parse{};
+  std::vector<std::string> lines{};
+  [[nodiscard]] bool has_garment() const noexcept {
+    return std::any_of(lines.begin(), lines.end(),
+                       [](const std::string& l) { return l.starts_with("garment "); });
+  }
+};
+
+ClothDescription cloth_description_for(const std::vector<std::string>& containers,
+                                       std::string_view model_directory) {
+  const std::string directory = lower_ascii(model_directory);
+  const std::size_t slash = directory.rfind('/');
+  const std::string name = directory.substr(slash == std::string::npos ? 0U : slash + 1U);
+  for (const AuthoredDescription& description : authored_descriptions()) {
+    const std::optional<std::string> id = authored_id(description.path);
+    if (!id || !id->ends_with(".rig")) {
+      continue;
+    }
+    RigTextParse parse = parse_rig_text(description.text);
+    const bool lists =
+        std::any_of(parse.description.characters.begin(), parse.description.characters.end(),
+                    [&](const std::string& listed) { return lower_ascii(listed) == name; });
+    if (!lists) {
+      continue;
+    }
+    const std::string resolved = character_directory(containers, name).path;
+    if (directory != resolved && !directory.ends_with("/" + resolved)) {
+      return {};
+    }
+    ClothDescription out;
+    out.listed = true;
+    out.parse = std::move(parse);
+    // A garment's block runs to the next statement that starts a block.
+    bool in_garment = false;
+    for (const description::Statement& statement : description::statements(description.text)) {
+      const std::string_view first = statement.words.front();
+      if (first == "mask" || first == "chain" || first == "aim" || first == "garment") {
+        in_garment = first == "garment";
+      }
+      const bool block_value =
+          in_garment && (first == "gravity" || first == "damping" || first == "world_damping");
+      if (first != "garment" && first != "body_min_size" && first != "cloth_wind" && !block_value) {
+        continue;
+      }
+      std::string line;
+      for (const std::string_view word : statement.words) {
+        line += (line.empty() ? "" : " ") + std::string(word);
+      }
+      out.lines.push_back(std::move(line));
+    }
+    return out;
+  }
+  return {};
+}
+
+// The skeleton's names hash (skeleton_asset.hpp, bone_names_hash), from the
+// skeleton as encoded; no value when it does not encode.
+std::optional<std::uint64_t> names_hash_of(const SkeletonAssetData& skeleton) {
+  EncodeFailure encode{};
+  const std::vector<std::byte> payload = encode_skeleton_asset(skeleton, encode);
+  animation::SkeletonAssetView view;
+  if (!encode.ok() || animation::decode_skeleton_asset(payload, view).error !=
+                          animation::SkeletonAssetError::None) {
+    return std::nullopt;
+  }
+  return animation::bone_names_hash(view);
+}
+
+// A model's control points: the `_CPB` record of the catalog's
+// `<directory>/controlpoint/controlpoint.cpr`, when it has one. `record`
+// stays null and `points` empty for a model with none; `error` names a
+// container that does not read or a record that does not parse.
+struct ModelControlPoints {
+  OpenContainer container{};
+  const CprRecord* record{};
+  std::vector<ControlPointData> points{};
+  std::string error{};
+};
+
+void read_model_control_points(const JobContext& context, std::string_view model_directory,
+                               ModelControlPoints& out) {
+  const std::string* path = container_ending(
+      *context.containers, lower_ascii(model_directory) + "/controlpoint/controlpoint.cpr");
+  if (path == nullptr) {
+    return;
+  }
+  out.container = open_container(*context.install / *path);
+  if (!out.container.error.empty()) {
+    out.error = out.container.error;
+    return;
+  }
+  for (const CprRecord& record : out.container.container.records()) {
+    if (out.record == nullptr && record.tag == RecordTag::User && record.payload.size() >= 4U &&
+        bytes::tag(record.payload, 0) == kControlPointMagic) {
+      out.record = &record;
+    }
+  }
+  if (out.record == nullptr) {
+    return;
+  }
+  const ControlPointFailure read = read_control_points(out.record->payload, out.points);
+  if (!read.ok()) {
+    out.error =
+        "control points: " + std::string(name_of(read.error)) + " point " + decimal(read.index);
+  }
+}
+
+// The model's skeleton asset (conversion.hpp, input hash of a skeleton):
+// its two records, its model's control points when the install has them,
+// and the rig a description names it for.
+void write_skeleton(const JobContext& context, const ConversionJob& job,
+                    const content::AssetId& skeleton_id, const CprRecord& bil, const CprRecord& bl,
+                    SkeletonAssetData& skeleton, JobResult& result) {
+  skeleton.bind_block = animation::BindBlock::B;
+  const std::string_view model_directory =
+      std::string_view(job.container).substr(0, job.container.size() - kModelContainerEnd.size());
+  ModelControlPoints control;
+  read_model_control_points(context, model_directory, control);
+  if (!control.error.empty()) {
+    result.failed.push_back({std::string(skeleton_id.view()), control.error});
+    return;
+  }
+  for (const ControlPointData& point : control.points) {
+    skeleton.control_points.push_back({point.present, point.points, point.bones, point.weights});
+  }
+  const ModelRig rig = rig_for(*context.containers, model_directory);
+  skeleton.rig_id = rig.id;
+  InputHasher hasher(content::AssetKind::Skeleton, skeleton_id.view());
+  hasher.add_text("skeleton-conversion " + decimal(kSkeletonConversionRevision));
+  hasher.add(bil.payload);
+  hasher.add(bl.payload);
+  if (control.record != nullptr) {
+    hasher.add(control.record->payload);
+  }
+  if (!skeleton.rig_id.empty()) {
+    hasher.add_text(skeleton.rig_id);
+  }
+  emit(context, result, content::AssetKind::Skeleton, skeleton_id, hasher.finish(),
+       [&](std::string& failure) {
+         EncodeFailure encode{};
+         std::vector<std::byte> payload = encode_skeleton_asset(skeleton, encode);
+         if (!encode.ok()) {
+           failure = encode_failure_text("skeleton", encode);
+         }
+         return payload;
+       });
+}
+
 void run_model_job(const JobContext& context, const ConversionJob& job,
                    const IndexedContainer& index, const CprContainer& container,
                    JobResult& result) {
@@ -1151,7 +1748,18 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
   }
   const CprRecord* bil = container.find_record(kBilRecord);
   const CprRecord* bl = container.find_record(kBlRecord);
+  const CprRecord* anim_mat = container.find_record(kAnimMatRecord);
+  // A character mesh's TANM chunks become track bindings; one that moves a
+  // set the lit template does not read stays unmapped.
+  const bool character = job.container.find(kCharaDirectory) != std::string::npos;
+  TrackBindingRead track_bindings;
+  if (character) {
+    track_bindings = read_track_bindings(header->payload, anim_mat, source.mesh);
+  }
   for (const std::array<char, 4>& tag : source.unread_chunks) {
+    if (character && tag == kTanmTag && !track_bindings.unbound) {
+      continue;
+    }
     ++result.unmapped["mesh_chunk." + tag_text(tag)];
   }
 
@@ -1162,17 +1770,78 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
 
   // The handedness rule over the mesh and its morph sets, once for both.
   MeshAssetData mesh = source.mesh;
+  mesh.track_bindings = track_bindings.bindings;
   std::vector<MorphTargetsData> morph_sets = source.morph_sets;
   const TangentHandednessResult handedness = write_tangent_handedness(mesh, morph_sets);
-  const std::string handedness_failure =
-      handedness.ok() ? std::string()
-                      : "tangent handedness: " + std::string(name_of(handedness.error)) +
-                            " group " + decimal(handedness.group);
+  // The morph sets' normal deltas over the final triangles, then the
+  // deformable groups' streams split and the bone weights rescaled
+  // (deformable_mesh.hpp). A set the
+  // normal delta rule cannot read fails the mesh and its sets; none is
+  // written with a zero normal delta in its place.
+  const std::string morph_failure = handedness.ok() ? invalid_morph_set(mesh, morph_sets) : "";
+  if (handedness.ok() && morph_failure.empty()) {
+    write_morph_normal_deltas(mesh, morph_sets);
+    split_deformable_streams(mesh);
+    rescale_bone_weights(mesh);
+  }
+  const std::string mesh_rule_failure =
+      !handedness.ok() ? "tangent handedness: " + std::string(name_of(handedness.error)) +
+                             " group " + decimal(handedness.group)
+                       : morph_failure;
   const std::string revision_text = "mesh-conversion " + decimal(kMeshConversionRevision);
 
+  // Cloth and bodies (conversion.hpp): for a model a rig description lists
+  // that states `body_min_size`, before the mesh is encoded, since they
+  // write its garment's bindings and name its cloth.
+  const std::string_view model_directory =
+      std::string_view(job.container).substr(0, job.container.size() - kModelContainerEnd.size());
+  const ClothDescription cloth_description =
+      cloth_description_for(*context.containers, model_directory);
+  const bool cloth_applies =
+      cloth_description.listed && (!cloth_description.parse.ok() ||
+                                   cloth_description.parse.description.body_min_size.has_value());
+  const std::string cloth_text = mesh_text + ".cloth";
+  const std::string bodies_text = mesh_text + ".bodies";
+  ModelCloth model_cloth;
+  if (cloth_applies &&
+      (wanted(mesh_text, options) || wanted(cloth_text, options) || wanted(bodies_text, options))) {
+    if (!cloth_description.parse.ok()) {
+      model_cloth.failure = "rig text: " + std::string(name_of(cloth_description.parse.error)) +
+                            " line " + decimal(cloth_description.parse.line) + " (" +
+                            std::string(cloth_description.parse.word) + ")";
+    } else if (!mesh_rule_failure.empty()) {
+      model_cloth.failure = mesh_rule_failure;
+    } else if (!has_skeleton || !skeleton_read.ok()) {
+      model_cloth.failure = "cloth: the model's skeleton does not read";
+    } else if (const std::optional<float> min_size =
+                   cloth_description.parse.description.body_min_size) {
+      model_cloth = convert_model_cloth(cloth_description.parse.description, *min_size, skeleton,
+                                        mesh_text, mesh);
+    }
+  }
+  const auto add_cloth_items = [&](InputHasher& hasher) {
+    hasher.add_text("cloth-conversion " + decimal(kClothConversionRevision));
+    hasher.add(header->payload);
+    for (const CprRecord* buffer : records.buffers) {
+      hasher.add(buffer->payload);
+    }
+    for (const CprRecord* record : {bil, bl}) {
+      if (record != nullptr) {
+        hasher.add(record->payload);
+      }
+    }
+    for (const std::string& line : cloth_description.lines) {
+      hasher.add_text(line);
+    }
+  };
+
   // Mesh.
-  if (wanted(mesh_text, options) && !handedness.ok()) {
-    result.failed.push_back({mesh_text, handedness_failure});
+  if (wanted(mesh_text, options) && !mesh_rule_failure.empty()) {
+    result.failed.push_back({mesh_text, mesh_rule_failure});
+  } else if (wanted(mesh_text, options) && !model_cloth.failure.empty()) {
+    result.failed.push_back({mesh_text, model_cloth.failure});
+  } else if (wanted(mesh_text, options) && !track_bindings.error.empty()) {
+    result.failed.push_back({mesh_text, "track bindings: " + track_bindings.error});
   } else if (wanted(mesh_text, options)) {
     InputHasher hasher(content::AssetKind::Mesh, mesh_text);
     hasher.add_text(revision_text);
@@ -1187,6 +1856,12 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
     }
     for (const CprRecord* shape : records.shape_offsets) {
       hasher.add(shape->payload);
+    }
+    if (anim_mat != nullptr) {
+      hasher.add(anim_mat->payload);
+    }
+    if (cloth_description.listed && cloth_description.has_garment()) {
+      add_cloth_items(hasher);
     }
     emit(context, result, content::AssetKind::Mesh, mesh_id, hasher.finish(),
          [&](std::string& failure) {
@@ -1207,6 +1882,38 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
            }
            return payload;
          });
+  }
+
+  // The cloth and the bodies.
+  if (cloth_applies) {
+    for (const auto& [text, kind] :
+         {std::pair{std::string_view(cloth_text), content::AssetKind::Cloth},
+          std::pair{std::string_view(bodies_text), content::AssetKind::Bodies}}) {
+      if (!wanted(text, options)) {
+        continue;
+      }
+      if (!model_cloth.failure.empty()) {
+        result.failed.push_back({std::string(text), model_cloth.failure});
+        continue;
+      }
+      if (!model_cloth.cloth.has_value() || !model_cloth.bodies.has_value()) {
+        continue; // No garment triangle: no cloth, no bodies, and no failure.
+      }
+      const content::AssetId id = content::make_asset_id(text).id;
+      InputHasher hasher(kind, text);
+      add_cloth_items(hasher);
+      emit(context, result, kind, id, hasher.finish(), [&](std::string& failure) {
+        EncodeFailure encode{};
+        std::vector<std::byte> payload = kind == content::AssetKind::Cloth
+                                             ? encode_cloth_asset(*model_cloth.cloth, encode)
+                                             : encode_bodies_asset(*model_cloth.bodies, encode);
+        if (!encode.ok()) {
+          failure =
+              encode_failure_text(kind == content::AssetKind::Cloth ? "cloth" : "bodies", encode);
+        }
+        return payload;
+      });
+    }
   }
 
   // Materials.
@@ -1250,6 +1957,13 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
       result.failed.push_back({std::string(material_id.view()), base_failure});
       continue;
     }
+    const VertexColorUse vertex_color =
+        character ? vertex_color_use(source.mesh, static_cast<std::uint32_t>(k))
+                  : VertexColorUse::None;
+    if (vertex_color == VertexColorUse::Mixed) {
+      result.failed.push_back({std::string(material_id.view()), "vertex colour: VertexColorMixed"});
+      continue;
+    }
     InputHasher hasher(content::AssetKind::Material, material_id.view());
     hasher.add_text("material-mapping " + decimal(kMaterialMappingRevision));
     hasher.add(material_block_bytes(block));
@@ -1259,6 +1973,9 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
     if (base != nullptr) {
       hasher.add(base->slot);
       hasher.add(base->payload);
+    }
+    if (vertex_color == VertexColorUse::All) {
+      hasher.add_text("vertex-color 1");
     }
     const content::Hash input_hash = hasher.finish();
     const fs::path path = options.output / content::asset_relative_path(material_id);
@@ -1282,7 +1999,8 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
         continue;
       }
     }
-    const MaterialMapping mapped = map_material(block, slots, base_alpha);
+    const MaterialMapping mapped =
+        map_material(block, slots, base_alpha, vertex_color == VertexColorUse::All);
     if (!mapped.ok()) {
       result.failed.push_back(
           {std::string(material_id.view()),
@@ -1322,19 +2040,7 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
                                "skeleton read: " + std::string(name_of(skeleton_read.error)) +
                                    " at bone " + decimal(skeleton_read.index)});
     } else {
-      skeleton.bind_block = animation::BindBlock::B;
-      InputHasher hasher(content::AssetKind::Skeleton, skeleton_id.view());
-      hasher.add(bil->payload);
-      hasher.add(bl->payload);
-      emit(context, result, content::AssetKind::Skeleton, skeleton_id, hasher.finish(),
-           [&](std::string& failure) {
-             EncodeFailure encode{};
-             std::vector<std::byte> payload = encode_skeleton_asset(skeleton, encode);
-             if (!encode.ok()) {
-               failure = encode_failure_text("skeleton", encode);
-             }
-             return payload;
-           });
+      write_skeleton(context, job, skeleton_id, *bil, *bl, skeleton, result);
     }
   }
 
@@ -1349,8 +2055,8 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
       result.failed.push_back({std::string(shapes_id.view()), "morph set without its record"});
       continue;
     }
-    if (!handedness.ok()) {
-      result.failed.push_back({std::string(shapes_id.view()), handedness_failure});
+    if (!mesh_rule_failure.empty()) {
+      result.failed.push_back({std::string(shapes_id.view()), mesh_rule_failure});
       continue;
     }
     InputHasher hasher(content::AssetKind::MorphTargets, shapes_id.view());
@@ -1372,9 +2078,446 @@ void run_model_job(const JobContext& context, const ConversionJob& job,
   }
 }
 
+// ---- clips ----------------------------------------------------------------
+
+const CprArgument* argument_named(const CprContainer& container, const CprRecord& record,
+                                  std::string_view slot) noexcept {
+  for (const CprArgument& argument : container.arguments_of(record)) {
+    if (argument.slot_name == slot && argument.kind == kCprArgumentKindName) {
+      return &argument;
+    }
+  }
+  return nullptr;
+}
+
+std::string clip_read_text(const ClipReadFailure& failure) {
+  return "clip read: " + std::string(name_of(failure.error)) + " track " + decimal(failure.index);
+}
+
+void emit_clip(const JobContext& context, JobResult& result, const content::AssetId& id,
+               const content::Hash& input_hash, const ClipAssetData& clip) {
+  emit(context, result, content::AssetKind::AnimationClip, id, input_hash,
+       [&](std::string& failure) {
+         EncodeFailure encode{};
+         std::vector<std::byte> payload = encode_clip_asset(clip, encode);
+         if (!encode.ok()) {
+           failure = encode_failure_text("clip", encode);
+         }
+         return payload;
+       });
+}
+
+// The clip conversion's hash framing (conversion.hpp, "Clip input hash").
+InputHasher clip_hasher(const content::AssetId& id) {
+  InputHasher hasher(content::AssetKind::AnimationClip, id.view());
+  hasher.add_text("clip-conversion " + decimal(kClipConversionRevision));
+  return hasher;
+}
+
+// The player character's rule: the Waist_direction track's rotation is the
+// identity, with no keys.
+void hold_waist(const SkeletonAssetData& skeleton, ClipAssetData& clip) {
+  for (std::uint32_t b = 0; b < skeleton.bones.size(); ++b) {
+    if (skeleton.bones[b].name != kWaistBone) {
+      continue;
+    }
+    for (ClipTrackData& track : clip.tracks) {
+      if (track.bone == b) {
+        track.rotation = ClipChannelData{};
+        track.rotation.encoding = animation::ClipKeyEncoding::Float4;
+        track.rotation.constant = {0.0F, 0.0F, 0.0F, 1.0F};
+      }
+    }
+  }
+}
+
+void run_motion_job(const JobContext& context, const ConversionJob& job,
+                    const CprContainer& container, JobResult& result) {
+  const ConvertOptions& options = *context.options;
+  // The wanted clips first, so a run whose prefix admits none reads no
+  // other container.
+  std::vector<std::pair<const CprRecord*, content::AssetId>> wanted_calls;
+  for (const CprRecord& call : container.records()) {
+    if (call.tag != RecordTag::Call || call.short_name != kMotionCreateCall ||
+        call.qualified_name.empty()) {
+      continue;
+    }
+    content::AssetIdResult made = content::make_asset_id(lower_ascii(call.qualified_name));
+    if (!made.ok()) {
+      if (lower_ascii(call.qualified_name).starts_with(options.only_prefix)) {
+        result.failed.push_back({job.container + ":" + std::string(call.qualified_name),
+                                 "clip id: " + std::string(name_of(made.error))});
+      }
+      continue;
+    }
+    if (wanted(made.id.view(), options)) {
+      wanted_calls.emplace_back(&call, std::move(made.id));
+    }
+  }
+  if (wanted_calls.empty()) {
+    return;
+  }
+  const bool compress = job.container.ends_with(kMotionCompressEnd);
+  const std::string_view ending = compress ? kMotionCompressEnd : kMotionNocompressEnd;
+  const std::string base(job.container.substr(0, job.container.size() - ending.size()));
+  // The skeleton, read once for every clip.
+  const OpenContainer model = open_container(*context.install / (base + "/model/mesh.cpr"));
+  SkeletonAssetData skeleton;
+  SkeletonReadFailure skeleton_read{SkeletonReadError::NoSkeleton, 0};
+  const CprRecord* bil = nullptr;
+  const CprRecord* bl = nullptr;
+  if (model.error.empty()) {
+    skeleton_read = read_skeleton(model.container, skeleton);
+    bil = model.container.find_record(kBilRecord);
+    bl = model.container.find_record(kBlRecord);
+  }
+  const std::optional<std::uint64_t> names_hash =
+      skeleton_read.ok() ? names_hash_of(skeleton) : std::nullopt;
+  // The parameter records, when the set has them.
+  std::optional<OpenContainer> parameters;
+  if (compress) {
+    const fs::path path =
+        *context.install / (std::string(job.container.substr(
+                                0, job.container.size() - std::string_view("bundler.cpr").size())) +
+                            std::string(kClipParameters));
+    // A record file that is absent gives no parameters; one that exists
+    // and cannot be read or parsed fails every compress clip below.
+    std::error_code ec;
+    const fs::file_status status = fs::status(path, ec);
+    if (status.type() != fs::file_type::not_found) {
+      if (ec) {
+        parameters = OpenContainer{};
+        parameters->error = "container unreadable: " + ec.message();
+      } else {
+        parameters = open_container(path);
+      }
+    }
+  }
+  for (const auto& [call_record, id] : wanted_calls) {
+    const CprRecord& call = *call_record;
+    const std::string id_text(id.view());
+    const CprArgument* argument = argument_named(container, call, kMotionArgument);
+    const CprRecord* record =
+        argument != nullptr ? container.find_record(argument->value) : nullptr;
+    if (record == nullptr || record->tag != RecordTag::User) {
+      result.failed.push_back({id_text, "clip record missing"});
+      continue;
+    }
+    if (!model.error.empty()) {
+      result.failed.push_back({id_text, "model: " + model.error});
+      continue;
+    }
+    if (!skeleton_read.ok()) {
+      result.failed.push_back(
+          {id_text, skeleton_read.error == SkeletonReadError::NoSkeleton
+                        ? std::string("NoSkeleton")
+                        : "skeleton read: " + std::string(name_of(skeleton_read.error))});
+      continue;
+    }
+    ClipAssetData clip;
+    const ClipReadFailure read =
+        read_motion_clip(record->payload, static_cast<std::uint32_t>(skeleton.bones.size()), clip);
+    if (!read.ok()) {
+      result.failed.push_back({id_text, clip_read_text(read)});
+      continue;
+    }
+    if (parameters && !parameters->error.empty()) {
+      result.failed.push_back({id_text, "clip parameters: " + parameters->error});
+      continue;
+    }
+    const CprRecord* fp = nullptr;
+    if (parameters && record->short_name.ends_with(kMotionRecordSuffix)) {
+      const std::string_view stem =
+          record->short_name.substr(0, record->short_name.size() - kMotionRecordSuffix.size());
+      fp = parameters->container.find_record(std::string(stem) + std::string(kClipRecordSuffix));
+    }
+    if (fp != nullptr) {
+      ClipRecordData data;
+      const ClipRecordFailure parsed = read_clip_record(fp->payload, data);
+      if (!parsed.ok()) {
+        result.failed.push_back({id_text, "clip record: " + std::string(name_of(parsed.error)) +
+                                              " slot " + decimal(parsed.slot)});
+        continue;
+      }
+      clip.events = std::move(data.events);
+      clip.blend_in_seconds = data.blend_in_seconds;
+      clip.blend_out_seconds = data.blend_out_seconds;
+      for (const std::array<char, 4>& tag : data.unread) {
+        ++result.unmapped["clip_record." + tag_text(tag)];
+      }
+    }
+    if (id_text.starts_with(kPlayerMeshPrefix)) {
+      hold_waist(skeleton, clip);
+    }
+    if (!names_hash) {
+      result.failed.push_back({id_text, "skeleton: does not encode"});
+      continue;
+    }
+    // A clip with bone tracks states its skeleton's names hash.
+    clip.skeleton_names_hash = clip.tracks.empty() ? 0U : *names_hash;
+    InputHasher hasher = clip_hasher(id);
+    hasher.add(record->payload);
+    if (fp != nullptr) {
+      hasher.add(fp->payload);
+    }
+    hasher.add(bil->payload);
+    hasher.add(bl->payload);
+    emit_clip(context, result, id, hasher.finish(), clip);
+  }
+}
+
+// Whether a shape or material clip loops (conversion.hpp, Clips): the files
+// do not say. The game asks for a character's numbered shape clips, and for
+// `shape_m20_make`, by a name that clears the loop flag, so a shape clip
+// whose own name (the id's last component) is `<directory>_<n>`, n a decimal
+// number and directory the character's, or is `shape_m20_make`, does not
+// loop; every other shape clip and every material clip loops.
+constexpr std::string_view kShapeOnceName = "shape_m20_make";
+struct ListedWeightClip {
+  bool shapes{};
+  // The character's directory and the clip's id, lower-cased.
+  std::string_view directory{};
+  std::string_view id{};
+};
+bool weight_clip_loops(const ListedWeightClip& clip) {
+  if (!clip.shapes) {
+    return true;
+  }
+  const std::string_view directory = clip.directory;
+  const std::size_t dot = clip.id.rfind('.');
+  const std::string_view name = dot == std::string_view::npos ? clip.id : clip.id.substr(dot + 1U);
+  if (name == kShapeOnceName) {
+    return false;
+  }
+  const std::string prefix = lower_ascii(directory) + "_";
+  if (!name.starts_with(prefix) || name.size() == prefix.size()) {
+    return true;
+  }
+  const std::string_view number = name.substr(prefix.size());
+  return !std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+void run_weight_clip_job(const JobContext& context, const ConversionJob& job,
+                         const CprContainer& container, JobResult& result) {
+  const ConvertOptions& options = *context.options;
+  const bool shapes = job.kind == JobKind::Shapes;
+  const std::string_view directory =
+      chara_directory(job.container, shapes ? kShapeEnd : kMaterialClipEnd).value_or("");
+  const std::string list_path(
+      job.container.substr(0, job.container.size() - std::string_view("bundler.cpr").size()));
+  const OpenContainer list =
+      open_container(*context.install / (list_path + std::string(kListFile)));
+  if (!list.error.empty()) {
+    result.failed.push_back({job.container, "clip list: " + list.error});
+    return;
+  }
+  for (const CprRecord& call : list.container.records()) {
+    if (call.tag != RecordTag::Call) {
+      continue;
+    }
+    const std::span<const CprArgument> arguments = list.container.arguments_of(call);
+    for (const CprArgument& argument : arguments) {
+      if (argument.kind != kCprArgumentKindName ||
+          argument.slot_name != (shapes ? kShapeListArgument : kMaterialClipArgument)) {
+        continue;
+      }
+      const std::string listed_id = lower_ascii(argument.value);
+      const bool loops = weight_clip_loops(ListedWeightClip{shapes, directory, listed_id});
+      const content::AssetIdResult made = content::make_asset_id(listed_id);
+      if (!made.ok()) {
+        if (listed_id.starts_with(options.only_prefix)) {
+          result.failed.push_back(
+              {job.container + ":" + listed_id, "clip id: " + std::string(name_of(made.error))});
+        }
+        continue;
+      }
+      if (!wanted(made.id.view(), options)) {
+        continue;
+      }
+      const std::string id_text(made.id.view());
+      ClipAssetData clip;
+      InputHasher hasher = clip_hasher(made.id);
+      if (shapes) {
+        const CprRecord* record = nullptr;
+        for (const CprRecord& create : container.records()) {
+          if (create.tag == RecordTag::Call && create.short_name == kShapeCreateCall &&
+              equals_ignoring_ascii_case(create.qualified_name, listed_id)) {
+            const CprArgument* named = argument_named(container, create, kShapeArgument);
+            record = named != nullptr ? container.find_record(named->value) : nullptr;
+          }
+        }
+        if (record == nullptr || record->tag != RecordTag::User) {
+          result.failed.push_back({id_text, "clip record missing"});
+          continue;
+        }
+        const ClipReadFailure read = read_shape_clip(record->payload, loops, clip);
+        if (!read.ok()) {
+          result.failed.push_back({id_text, clip_read_text(read)});
+          continue;
+        }
+        hasher.add(record->payload);
+      } else {
+        const CprArgument* names_argument =
+            argument_named(list.container, call, kMaterialNamesArgument);
+        const CprRecord* record = container.find_by_qualified_name(listed_id);
+        const CprRecord* names = names_argument != nullptr
+                                     ? container.find_by_qualified_name(names_argument->value)
+                                     : nullptr;
+        if (record == nullptr || names == nullptr) {
+          result.failed.push_back({id_text, "clip record missing"});
+          continue;
+        }
+        const ClipReadFailure read =
+            read_material_clip(record->payload, names->payload, loops, clip);
+        if (!read.ok()) {
+          result.failed.push_back({id_text, clip_read_text(read)});
+          continue;
+        }
+        hasher.add(record->payload);
+        hasher.add(names->payload);
+      }
+      emit_clip(context, result, made.id, hasher.finish(), clip);
+    }
+  }
+}
+
+// ---- authored descriptions ------------------------------------------------
+
+// A rig: cooked from its description alone (conversion.hpp, "Authored
+// descriptions"); the models it names take its id in their skeletons.
+void run_rig(const JobContext& context, const content::AssetId& id, const RigTextParse& parse,
+             std::string_view text, JobResult& result) {
+  InputHasher hasher(content::AssetKind::Rig, id.view());
+  hasher.add_text("authored-conversion " + decimal(kAuthoredConversionRevision));
+  hasher.add_text(text);
+  emit(context, result, content::AssetKind::Rig, id, hasher.finish(), [&](std::string& failure) {
+    RigData data;
+    const RigCookFailure cooked = cook_rig(parse.description, data);
+    if (!cooked.ok()) {
+      failure = "rig cook: " + std::string(name_of(cooked.error)) + " line " + decimal(cooked.line);
+      if (cooked.error == RigCookError::EncodeFailed) {
+        failure += ": " + encode_failure_text("rig", cooked.encode);
+      }
+      return std::vector<std::byte>{};
+    }
+    EncodeFailure encode{};
+    std::vector<std::byte> payload = encode_rig_asset(data, encode);
+    if (!encode.ok()) {
+      failure = encode_failure_text("rig", encode);
+    }
+    return payload;
+  });
+}
+
+void run_clip_set(const JobContext& context, const content::AssetId& id, std::string_view text,
+                  JobResult& result) {
+  const ClipSetTextParse parse = parse_clip_set_text(text);
+  if (!parse.ok()) {
+    result.failed.push_back(
+        {std::string(id.view()), "clip set text: " + std::string(name_of(parse.error)) + " line " +
+                                     decimal(parse.line) + " (" + std::string(parse.word) + ")"});
+    return;
+  }
+  InputHasher hasher(content::AssetKind::ClipSet, id.view());
+  hasher.add_text("authored-conversion " + decimal(kAuthoredConversionRevision));
+  hasher.add_text(text);
+  emit(context, result, content::AssetKind::ClipSet, id, hasher.finish(),
+       [&](std::string& failure) {
+         EncodeFailure encode{};
+         std::vector<std::byte> payload = encode_clip_set_asset(parse.set, encode);
+         if (!encode.ok()) {
+           failure = encode_failure_text("clip set", encode);
+         }
+         return payload;
+       });
+}
+
+// The path of the description before `description`, in path order, whose
+// `character` line gives `name`; no value when none does.
+std::optional<std::string_view>
+earlier_rig_giving(std::span<const AuthoredDescription> descriptions,
+                   std::span<const AuthoredDescription>::iterator description,
+                   std::string_view name) {
+  for (auto earlier = descriptions.begin(); earlier != description; ++earlier) {
+    const std::optional<std::string> earlier_id = authored_id(earlier->path);
+    if (!earlier_id || !earlier_id->ends_with(".rig")) {
+      continue;
+    }
+    const RigTextParse parse = parse_rig_text(earlier->text);
+    for (const std::string& listed : parse.description.characters) {
+      if (lower_ascii(listed) == lower_ascii(name)) {
+        return earlier->path;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// A rig description: one rig asset, the id its path names. A text that
+// does not parse, or whose `character` line lists a name an earlier
+// description lists, fails under that id.
+void run_rig_description(const JobContext& context,
+                         std::span<const AuthoredDescription> descriptions,
+                         std::span<const AuthoredDescription>::iterator description,
+                         const std::string& path_id, JobResult& result) {
+  if (!wanted(path_id, *context.options)) {
+    return;
+  }
+  const RigTextParse parse = parse_rig_text(description->text);
+  if (!parse.ok()) {
+    result.failed.push_back({path_id, "rig text: " + std::string(name_of(parse.error)) + " line " +
+                                          decimal(parse.line) + " (" + std::string(parse.word) +
+                                          ")"});
+    return;
+  }
+  for (const std::string& name : parse.description.characters) {
+    if (const std::optional<std::string_view> earlier =
+            earlier_rig_giving(descriptions, description, name)) {
+      result.failed.push_back({path_id, "rig: the character " + name + " is given by authored/" +
+                                            std::string(*earlier) + " already"});
+      return;
+    }
+  }
+  const content::AssetIdResult made = content::make_asset_id(path_id);
+  if (!made.ok()) {
+    result.failed.push_back({path_id, "authored id: " + std::string(name_of(made.error))});
+    return;
+  }
+  run_rig(context, made.id, parse, description->text, result);
+}
+
+void run_authored_job(const JobContext& context, const ConversionJob& job, JobResult& result) {
+  const std::span<const AuthoredDescription> descriptions = authored_descriptions();
+  const auto description =
+      std::find_if(descriptions.begin(), descriptions.end(),
+                   [&](const AuthoredDescription& d) { return d.path == job.container; });
+  const std::optional<std::string> id_text = authored_id(job.container);
+  if (description == descriptions.end() || !id_text) {
+    result.failed.push_back({"authored/" + job.container, "authored: the path names no asset"});
+    return;
+  }
+  if (id_text->ends_with(".rig")) {
+    run_rig_description(context, descriptions, description, *id_text, result);
+    return;
+  }
+  if (!wanted(*id_text, *context.options)) {
+    return;
+  }
+  const content::AssetIdResult made = content::make_asset_id(*id_text);
+  if (!made.ok()) {
+    result.failed.push_back({*id_text, "authored id: " + std::string(name_of(made.error))});
+    return;
+  }
+  run_clip_set(context, made.id, description->text, result);
+}
+
 JobResult run_job(const JobContext& context, const ConversionJob& job,
                   const IndexedContainer& index) {
   JobResult result;
+  if (index.kind == JobKind::Authored) {
+    run_authored_job(context, job, result);
+    return result;
+  }
   const FileBytes file = read_file(*context.install / job.container);
   if (!file.error.empty()) {
     result.failed.push_back({job.container, "container unreadable: " + file.error});
@@ -1387,10 +2530,22 @@ JobResult run_job(const JobContext& context, const ConversionJob& job,
         {job.container, "container does not parse: " + std::string(name_of(cpr_error))});
     return result;
   }
-  if (index.kind == JobKind::Model) {
+  switch (index.kind) {
+  case JobKind::Model:
     run_model_job(context, job, index, container, result);
-  } else {
+    break;
+  case JobKind::Motion:
+    run_motion_job(context, job, container, result);
+    break;
+  case JobKind::Shapes:
+  case JobKind::MaterialClips:
+    run_weight_clip_job(context, job, container, result);
+    break;
+  case JobKind::Textures:
+  case JobKind::Other:
+  case JobKind::Authored:
     run_textures_job(context, index, container, result);
+    break;
   }
   return result;
 }
@@ -1570,7 +2725,20 @@ ConvertResult run_conversion(const ConvertOptions& options,
     result.detail = std::move(catalog.detail);
     return result;
   }
-  const std::vector<ConversionJob> jobs = plan_conversion(catalog.containers);
+  std::vector<ConversionJob> jobs = plan_conversion(catalog.containers);
+  // The authored descriptions, after the containers, in id order (a path
+  // that names no asset sorts by its path).
+  {
+    std::vector<std::pair<std::string, std::string>> authored;
+    for (const AuthoredDescription& description : authored_descriptions()) {
+      authored.emplace_back(authored_id(description.path).value_or(std::string(description.path)),
+                            std::string(description.path));
+    }
+    std::sort(authored.begin(), authored.end());
+    for (auto& [id, path] : authored) {
+      jobs.push_back({std::move(path), JobKind::Authored});
+    }
+  }
   const std::uint32_t threads = worker_count(options.threads);
   ConversionReport& report = result.report;
 
@@ -1650,7 +2818,7 @@ ConvertResult run_conversion(const ConvertOptions& options,
       work.push_back(i);
     }
   }
-  const JobContext context{&install.path, &options, &resolver};
+  const JobContext context{&install.path, &options, &resolver, &catalog.containers};
   std::vector<JobResult> results(work.size());
   run_parallel(work.size(), threads, [&](std::size_t w) {
     const std::size_t i = work[w];

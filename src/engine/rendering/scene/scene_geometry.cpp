@@ -128,6 +128,7 @@ GeometryFailure SceneGeometry::add_mesh(const geometry::MeshAssetView& mesh,
     clusters_.push_back(cluster_record(cluster, group_base[draw_group[cluster.draw]]));
   }
 
+  out.first_cluster = cluster_base;
   out.draws.assign(draws, InstanceGeometry{});
   for (std::uint32_t d = 0; d < draws; ++d) {
     InstanceGeometry& geometry = out.draws[d];

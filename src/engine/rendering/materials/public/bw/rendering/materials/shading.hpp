@@ -84,8 +84,11 @@ enum class MaterialAttribute : std::uint8_t {
   OpacityMask = 10,
   WorldPositionOffset = 11,
   PixelDepthOffset = 12,
+  // 1 where the surface reflects its surroundings by its reflectance, 0
+  // where it reflects none of them; a light's highlight is not affected.
+  SpecularOcclusion = 13,
 };
-inline constexpr std::uint32_t kMaterialAttributeCount = 13;
+inline constexpr std::uint32_t kMaterialAttributeCount = 14;
 
 // The define a template's shaders receive attribute_mask(model) under.
 inline constexpr char kAttributeMaskDefine[] = "BW_MATERIAL_ATTRIBUTES";
@@ -105,6 +108,7 @@ inline constexpr char kAttributeMaskDefine[] = "BW_MATERIAL_ATTRIBUTES";
   case MaterialAttribute::Roughness:
   case MaterialAttribute::Normal:
   case MaterialAttribute::AmbientOcclusion:
+  case MaterialAttribute::SpecularOcclusion:
     return lit || subsurface || hair;
   case MaterialAttribute::Tangent:
     return hair;

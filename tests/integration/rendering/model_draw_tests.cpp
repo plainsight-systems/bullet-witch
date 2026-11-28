@@ -9,6 +9,7 @@
 //
 // Arguments after the scenario name: the Metal artifact directory and a
 // scratch directory; pw0_draws_with_materials takes the PW0 cache third.
+#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/layers.hpp"
@@ -30,7 +31,9 @@
 #include "bw/rendering/materials/material_buffer.hpp"
 #include "bw/rendering/model_draw.hpp"
 #include "bw/rendering/model_resources.hpp"
+#include "bw/rendering/model_scene.hpp"
 #include "bw/rendering/postprocess/exposure.hpp"
+#include "bw/rendering/postprocess/post_chain.hpp"
 #include "bw/rendering/postprocess/post_shaders.hpp"
 #include "bw/rendering/rhi/access.hpp"
 #include "bw/rendering/rhi/command_list.hpp"
@@ -150,6 +153,8 @@ struct SyntheticModel {
   std::vector<cc::MaterialAssetData> materials{};
   std::vector<Quad> quads{};
   bool tangent{true};
+  // The mesh's track bindings (mesh_asset.hpp, rule 14).
+  std::vector<cc::MeshTrackBindingData> track_bindings{};
 };
 
 // A lit material asset under the table of material_asset.hpp; the defaults
@@ -177,7 +182,9 @@ cc::MaterialAssetData lit_asset(const LitSpec& s) {
   a.template_name = std::string(m::kLitTemplate);
   a.switches = {{std::string(m::kBaseColorMapSwitch), s.base_color_map},
                 {std::string(m::kNormalMapSwitch), s.normal_map},
-                {std::string(m::kOcclusionReflectanceMapSwitch), s.occlusion_reflectance_map}};
+                {std::string(m::kOcclusionReflectanceMapSwitch), s.occlusion_reflectance_map},
+                {std::string(m::kBaseColor1MapSwitch), false},
+                {std::string(m::kVertexColorSwitch), false}};
   if (!s.extra_switch.empty()) {
     a.switches.push_back({std::string(s.extra_switch), true});
   }
@@ -278,6 +285,7 @@ cc::MeshAssetData mesh_of(const SyntheticModel& model) {
   mesh.bounds_min = {-1.0F, -1.0F, 0.25F};
   mesh.center = {0.0F, 0.0F, 0.5F};
   mesh.radius = 1.5F;
+  mesh.track_bindings = model.track_bindings;
   return mesh;
 }
 
@@ -653,8 +661,11 @@ Attributes template_attributes(const LitSpec& s, const Quad& quad, const V3& v) 
   }
   a.f90 = a.f0;
   a.roughness = s.roughness;
-  a.opacity =
-      saturate(base[3] * curve(s.opacity_facing, s.opacity_grazing, s.opacity_fresnel_exponent));
+  // The opacity curve alone takes n.v from the vertex normal.
+  const float vertex_n_v = saturate(dot(n, v));
+  a.opacity = saturate(
+      base[3] * (s.opacity_facing + ((s.opacity_grazing - s.opacity_facing) *
+                                     std::pow(1.0F - vertex_n_v, s.opacity_fresnel_exponent))));
   return a;
 }
 
@@ -746,11 +757,12 @@ Texel texel_at(const Frame& frame, std::uint32_t cell, std::uint32_t column) {
 // the view mirrored about the quad's normal (the grazing fade), the
 // additive blend over the clear color, the depth (a far opaque quad entered
 // after a near one is hidden; a translucent quad in front of an opaque one
-// blends over it, since blended draws follow every opaque one), a quad wound the other way (no
-// cull), and a dark base masking its reflectance by its luminance. The tinted reflection's quad is
-// authored one cell to the right and read in a third frame whose object_to_world, a 90-degree turn
-// about the view axis then a translation, brings it back (the vertex stage's row-vector transform).
-// Each reads its LitMaterial through the generated loader on the GPU.
+// blends over it, since blended draws follow every opaque one), a quad wound the other way (its
+// back face culled: its pixel stays the clear color), and a dark base masking its reflectance by
+// its luminance. The tinted reflection's quad is authored one cell to the right and read in a third
+// frame whose object_to_world, a 90-degree turn about the view axis then a translation, brings it
+// back (the vertex stage's row-vector transform). Each reads its LitMaterial through the generated
+// loader on the GPU.
 void forward_lit_pixels(const Arguments& args) {
   using B = m::BlendMode;
   // Vertex normals tilted toward +x, so that n.v is about 0.7 and 0.2.
@@ -786,6 +798,7 @@ void forward_lit_pixels(const Arguments& args) {
        .grazing_reflectance = 0.3F,
        .specular_tint = 0.5F},
       {.blend = B::Translucent,
+       .normal_map = true,
        .tint = {0.3F, 0.8F, 0.5F, 1.0F},
        .opacity_facing = 0.2F,
        .opacity_grazing = 0.6F,
@@ -840,7 +853,7 @@ void forward_lit_pixels(const Arguments& args) {
   rendering::ModelDraw draw;
   bw::scene::PipelineTable table;
   const rendering::ModelDrawFailure made = rendering::create_model_draw(
-      *device, resources, args.shaders, buffer, table, postprocess::kSceneColorFormat, draw);
+      *device, resources, args.shaders, buffer, table, postprocess::kSceneColorFormat, 1, draw);
   require(made.ok(), "the draw is made: " + made.detail);
   // A factor of order one and not one, exact in binary, so the tolerance
   // below still separates a missing or doubled multiply.
@@ -929,7 +942,7 @@ void forward_lit_pixels(const Arguments& args) {
        {{kCenter}},
        std::nullopt,
        kCells + 1},
-      {"back-facing quad drawn", {{kCenter}}},
+      {"back-facing quad culled", {{kCenter, false}}},
       {"reflectance masked by base luminance", {{kCenter}}},
   }};
   for (std::uint32_t cell = 0; cell < rows.size(); ++cell) {
@@ -942,10 +955,10 @@ void forward_lit_pixels(const Arguments& args) {
       const V3 v =
           normalized({eye[0] - texel.world[0], eye[1] - texel.world[1], eye[2] - texel.world[2]});
       V3 expected{kClear[0], kClear[1], kClear[2]};
-      if (rows[cell].under.has_value()) {
+      if (const std::optional<std::uint32_t> under = rows[cell].under; under.has_value()) {
         // The opaque quad behind, drawn before every blended draw
         // (model_draw.hpp, contract 3).
-        const Quad& behind = model.quads[*rows[cell].under];
+        const Quad& behind = model.quads[*under];
         const V3 lit = shade(template_attributes(specs[behind.material], behind, v), v, light);
         for (std::size_t c = 0; c < 3; ++c) {
           expected[c] = lit[c] * kFactor;
@@ -987,7 +1000,7 @@ void failures_named(const Arguments& args) {
     // and not its spelling.
     std::optional<std::string_view> name;
   };
-  const std::array<Row, 5> rows{{
+  const std::array<Row, 6> rows{{
       {"a draw with no material",
        [](SyntheticModel& s, std::uint32_t&, fs::path&) {
          s.quads[1].material = geometry::kNoMaterial;
@@ -1007,6 +1020,11 @@ void failures_named(const Arguments& args) {
          s.tangent = false;
        },
        E::VertexAttributeMissing, 1, std::nullopt},
+      {"a track binding to a scalar the template does not declare",
+       [](SyntheticModel& s, std::uint32_t&, fs::path&) {
+         s.track_bindings = {{"track.u", "no_such_scalar", 1}};
+       },
+       E::TrackBindingFailed, 0, "no_such_scalar"},
       {"no artifacts in the shader directory",
        [](SyntheticModel&, std::uint32_t&, fs::path& shaders) { shaders /= "absent"; },
        E::ArtifactFailed, 0, ""},
@@ -1028,7 +1046,7 @@ void failures_named(const Arguments& args) {
     rendering::ModelDraw draw;
     bw::scene::PipelineTable table;
     const rendering::ModelDrawFailure failure = rendering::create_model_draw(
-        *device, resources, shaders, buffer, table, rhi::Format::R16G16B16A16Float, draw);
+        *device, resources, shaders, buffer, table, rhi::Format::R16G16B16A16Float, 1, draw);
     const std::optional<std::string_view> name = rows[i].name;
     const bool named = name.has_value() ? failure.name == *name : !failure.name.empty();
     const bool material_error = rows[i].error != E::MaterialFailed ||
@@ -1064,7 +1082,7 @@ void pw0_draws_with_materials(const Arguments& args) {
   rendering::ModelDraw draw;
   bw::scene::PipelineTable table;
   const rendering::ModelDrawFailure made =
-      rendering::create_model_draw(*device, model, args.shaders, buffer, table, kColor, draw);
+      rendering::create_model_draw(*device, model, args.shaders, buffer, table, kColor, 1, draw);
   require(made.ok(), "PW0's draw is made: index " + std::to_string(made.index) + " " + made.name +
                          ": " + made.detail);
   require(draw.instances.size() == model.materials.size() &&
@@ -1119,11 +1137,105 @@ void pw0_draws_with_materials(const Arguments& args) {
   require(covered >= 128U, std::to_string(covered) + " texels differ from the clear color");
 }
 
+// (model_scene.hpp, contracts 1c, 1d, 1f and 2c): PW0's scene steps its
+// cloth each tick; after a gust along +x has blown for a second the
+// particles' mean x is more than 2 cm past where it was before it; after
+// restart_model_scene the next step puts every particle at its animated
+// place, its bind position skinned by the tick's pose (bw/cloth/
+// simulation.hpp, step 1); and the next declared frame uploads the stepped
+// particles. The cloth clock (1c) grows by each step's 1/60 s, a reset
+// step included, and neither a tick of 0 seconds nor a restart moves it.
+// Alone catches a cloth not stepped, a gust that does not reach it, a
+// restart that does not reset the cloth, particles not uploaded, or the
+// clock advanced or held wrongly.
+void pw0_scene_steps_cloth(const Arguments& args) {
+  const content::OpenLayersResult opened =
+      content::open_layers(std::nullopt, std::nullopt, args.pw0_cache);
+  require(opened.ok(), "the converted layer opens: " + opened.detail);
+  const content::Loader loader(opened.layers);
+  const std::unique_ptr<rhi::Device> device = metal_device();
+  const auto scene = std::make_unique<rendering::ModelScene>();
+  const rendering::ModelSceneFailure built =
+      rendering::build_model_scene(*device, loader, content::make_asset_id("model.pw0.mesh").id,
+                                   postprocess::kSceneColorFormat, args.shaders, 1, *scene);
+  require(built.ok() && scene->has_cloth,
+          "PW0's scene has a cloth: " + rendering::model_scene_failure_text(built, "pw0"));
+  const auto mean_x = [&scene] {
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < scene->cloth_particles.size(); i += 6U) {
+      sum += scene->cloth_particles[i];
+      ++count;
+    }
+    return sum / static_cast<double>(count);
+  };
+  const auto ticks = [&scene](int count) {
+    for (int k = 0; k < count; ++k) {
+      rendering::tick_model_scene(*scene, 1.0F / 60.0F, kIdentity);
+    }
+  };
+  ticks(30);
+  require(std::abs(scene->cloth_clock - 0.5F) < 1e-4F, "30 steps advance the cloth clock 0.5 s");
+  const float clock = scene->cloth_clock;
+  rendering::tick_model_scene(*scene, 0.0F, kIdentity);
+  require(scene->cloth_clock == clock, "a tick of 0 seconds leaves the cloth clock");
+  const double before = mean_x();
+  require(rendering::gust_model_scene(*scene, {1, 0, 0}, 6.8F, 2.0F).ok(), "the gust is taken");
+  ticks(60);
+  require(mean_x() > before + 0.02, "the gust moves the cloth along +x");
+  const float before_restart = scene->cloth_clock;
+  rendering::restart_model_scene(*scene);
+  require(scene->cloth_clock == before_restart, "a restart leaves the cloth clock");
+  ticks(1);
+  require(std::abs(scene->cloth_clock - (before_restart + (1.0F / 60.0F))) < 1e-6F,
+          "the reset step advances the cloth clock by its step");
+  const std::span<const float> skinning = scene->player.publication().skinning;
+  for (std::uint32_t i = 0; i < scene->model.cloth.particle_count(); ++i) {
+    const bw::cloth::ClothParticleRecord p = scene->model.cloth.particle(i);
+    std::array<double, 3> animated{};
+    for (std::size_t k = 0; k < p.weights.size(); ++k) {
+      const float* m = skinning.data() + (std::size_t{p.bones[k]} * 12U);
+      for (std::size_t r = 0; r < 3; ++r) {
+        animated[r] +=
+            static_cast<double>(p.weights[k]) *
+            ((m[(r * 4U) + 0U] * p.bind_position[0]) + (m[(r * 4U) + 1U] * p.bind_position[1]) +
+             (m[(r * 4U) + 2U] * p.bind_position[2]) + m[(r * 4U) + 3U]);
+      }
+    }
+    const float* out = scene->cloth_particles.data() + (std::size_t{i} * 6U);
+    require(std::abs(out[0] - animated[0]) < 1e-4 && std::abs(out[1] - animated[1]) < 1e-4 &&
+                std::abs(out[2] - animated[2]) < 1e-4,
+            i, "after the restart the step leaves the particle at its animated place");
+  }
+
+  postprocess::Exposure exposure;
+  require(postprocess::create_exposure(*device, args.shaders, exposure).ok(), "the exposure");
+  bw::graph::FrameGraph frame_graph;
+  postprocess::ExposureFrame exposed{};
+  require(postprocess::begin_exposure_frame(exposure, *device, frame_graph, exposed).ok(),
+          "the exposure frame");
+  constexpr rhi::Extent2 kExtent{64, 64};
+  const std::array<float, 3>& c = scene->model.mesh.center;
+  const std::optional<bw::scene::PerspectiveView> view =
+      bw::scene::frame_sphere(bw::math::Vector3f{c[0], c[1], c[2]}, scene->model.mesh.radius, 1.0F);
+  if (!view.has_value()) {
+    throw std::runtime_error("the bounding sphere cannot be framed");
+  }
+  const rendering::ModelSceneFailure declared = rendering::declare_model_scene(
+      *scene, *device, frame_graph,
+      frame_graph.create_texture(postprocess::scene_color_description(kExtent)), kExtent, *view,
+      kIdentity, false, 0.0, exposed.pre_exposure);
+  require(declared.ok() && scene->feed_frame.cloth_uploads == 1U,
+          "the frame after a step uploads the particles");
+  scene->hierarchy.invalidate();
+}
+
 using Scenario = bw::testing::Scenario<Arguments>;
 constexpr std::array kScenarios{
     Scenario{"forward_lit_pixels", &forward_lit_pixels},
     Scenario{"failures_named", &failures_named},
     Scenario{"pw0_draws_with_materials", &pw0_draws_with_materials},
+    Scenario{"pw0_scene_steps_cloth", &pw0_scene_steps_cloth},
 };
 
 } // namespace
@@ -1131,8 +1243,8 @@ constexpr std::array kScenarios{
 int main(int argc, char** argv) {
   return bw::testing::run_scenario(
       argc, argv, kScenarios,
-      "<metal artifact directory> <scratch directory>, then for pw0_draws_with_materials only "
-      "<PW0 cache>",
+      "<metal artifact directory> <scratch directory>, then for pw0_draws_with_materials and "
+      "pw0_scene_steps_cloth only <PW0 cache>",
       [](std::span<char* const> rest, Arguments& out) {
         if (rest.size() != 2U && rest.size() != 3U) {
           return false;
