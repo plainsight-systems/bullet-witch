@@ -73,6 +73,9 @@ bool prepare(rendering::ModelScene& scene, std::string_view asset, rhi::Device& 
   scene.instances.begin_frame();
   if (!scene.placed || scene.placed_object_to_world.m != object_to_world.m) {
     for (std::size_t i = 0; i < scene.instance_ids.size(); ++i) {
+      if (!scene.instance_ids[i].valid()) {
+        continue; // A hidden draw (model_scene.hpp, contract 1g).
+      }
       const std::size_t copy = i / std::max<std::size_t>(scene.mesh.draws.size(), 1U);
       if (scene.instances.move(scene.instance_ids[i], object_to_world * scene.copy_offsets[copy]) !=
           bw::scene::InstanceError::None) {
