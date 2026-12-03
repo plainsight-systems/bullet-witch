@@ -4,8 +4,13 @@
 // contracts it asserts.
 #include "bw/animation/layers.hpp"
 #include "bw/animation/player.hpp"
+#include "bw/animation/secondary_motion.hpp"
+#include "bw/math/vector/vector3.hpp"
+#include "bw/physics/scene.hpp"
+#include "bw/physics/secondary_asset.hpp"
 #include "bw/testing/harness.hpp"
 #include "bw/testing/player_fixture.hpp"
+#include "bw/testing/secondary_fixture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -657,6 +662,103 @@ void play_events() {
   }
 }
 
+// (secondary_motion.hpp, contracts 1, 3, 4 and 5; player.hpp, contract
+// 10): a body the rig moves writes its bone into the published palette; a
+// bone no body drives keeps its transform; the space push opposes the
+// character's velocity and acceleration, scaled per axis of the character's
+// space and clamped per axis: no move gives no push and no carry, a
+// constant velocity v gives -V v on every drive, an acceleration a also
+// -A a; the drive states the space's last and present places.
+void secondary_pose_publication() {
+  const fx::Fixture& f = fx::fixture();
+  bw::testing::SecondaryFixture s = bw::testing::secondary_fixture(1);
+  s.header.skeleton_names_hash = f.skeleton.names_hash;
+  s.strings = "bone7";
+  s.bodies[0].name_length = s.bodies[1].name_length = s.collider.name_length = 5;
+  s.bodies[1].flags = bw::physics::kSecondaryRenderBone | bw::physics::kSecondaryOutputBone;
+  const std::vector<std::byte> bytes = s.bytes();
+  bw::physics::SecondaryAssetView asset;
+  anim::SecondaryMotion motion;
+  Rig r;
+  make(r);
+  constexpr std::array<float, 12> kWorld{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  r.player.evaluate(kWorld);
+  const std::vector<float> before(r.player.publication().skinning.begin(),
+                                  r.player.publication().skinning.end());
+  require(bw::physics::decode_secondary_asset(bytes, asset).ok() &&
+              anim::SecondaryMotion::bind(f.skeleton, asset, motion).ok(),
+          "the rig binds");
+  const bw::physics::SecondaryDrive drive =
+      motion.reset(r.player.publication().model, before, kWorld);
+  std::vector<bw::physics::SecondaryBodyState> states(drive.bodies.size());
+  for (std::size_t k = 0; k < states.size(); ++k) {
+    states[k].place = drive.bodies[k];
+  }
+  states[1].place.position.x += 0.05F;
+  motion.output(states, r.player.publication().model, kWorld);
+  r.player.apply_secondary(motion.output_bones(), motion.output_model());
+  const std::span<const float> after = r.player.publication().skinning;
+  require(std::abs(after[(7 * 12) + 3] - before[(7 * 12) + 3] - 0.05F) <= 1.0e-5F, "bone7 moves");
+  require(std::equal(after.begin(), after.begin() + 12, before.begin()), "bone0 keeps its place");
+  // The character, tilted a quarter turn about x (its z along world -y),
+  // moves 0.25 m along world y in the last of three half-second steps after
+  // the reset: 1 m/s^2 along world y. Only the space's z is scaled.
+  s.header.linear_acceleration_scale = {0.0F, 0.0F, 1.0F};
+  s.header.applied_acceleration_clamp = {100.0F, 100.0F, 100.0F};
+  const std::vector<std::byte> carried = s.bytes();
+  require(bw::physics::decode_secondary_asset(carried, asset).ok() &&
+              anim::SecondaryMotion::bind(f.skeleton, asset, motion).ok(),
+          "the carried rig binds");
+  std::array<float, 12> tilted{1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0};
+  static_cast<void>(motion.reset(r.player.publication().model, before, tilted));
+  bw::physics::SecondaryDrive moved{};
+  for (const float y : {0.0F, 0.0F, 0.25F}) {
+    tilted[7] = y;
+    moved = motion.drive(r.player.publication().model, before, tilted, 0.5F, {});
+  }
+  const bw::math::Vector3f push = moved.accelerations[1];
+  require(std::abs(push.x) <= 1.0e-4F && std::abs(push.y + 1.0F) <= 1.0e-3F &&
+              std::abs(push.z) <= 1.0e-4F,
+          "the push opposes the acceleration on the space's scaled axis");
+  require(moved.space_from.position.y == 0.0F && moved.space_to.position.y == 0.25F,
+          "the space's last and present places");
+  // A fourth step reaches 250 m/s^2 along world y: the push is held at the
+  // clamp, 100 m/s^2.
+  tilted[7] = 63.0F;
+  moved = motion.drive(r.player.publication().model, before, tilted, 0.5F, {});
+  require(std::abs(moved.accelerations[1].y + 100.0F) <= 1.0e-3F &&
+              std::abs(moved.accelerations[1].x) <= 1.0e-4F &&
+              std::abs(moved.accelerations[1].z) <= 1.0e-4F,
+          "the push is clamped per axis");
+  // Upright, V = (2, 2, 4) and A = (0.5, 0.5, 0.25): no move, then 0.5 m a
+  // half second along x (1 m/s, reached from rest: 2 m/s^2), then the same
+  // speed twice more.
+  s.header.linear_velocity_scale = {2.0F, 2.0F, 4.0F};
+  s.header.linear_acceleration_scale = {0.5F, 0.5F, 0.25F};
+  const std::vector<std::byte> steady = s.bytes();
+  require(bw::physics::decode_secondary_asset(steady, asset).ok() &&
+              anim::SecondaryMotion::bind(f.skeleton, asset, motion).ok(),
+          "the steady rig binds");
+  std::array<float, 12> upright = kWorld;
+  static_cast<void>(motion.reset(r.player.publication().model, before, upright));
+  moved = motion.drive(r.player.publication().model, before, upright, 0.5F, {});
+  const bw::physics::SecondaryPlace& from = moved.space_from;
+  const bw::physics::SecondaryPlace& to = moved.space_to;
+  require(moved.accelerations[1].length_squared() == 0.0F && from.position == to.position &&
+              from.rotation.x == to.rotation.x && from.rotation.y == to.rotation.y &&
+              from.rotation.z == to.rotation.z && from.rotation.w == to.rotation.w,
+          "no move: no push and equal space places");
+  const std::array<float, 3> expected{-3.0F, -2.0F, -2.0F};
+  for (std::size_t step = 0; step < 3U; ++step) {
+    upright[3] = 0.5F * static_cast<float>(step + 1U);
+    moved = motion.drive(r.player.publication().model, before, upright, 0.5F, {});
+    require(std::abs(moved.accelerations[1].x - expected.at(step)) <= 1.0e-5F &&
+                std::abs(moved.accelerations[1].y) <= 1.0e-6F &&
+                std::abs(moved.accelerations[1].z) <= 1.0e-6F,
+            step, "-V v - A a, then -V v at constant speed");
+  }
+}
+
 using Scenario = bw::testing::Scenario<void>;
 
 constexpr std::array kScenarios{
@@ -666,6 +768,7 @@ constexpr std::array kScenarios{
     Scenario{"sets_root_events", &sets_root_events},
     Scenario{"groups", &groups},
     Scenario{"play_events", &play_events},
+    Scenario{"secondary_pose_publication", &secondary_pose_publication},
 };
 
 } // namespace

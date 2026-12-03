@@ -5,7 +5,6 @@
 #include "bw/rendering/geometry/morph_targets_asset.hpp"
 #include "bw/rendering/geometry/vertex_streams.hpp"
 #include "bytes.hpp"
-#include "half_float.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <span>
@@ -28,17 +28,13 @@
 //   a triangle with two corners at one position adds its normal there
 //   once. A triangle whose cross product has zero or non-finite length
 //   adds nothing; a sum of zero length gives the normal zero. Arithmetic is
-//   in double over the floats the halves decode to, in draw then triangle
-//   order; the delta is rounded to the nearest half, ties to even, and the
-//   fourth half is 0.0. A vertex outside every triangle has a zero delta
-//   even when another vertex at its position is used.
+//   in double over the stored floats, in draw then triangle order; the
+//   delta is rounded once to float. A vertex outside every triangle has a
+//   zero delta even when another vertex at its position is used.
 //   Stream split. Attribute entries keep their place in the layout's
 //   table; only their stream and offset change. Stream 0 is packed
 //   Position, Normal, Tangent from offset 0, stream 1 the others in table
 //   order from offset 0, each stride the sum of its elements' sizes.
-//   Bone weights. The rule reads a BoneWeights attribute of four bytes
-//   (UByte4 or UByte4Norm) wherever the layout places it; the largest is
-//   taken among the rescaled bytes, the first of equals.
 namespace bw::content_converter {
 
 namespace {
@@ -83,15 +79,19 @@ bool is_deformable(const MeshGroupData& group) {
 }
 
 // The normal of every vertex from `positions` over the group's triangles,
-// by position class: the normalized sum of the unit normals of the
-// triangles touching the class.
+// by position class: the normalized sum of the outward unit normals of
+// the triangles touching the class.
 std::vector<Vec3> vertex_normals(const std::vector<std::array<std::uint32_t, 3>>& triangles,
                                  const std::vector<std::uint32_t>& class_of,
                                  std::uint32_t class_count, const std::vector<Vec3>& positions) {
   std::vector<Vec3> sums(class_count);
   for (const std::array<std::uint32_t, 3>& t : triangles) {
+    // The positions are in the engine's frame, a reflection of the
+    // export's, with the triangle indices kept (character_import.hpp,
+    // "Frame"), so a face's outward normal is the cross product taken in
+    // the reverse order of its corners.
     const Vec3 n =
-        unit(cross(positions[t[1]] - positions[t[0]], positions[t[2]] - positions[t[0]]));
+        unit(cross(positions[t[2]] - positions[t[0]], positions[t[1]] - positions[t[0]]));
     const std::array<std::uint32_t, 3> c{class_of[t[0]], class_of[t[1]], class_of[t[2]]};
     sums[c[0]] = sums[c[0]] + n;
     if (c[1] != c[0]) {
@@ -108,10 +108,9 @@ std::vector<Vec3> vertex_normals(const std::vector<std::array<std::uint32_t, 3>>
   return normals;
 }
 
-void write_half(std::vector<std::byte>& bytes, std::size_t at, double value) {
-  const std::uint16_t bits = half::from_float(static_cast<float>(value));
-  bytes[at] = static_cast<std::byte>(bits & 0xFFU);
-  bytes[at + 1U] = static_cast<std::byte>(bits >> 8U);
+void write_float(std::vector<std::byte>& bytes, std::size_t at, double value) {
+  const auto stored = static_cast<float>(value);
+  std::memcpy(bytes.data() + at, &stored, sizeof(stored));
 }
 
 } // namespace
@@ -176,21 +175,18 @@ void write_morph_normal_deltas(const MeshAssetData& mesh,
       std::vector<Vec3> shaped(vertices);
       for (std::uint32_t v = 0; v < vertices; ++v) {
         const std::size_t at = std::size_t{v} * geometry::kMorphDeltaBytes;
-        const Vec3 delta{
-            half::to_float(static_cast<std::uint16_t>(bytes::u16(target.deltas, at))),
-            half::to_float(static_cast<std::uint16_t>(bytes::u16(target.deltas, at + 2U))),
-            half::to_float(static_cast<std::uint16_t>(bytes::u16(target.deltas, at + 4U)))};
+        const Vec3 delta{bytes::f32(target.deltas, at), bytes::f32(target.deltas, at + 4U),
+                         bytes::f32(target.deltas, at + 8U)};
         shaped[v] = rest[v] + delta;
       }
       const std::vector<Vec3> shaped_normals =
           vertex_normals(triangles, class_of, class_count, shaped);
       for (std::uint32_t v = 0; v < vertices; ++v) {
-        const std::size_t at = (std::size_t{v} * geometry::kMorphDeltaBytes) + 8U;
+        const std::size_t at = (std::size_t{v} * geometry::kMorphDeltaBytes) + 12U;
         const Vec3 delta = used[v] ? shaped_normals[v] - rest_normals[v] : Vec3{};
-        write_half(target.deltas, at, delta.x);
-        write_half(target.deltas, at + 2U, delta.y);
-        write_half(target.deltas, at + 4U, delta.z);
-        write_half(target.deltas, at + 6U, 0.0);
+        write_float(target.deltas, at, delta.x);
+        write_float(target.deltas, at + 4U, delta.y);
+        write_float(target.deltas, at + 8U, delta.z);
       }
     }
   }
@@ -253,40 +249,4 @@ void split_deformable_streams(MeshAssetData& mesh) {
 }
 
 // Source: glTF 2.0 specification, 2021, section 3.7.3.3 "Skinned Mesh Attributes"
-void rescale_bone_weights(MeshAssetData& mesh) {
-  for (MeshGroupData& group : mesh.groups) {
-    const std::optional<geometry::VertexAttributeDescription> weights =
-        find_attribute(group, VertexAttribute::BoneWeights);
-    if (!weights || (weights->type != VertexElementType::UByte4 &&
-                     weights->type != VertexElementType::UByte4Norm)) {
-      continue;
-    }
-    std::vector<std::byte>& stream = weights->stream == 0 ? group.stream0 : group.stream1;
-    const std::size_t stride = group.layout.streams[weights->stream].stride;
-    for (std::size_t v = 0; v < group.vertex_count; ++v) {
-      const std::size_t at = (v * stride) + weights->offset;
-      std::array<std::uint32_t, 4> w{};
-      std::uint32_t sum = 0;
-      for (std::size_t k = 0; k < 4U; ++k) {
-        w[k] = std::to_integer<std::uint32_t>(stream[at + k]);
-        sum += w[k];
-      }
-      if (sum == 0U || sum == 255U) {
-        continue;
-      }
-      std::uint32_t total = 0;
-      std::size_t largest = 0;
-      for (std::size_t k = 0; k < 4U; ++k) {
-        w[k] = w[k] * 255U / sum;
-        total += w[k];
-        largest = w[k] > w[largest] ? k : largest;
-      }
-      w[largest] += 255U - total;
-      for (std::size_t k = 0; k < 4U; ++k) {
-        stream[at + k] = static_cast<std::byte>(w[k]);
-      }
-    }
-  }
-}
-
 } // namespace bw::content_converter

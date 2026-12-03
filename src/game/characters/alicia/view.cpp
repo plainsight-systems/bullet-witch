@@ -60,9 +60,9 @@ std::array<camera::Node, 6> view_nodes(ViewValues values) noexcept {
   lens.near_plane = kNear;
   lens.far_plane = kFar;
   return {camera::attach(false),
-          camera::offset(camera::Offset3{0.0F, kPivotHeight, 0.0F}, camera::OffsetSpace::World),
+          camera::offset(camera::Offset3{0.0F, 0.0F, kPivotHeight}, camera::OffsetSpace::World),
           collision(camera::SafePosition::Owner),
-          camera::boom(camera::Offset3{kShoulder, 0.0F, -kBehind}, look_slot(values.turn_rate)),
+          camera::boom(camera::Offset3{-kBehind, kShoulder, 0.0F}, look_slot(values.turn_rate)),
           collision(camera::SafePosition::Pivot),
           camera::lens(lens)};
 }

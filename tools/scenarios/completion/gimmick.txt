@@ -1,0 +1,18 @@
+# A stage gimmick started: game_host's scripted capture of a stage's
+# gimmick before and after the game starts its slot
+# (bw/game/stage/gimmicks.hpp): resident and undrawn before, drawn where its
+# motion carries its parts, and its collision pieces added, after. Run with
+# a build with BW_CAPTURE_TRACE, a cache cooked with `import-slice --set
+# all`, and the start at tick 30:
+#   game_host --cache <all cache> --stage stage.06.default
+#     --asset model.pw0.mesh --clip model.pw0.motion.compress.pw0_stand_l
+#     --fixed-step 0.016666666666666667 --script <this file> --dump DIR
+#     --trace DIR/trace.jsonl
+#     --trace-view -361.600,128.200,172.600,45.000,-8.000
+#     --start-gimmick 30,1
+# The run prints `gimmick_start slot=1 tick=30 parts=<P> collisions=<C>`;
+# before.png is the frame before the start, after.png and late.png two after.
+0 mark before
+60 mark after
+180 mark late
+181 end

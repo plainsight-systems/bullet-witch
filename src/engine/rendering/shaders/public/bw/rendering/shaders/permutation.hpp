@@ -72,7 +72,7 @@ struct Define {
 };
 
 // Bounds on the build matrix. A domain beyond either fails to compile.
-inline constexpr std::size_t kMaxDimensions = 8;
+inline constexpr std::size_t kMaxDimensions = 9;
 inline constexpr std::uint32_t kMaxPermutations = 1024;
 
 // A define name as a non-type template argument: BoolDimension<"USE_FOG">.

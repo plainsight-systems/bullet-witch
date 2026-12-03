@@ -10,8 +10,8 @@
 // Responsibility: the geometry feed's compute shaders as the engine
 // declares them (docs/architecture/geometry.md, "The frame"): the shape,
 // skinning and bounds kernels with their names and per-dispatch blocks, and
-// the layouts of the four buffers other modules read: bone transforms, the
-// per-vertex delta, the boxes and the cloth particles. The passes that run the kernels are
+// the layouts of the three buffers other modules read: bone transforms, the
+// per-vertex delta and the boxes. The passes that run the kernels are
 // skinned_instances.hpp's; this header names nothing of the RHI or the
 // render graph, so the shader registry, which is compiled at configure
 // time, reads it.
@@ -45,10 +45,6 @@
 //      vertices, so a lane per vertex sums them directly.
 //   3. A box is kBoxFloats floats: the minimum then the maximum corner. An
 //      empty box has its minimum above its maximum.
-//   3a. A cloth particle is kClothParticleFloats floats: its position in
-//      the model's space, then its unit normal in the model's space, as the
-//      cloth step writes them (bw/cloth/simulation.hpp, step 9), in the
-//      cloth asset's particle order.
 //   4. The kernels. Each is a compute shader with no permutation, no
 //      static block and no buffer block, entry main, with the per-dispatch
 //      block named beside it:
@@ -61,10 +57,6 @@
 //      them.
 //      Source: Unreal Engine, f45729c0b6f0,
 //      Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:240-258, 351-385
-//      The skinning kernel also applies a group's cloth binding
-//      (skinned_instances.hpp, contract 5).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/GpuSkinVertexFactory.ush:419-470, 843-849
 //      Omitted: the unlimited influence stream (:139-144), the
 //      previous-position dispatch (GPUSkinCache.cpp:1921-1931) and the
 //      recompute-tangents passes; the vertex format has four influences,
@@ -86,7 +78,6 @@ inline constexpr std::string_view kBoundsShader = "geometry_bounds";
 inline constexpr std::uint32_t kBoneTransformFloats = 12;
 inline constexpr std::uint32_t kShapeDeltaFloats = 6;
 inline constexpr std::uint32_t kBoxFloats = 6;
-inline constexpr std::uint32_t kClothParticleFloats = 6;
 // The targets of one morph set: the most any set of the game holds.
 inline constexpr std::uint32_t kMaxShapeTargets = 16;
 
@@ -97,9 +88,6 @@ inline constexpr std::uint32_t kSkinHasDelta = 1U << 0U;
 // holds the shaped bind-pose vertex (docs/architecture/geometry.md,
 // invariant 10).
 inline constexpr std::uint32_t kSkinNoBones = 1U << 1U;
-// The group has a cloth binding: each vertex is blended with its simulated
-// place after it is skinned (skinned_instances.hpp, contract 5).
-inline constexpr std::uint32_t kSkinHasCloth = 1U << 2U;
 
 // Offsets: deltas 0, output 4, vertex_count 8, target_count 12, weights 16
 // (four Float4: target t at row t / 4, component t % 4), output_offset 80,
@@ -127,11 +115,7 @@ static_assert(sizeof(ShapeDispatch) == kShapeDispatchBytes);
 // first vertex in the group), vertex_count 100, map_first 104 (the draw's
 // first entry in bone_map, 32-bit skeleton bone positions), bone_first 108
 // (the first transform of the range's current slot), flags 112,
-// output_offset 116, delta_offset 120, particles 124 (the feed's particle
-// buffer), bindings 128 (the placed mesh's binding table), particle_first 132 (the
-// placed mesh's first particle in it), binding_first 136 (the group's first
-// record in the binding table, at its vertex 0), one reserved word; size
-// 144. The four cloth words are read only when flags holds kSkinHasCloth.
+// output_offset 116, delta_offset 120, one reserved word; size 128.
 // `output` is the feed's one copy buffer and output_offset the byte at
 // which the group's copy of stream 0 starts in it, in stream 0's own
 // layout; `delta` is the feed's one delta buffer and delta_offset the byte
@@ -151,13 +135,9 @@ struct alignas(shaders::kBlockAlignment) SkinDispatch {
   std::uint32_t flags{};
   std::uint32_t output_offset{};
   std::uint32_t delta_offset{};
-  shaders::BufferIndex particles{};
-  shaders::BufferIndex bindings{};
-  std::uint32_t particle_first{};
-  std::uint32_t binding_first{};
   std::uint32_t reserved{};
 };
-inline constexpr std::uint32_t kSkinDispatchBytes = 144;
+inline constexpr std::uint32_t kSkinDispatchBytes = 128;
 static_assert(sizeof(SkinDispatch) == kSkinDispatchBytes);
 
 // Offsets: ranges 0 (the placed mesh's cluster range words), indices 4
@@ -199,9 +179,7 @@ BW_PARAMETER_BLOCK_LAYOUT(
     BW_PARAMETER_MEMBER(SkinDispatch, vertex_count), BW_PARAMETER_MEMBER(SkinDispatch, map_first),
     BW_PARAMETER_MEMBER(SkinDispatch, bone_first), BW_PARAMETER_MEMBER(SkinDispatch, flags),
     BW_PARAMETER_MEMBER(SkinDispatch, output_offset),
-    BW_PARAMETER_MEMBER(SkinDispatch, delta_offset), BW_PARAMETER_MEMBER(SkinDispatch, particles),
-    BW_PARAMETER_MEMBER(SkinDispatch, bindings), BW_PARAMETER_MEMBER(SkinDispatch, particle_first),
-    BW_PARAMETER_MEMBER(SkinDispatch, binding_first), BW_PARAMETER_MEMBER(SkinDispatch, reserved));
+    BW_PARAMETER_MEMBER(SkinDispatch, delta_offset), BW_PARAMETER_MEMBER(SkinDispatch, reserved));
 using BoundsDispatch = bw::geometry::BoundsDispatch;
 BW_PARAMETER_BLOCK_LAYOUT(BoundsDispatch, BW_PARAMETER_MEMBER(BoundsDispatch, ranges),
                           BW_PARAMETER_MEMBER(BoundsDispatch, indices),

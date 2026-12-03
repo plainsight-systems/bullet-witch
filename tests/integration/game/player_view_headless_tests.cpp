@@ -48,7 +48,7 @@ public:
         controller_(std::make_unique<bw::characters::PlayerController>(*world_, *input_, keys_)) {
     // Her object at her place, kBodyBelowPlace above her feet on the origin.
     bw::world::Transform place{};
-    place.location = bw::math::Vector3f{0.0F, alicia::kBodyBelowPlace, 0.0F};
+    place.location = bw::math::Vector3f{0.0F, 0.0F, alicia::kBodyBelowPlace};
     const bw::world::ObjectResult object = world_->create_object(place);
     require(object.ok(), "the object is made");
     require(bw::game::load_game_input(*input_).ok(), "the game's input loads");
@@ -145,7 +145,7 @@ void player_view_headless() {
             return;
           }
           const bw::math::Vector3f expected =
-              bw::math::Vector3f{0.0F, alicia::kBodyBelowPlace + alicia::kPivotHeight, 0.0F} +
+              bw::math::Vector3f{0.0F, 0.0F, alicia::kBodyBelowPlace + alicia::kPivotHeight} +
               bw::camera::right(0.0F) * alicia::kShoulder +
               bw::camera::forward(0.0F, 0.0F) * -alicia::kBehind;
           near(published.camera.location.x, expected.x, 1.0e-5F, "x");

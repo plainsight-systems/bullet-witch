@@ -1,7 +1,6 @@
 #include "bw/rendering/model_resources.hpp"
 
 #include "bw/animation/skeleton_asset.hpp"
-#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/loader.hpp"
@@ -15,6 +14,7 @@
 #include "bw/rendering/rhi/resources.hpp"
 #include "bw/rendering/texture_asset.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -24,8 +24,7 @@
 #include <vector>
 
 // Responsibility: the out-of-line part of bw/rendering/model_resources.hpp:
-// the mesh, then its skeleton, then its cloth, then its morph sets, then
-// every material,
+// the mesh, then its skeleton, then its morph sets, then every material,
 // then the textures the materials name under the asked parameters, each
 // failure ending the load.
 namespace bw::rendering {
@@ -103,32 +102,6 @@ ModelLoadFailure load_skeleton(const content::Loader& loader, ModelResources& mo
       animation::decode_skeleton_asset(model.skeleton_asset->payload(), model.skeleton);
   if (decoded.error != animation::SkeletonAssetError::None) {
     return failed(ModelLoadError::SkeletonDecodeFailed, text,
-                  decode_text(static_cast<unsigned>(decoded.error), decoded.index));
-  }
-  return {};
-}
-
-// Contract 2b: the cloth the mesh names.
-ModelLoadFailure load_cloth(const content::Loader& loader, ModelResources& model) {
-  const std::string_view text = model.mesh_view.cloth_id();
-  if (text.empty()) {
-    return {};
-  }
-  const content::AssetIdResult id = content::make_asset_id(text);
-  if (!id.ok()) {
-    return failed(ModelLoadError::ClothIdInvalid, text,
-                  "error " + std::to_string(static_cast<unsigned>(id.error)));
-  }
-  content::LoadResult loaded = loader.load(id.id, content::AssetKind::Cloth);
-  if (!loaded.ok()) {
-    return failed(ModelLoadError::ClothLoadFailed, text,
-                  content::load_failure_text(loaded.failure));
-  }
-  model.cloth_asset = std::move(loaded.handle);
-  const cloth::ClothAssetFailure decoded =
-      cloth::decode_cloth_asset(model.cloth_asset->payload(), model.cloth);
-  if (decoded.error != cloth::ClothAssetError::None) {
-    return failed(ModelLoadError::ClothDecodeFailed, text,
                   decode_text(static_cast<unsigned>(decoded.error), decoded.index));
   }
   return {};
@@ -258,8 +231,8 @@ ModelLoadFailure load_texture(rhi::Device& device, const content::Loader& loader
 }
 
 ModelLoadFailure load_textures(rhi::Device& device, const content::Loader& loader,
-                               std::span<const std::string_view> parameters,
-                               ModelResources& model) {
+                               std::span<const std::string_view> parameters, ModelResources& model,
+                               ModelTextureCache* shared) {
   model.texture_parameters.assign(parameters.begin(), parameters.end());
   model.material_textures.assign(model.materials.size() * parameters.size(), kNoModelTexture);
   for (std::size_t m = 0; m < model.materials.size(); ++m) {
@@ -274,9 +247,21 @@ ModelLoadFailure load_textures(rhi::Device& device, const content::Loader& loade
         ++index;
       }
       if (index == model.textures.size()) {
-        ModelLoadFailure failure = load_texture(device, loader, lookup.id, model, index);
-        if (!failure.ok()) {
-          return failure;
+        const auto cached =
+            shared == nullptr
+                ? std::vector<ModelTexture>::const_iterator{}
+                : std::find_if(shared->textures.begin(), shared->textures.end(),
+                               [&](const ModelTexture& t) { return t.id.view() == lookup.id; });
+        if (shared != nullptr && cached != shared->textures.end()) {
+          model.textures.push_back(*cached);
+        } else {
+          ModelLoadFailure failure = load_texture(device, loader, lookup.id, model, index);
+          if (!failure.ok()) {
+            return failure;
+          }
+          if (shared != nullptr) {
+            shared->textures.push_back(model.textures[index]);
+          }
         }
       }
       model.material_textures[m * parameters.size() + p] = index;
@@ -286,6 +271,26 @@ ModelLoadFailure load_textures(rhi::Device& device, const content::Loader& loade
 }
 
 } // namespace
+
+ModelLoadFailure load_shared_texture(rhi::Device& device, const content::Loader& loader,
+                                     std::string_view id, ModelTextureCache& cache,
+                                     std::uint32_t& out) {
+  for (std::uint32_t t = 0; t < cache.textures.size(); ++t) {
+    if (cache.textures[t].id.view() == id) {
+      out = t;
+      return {};
+    }
+  }
+  ModelResources holder;
+  std::uint32_t index = 0;
+  ModelLoadFailure failure = load_texture(device, loader, id, holder, index);
+  if (!failure.ok()) {
+    return failure;
+  }
+  out = static_cast<std::uint32_t>(cache.textures.size());
+  cache.textures.push_back(std::move(holder.textures[index]));
+  return {};
+}
 
 const ModelTexture* ModelResources::texture(std::uint32_t material,
                                             std::string_view parameter) const noexcept {
@@ -301,15 +306,12 @@ const ModelTexture* ModelResources::texture(std::uint32_t material,
 ModelLoadFailure load_model(rhi::Device& device, const content::Loader& loader,
                             const content::AssetId& mesh_id,
                             std::span<const std::string_view> texture_parameters,
-                            ModelResources& out) {
+                            ModelResources& out, ModelTextureCache* shared) {
   out = ModelResources{};
   ModelResources model;
   ModelLoadFailure failure = load_mesh(device, loader, mesh_id, model);
   if (failure.ok()) {
     failure = load_skeleton(loader, model);
-  }
-  if (failure.ok()) {
-    failure = load_cloth(loader, model);
   }
   if (failure.ok()) {
     failure = load_morph_sets(loader, mesh_id, model);
@@ -318,7 +320,7 @@ ModelLoadFailure load_model(rhi::Device& device, const content::Loader& loader,
     failure = load_materials(loader, mesh_id, model);
   }
   if (failure.ok()) {
-    failure = load_textures(device, loader, texture_parameters, model);
+    failure = load_textures(device, loader, texture_parameters, model, shared);
   }
   if (failure.ok()) {
     out = std::move(model);

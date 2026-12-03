@@ -80,8 +80,10 @@
 //      blend_factor at its elapsed time over its time (rig.hpp, contract
 //      3). The bottom entry's weight is 1. Each entry keeps its boom's
 //      slot value, a yaw and a pitch: a pushed entry's starts at the
-//      value of the entry that was on top, and at 0 when the stack was
-//      empty or that rig had no boom. In every evaluation each entry's
+//      value of the entry that was on top, at 0 when that rig had no
+//      boom, and, when the stack was empty, at the owner's facing yaw
+//      (pose.hpp, facing_yaw_degrees) and pitch 0: the first view starts
+//      behind where its owner was put facing. In every evaluation each entry's
 //      slot turns as rig.hpp contract 2 says, reading the action's value
 //      as of this tick's input evaluation (zero when the action did not
 //      fire), with the speed the entries' slot speeds blended from the

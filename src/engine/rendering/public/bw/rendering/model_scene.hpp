@@ -7,8 +7,6 @@
 #include "bw/animation/player.hpp"
 #include "bw/animation/pose.hpp"
 #include "bw/animation/rig_asset.hpp"
-#include "bw/cloth/bodies_asset.hpp"
-#include "bw/cloth/simulation.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/loader.hpp"
 #include "bw/math/matrix/matrix4.hpp"
@@ -27,6 +25,7 @@
 #include "bw/rendering/scene/depth_hierarchy.hpp"
 #include "bw/rendering/scene/depth_pass.hpp"
 #include "bw/rendering/scene/draw_records.hpp"
+#include "bw/rendering/scene/fixture_light.hpp"
 #include "bw/rendering/scene/frame_views.hpp"
 #include "bw/rendering/scene/instance_set.hpp"
 #include "bw/rendering/scene/scene_geometry.hpp"
@@ -78,7 +77,7 @@
 //         c has room for every copy's bound instances as well;
 //      e. the scene: the mesh registered in out.geometry (SceneFailed,
 //         detail names the table that is full); grid * grid copies of the
-//         model, copy (i, j) at the offset (i * s, 0, -j * s), s =
+//         model, copy (i, j) at the offset (j * s, i * s, 0) on the ground, s =
 //         kModelGridSpacing times the mesh's radius, so copy (0, 0) is the
 //         model's own place and a grid of 1 is the model alone; for each
 //         copy one instance per shown draw of the mesh (1g; at build every
@@ -111,26 +110,6 @@
 //         drawn as its mesh stores it. Every copy takes the one player's
 //         pose and tracks. A model with no skeleton has neither feed nor
 //         player.
-//         For a model whose mesh names a cloth (model_resources.hpp,
-//         contract 2b), after the player and before the feed's
-//         registrations: the bodies asset the cloth names
-//         (bw/cloth/cloth_asset.hpp, rule 7), loaded as AssetKind::Bodies
-//         and decoded; every bone a particle names with a weight above
-//         0, the cloth's
-//         reference bone, every body's bone and every bone a collider
-//         vertex names with a weight above 0 below the skeleton's bone
-//         count; and the cloth state, make_cloth_state of the two
-//         (bw/cloth/simulation.hpp, contract 1). Each failure is
-//         ClothFailed, detail the step, its error and the index
-//         concerned; a model with a cloth and no player is ClothFailed,
-//         since the cloth steps after a pose is evaluated and such a model
-//         has none. Each copy is then registered with the cloth's particle
-//         count, so a binding that names a particle the cloth does not have
-//         is FeedFailed (geometry/skinned_instances.hpp, contract 2a,
-//         ClothParticleOutOfRange). The bodies asset is found as the rig
-//         is: by the id the asset before it names, never by the model's
-//         name. Every copy takes the one cloth state's particles, as it
-//         takes the one player's pose.
 //      `target_format` is the format of the texture the forward pass draws
 //      into: postprocess::kSceneColorFormat for a scene on the post chain.
 //      On a failure `out` is partly built and is only destroyed.
@@ -167,12 +146,33 @@
 //      added. NoPlayer when the scene has none; SourceFailed with the id
 //      concerned and the loader's, the decoder's or the player's error as
 //      text. The scene owns what it loaded for its life.
+//   1d. model_scene_face_sources(scene, loader, prefix) gives the player
+//      a source for each face slot of the scene's rig (animation/
+//      bound_rig.hpp, rule 5) whose clip the layers hold, the clip
+//      `<prefix>.<clip name>` given as in 1b; a slot whose clip no layer
+//      holds (the loader's Missing) has none, as the game's models lack
+//      some expressions' clips; then the player's set_face_sources
+//      (animation/player.hpp, contract 9). NoPlayer; SourceFailed with the
+//      id and the loader's other error, the decoder's or the player's.
+//   1h. restart_model_animation(scene) starts the model's animation again
+//      on the resources its build made, for a caller that puts a character
+//      back where it began: the player is made again from the scene's
+//      skeleton and bound rig, as the build made it, with no source, no
+//      request, no aim point and no published pose; then every source the
+//      scene was given (1b, 1d, the face slots' included) is released, so
+//      the caller gives again those it wants and an id given again is
+//      loaded again; then the draws return to the shown and hidden state
+//      the build left (1g). The mesh, its materials and pipelines, the
+//      rig, the geometry feed, the copies and their offsets are kept, and
+//      nothing is loaded. NoPlayer when the scene has none, with nothing
+//      changed; AnimationFailed with the player's error when it cannot be
+//      made again, after which the scene is only destroyed.
 //   1c. One tick of the model's animation is two halves, in this order,
 //      before the frame is declared (docs/architecture/animation.md,
 //      invariant 20): the root motion is taken in the first and read by
 //      movement between them; the pose is evaluated in the second.
 //      advance_model_scene(scene, step) is the player's advance by `step`
-//      seconds, which it holds in scene.advanced_step. The root motion of
+//      seconds. The root motion of
 //      that advance is then scene.player.root_motion()
 //      (animation/player.hpp, contract 4), for the caller that moves the
 //      character by it before the evaluate half.
@@ -184,29 +184,8 @@
 //      signed number, v from 1 to geometry::kVisibilityNumbers - 1 shows
 //      number v, -v in that range hides number -v, and any other value
 //      does nothing (the clips also carry entries of 1000 and -1000, which
-//      name no number). Then, for a model with a cloth, the cloth is
-//      stepped (bw/cloth/simulation.hpp, contract 3) with dt
-//      scene.advanced_step, the publication's skinning and model-space
-//      bone transforms, `object_to_world` as the model-to-world transform,
-//      the scene's gust wind (1d) as the wind, the noise
-//      animation::chain_noise(scene.cloth_clock) (bw/animation/controls.hpp,
-//      contract 5: the function the chains take their noise from, 0 to 1),
-//      and reset set when a restart was asked for since the last step (1d).
-//      scene.cloth_clock starts at 0 with the scene, as a chain's clock
-//      starts with its state, and grows by scene.advanced_step after every
-//      cloth step, the reset step after a restart included; a restart
-//      itself leaves it, as it leaves a chain's, and an evaluate half that
-//      does not step the cloth (an advance of 0 seconds) leaves it. The
-//      step's output
-//      is held,
-//      and every frame declared from then on gives the latest held output
-//      to set_cloth (2c). After an advance half of 0 seconds the evaluate
-//      half evaluates the pose and does not step the cloth: the particles
-//      stay those of the last step. Preconditions: `object_to_world` is
-//      rigid, as the cloth step requires of its model-to-world transform
-//      (bw/cloth/simulation.hpp, contract 3); each evaluate half follows
-//      one advance half, and no second evaluate half follows that one, so
-//      the cloth steps once for each advance.
+//      name no number). Precondition: each evaluate half follows one
+//      advance half, and no second evaluate half follows that one.
 //      tick_model_scene(scene, step, object_to_world) is
 //      advance_model_scene(scene, step) and then
 //      evaluate_model_scene(scene, object_to_world), for a caller that
@@ -214,8 +193,7 @@
 //      Requests and aim points are made on scene.player by the caller
 //      before the advance half; one made between the halves takes effect
 //      in the next tick's advance half (animation/player.hpp, contract 3).
-//      Gusts and restarts are made through 1d. On a scene with no player
-//      both halves do nothing.
+//      On a scene with no player both halves do nothing.
 //      Source: Unreal Engine, f45729c0b6f0,
 //      Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:12027-12066
 //      (movement advances the animation and takes its root motion inside its own tick).
@@ -224,23 +202,6 @@
 //      Source: Unreal Engine, f45729c0b6f0,
 //      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1873-1890 (the
 //      mesh tick then evaluates the pose).
-//   1d. gust_model_scene(scene, direction, strength, seconds) gives the
-//      gust, a wind of peak speed `strength` in metres a second, to every
-//      chain of the player (animation/player.hpp, gust; each chain scales
-//      it by its own gust_scale) and to the cloth: at each evaluate half (1c) the cloth's wind is,
-//      while the gust has time left, strength * 0.5 * (1 - cos(2 pi * (seconds - left) / seconds))
-//      along normalize(direction), and 0 otherwise, the gust's shape of animation/controls.hpp,
-//      contract 5, with no noise (the cloth's own steady wind is its asset's, added by the step);
-//      its time left then falls by scene.advanced_step, not below 0. A direction of length 0 gives
-//      the cloth no wind. A gust replaces one that blows. NoPlayer when the scene has none. A
-//      direction or strength or seconds that is not finite, a strength below 0, or seconds not
-//      above 0 is GustRefused before any chain takes the gust, whatever the rig's chains.
-//      GustRefused, detail the player's RequestError and the chain, when the player refuses it for
-//      a chain: the chains before it keep the new gust and the cloth's gust is left as it was, so a
-//      gust that was blowing for the cloth blows on. restart_model_scene(scene) makes every chain
-//      restart (restart_chains) and the cloth reset at its next step: whoever teleports the
-//      character calls it. A gust or a restart made straight on scene.player reaches the chains and
-//      not the cloth.
 //   2. declare_model_scene(scene, device, graph, target, size, view,
 //      object_to_world, camera_cut, seconds, pre_exposure) declares one
 //      frame:
@@ -283,6 +244,18 @@
 //      execute that graph. A frame
 //      whose graph the caller does not execute, for this or any reason,
 //      is followed by scene.hierarchy.invalidate().
+//   2d. declare_model_scene_onto(scene, ..., targets, ...) is
+//      declare_model_scene drawing into the caller's textures: the colour
+//      target `targets.color`, cleared only when `clear_color`; the depth
+//      texture `targets.depth` when it is valid (kModelDepthFormat, the
+//      target's size), cleared by the first depth draw only when
+//      `clear_depth`, else a frame-only one of its own, cleared. Two scenes
+//      drawn onto one colour and one depth this way, the first clearing
+//      both, give each pixel the nearest surface of either (a stage and the
+//      character on it). declare_model_scene is this form with its own
+//      depth, both cleared. The scene blocks take `targets.light` when it is
+//      set (a character drawn on a stage takes the stage's light) and
+//      fixture_light() otherwise.
 //   2a. The image. With a grid of 1 and a model whose every material is
 //      Opaque or Masked, each pixel of `target` holds the light of the
 //      model's surface nearest the camera there, pre-exposed
@@ -304,10 +277,7 @@
 //      draw bound whole to one bone, the instance's local box as the
 //      union of bone_bound_box over the draw's clusters
 //      (InstanceSet::set_local_bounds); set_tracks for every copy with
-//      the published tracks; for a model whose cloth has stepped at least
-//      once, set_cloth for every copy with the cloth's latest held output
-//      (1c), on every frame declared, not only the frame after a step;
-//      apply_model_tracks and the material upload
+//      the published tracks; apply_model_tracks and the material upload
 //      (materials/material_buffer.hpp, contract 5a) when the model has a
 //      binding; declare_feed_frame; and draw_deformation of every draw
 //      written into its instance (InstanceSet::set_deformation). The
@@ -389,27 +359,6 @@ struct ModelScene {
   // which the player observes.
   animation::RigAssetView rig{};
   animation::BoundRig bound_rig{};
-  // Contract 1f: the bodies the cloth names and the cloth's state; 1c:
-  // the particles of its last step, and whether it has stepped at least
-  // once (2c); 1d: the gust and the asked-for reset.
-  std::optional<content::AssetHandle> bodies_asset{};
-  cloth::BodiesAssetView bodies{};
-  cloth::ClothState cloth_state{};
-  std::vector<float> cloth_particles{};
-  struct Gust {
-    std::array<float, 3> direction{};
-    float strength{};
-    float seconds{};
-    float left{};
-  };
-  Gust gust{};
-  // Contract 1c: the step of the last advance half, which the evaluate
-  // half steps the cloth and the gust by.
-  float advanced_step{};
-  bool cloth_reset{};
-  bool cloth_stepped{};
-  // Contract 1c: the clock the cloth's noise is read at, seconds.
-  float cloth_clock{};
   struct Source {
     content::AssetId id{};
     content::AssetHandle asset{};
@@ -452,7 +401,6 @@ struct ModelScene {
   bool placed{};
   bool has_player{};
   bool has_feed{};
-  bool has_cloth{};
 
   ModelScene() = default;
   ModelScene(const ModelScene&) = delete;
@@ -475,8 +423,6 @@ enum class ModelSceneError : std::uint8_t {
   NoPlayer,
   SourceFailed,
   NumberInvalid,
-  ClothFailed,
-  GustRefused,
 };
 
 struct ModelSceneFailure {
@@ -523,18 +469,36 @@ inline constexpr std::uint32_t kMaxModelGrid = 64;
     rhi::Extent2 size, const scene::PerspectiveView& view, const math::Matrix4f& object_to_world,
     bool camera_cut, double seconds, const postprocess::FramePreExposure& pre_exposure);
 
+struct ModelSceneTargets {
+  graph::TextureHandle color{};
+  graph::TextureHandle depth{};
+  bool clear_color{true};
+  bool clear_depth{true};
+  // Contract 2d: the light the model is drawn under; fixture_light() when
+  // null.
+  const scene::FixtureLight* light{};
+};
+
+[[nodiscard]] ModelSceneFailure
+declare_model_scene_onto(ModelScene& scene, rhi::Device& device, graph::FrameGraph& graph,
+                         const ModelSceneTargets& targets, rhi::Extent2 size,
+                         const scene::PerspectiveView& view, const math::Matrix4f& object_to_world,
+                         bool camera_cut, double seconds,
+                         const postprocess::FramePreExposure& pre_exposure);
+
 [[nodiscard]] ModelSceneFailure model_scene_source(ModelScene& scene, const content::Loader& loader,
                                                    const content::AssetId& id,
                                                    animation::SourceId& source);
 
+[[nodiscard]] ModelSceneFailure
+model_scene_face_sources(ModelScene& scene, const content::Loader& loader, std::string_view prefix);
+
+// Contract 1h.
+[[nodiscard]] ModelSceneFailure restart_model_animation(ModelScene& scene);
+
 void advance_model_scene(ModelScene& scene, float step);
 void evaluate_model_scene(ModelScene& scene, const math::Matrix4f& object_to_world);
 void tick_model_scene(ModelScene& scene, float step, const math::Matrix4f& object_to_world);
-
-[[nodiscard]] ModelSceneFailure gust_model_scene(ModelScene& scene,
-                                                 const std::array<float, 3>& direction,
-                                                 float strength, float seconds);
-void restart_model_scene(ModelScene& scene) noexcept;
 
 [[nodiscard]] ModelSceneFailure show_model_draws(ModelScene& scene, std::uint32_t number,
                                                  bool shown);

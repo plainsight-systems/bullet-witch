@@ -30,7 +30,9 @@ m::MaterialInstance lit_instance() {
                                                             {m::kNormalMapSwitch, 0},
                                                             {m::kOcclusionReflectanceMapSwitch, 0},
                                                             {m::kBaseColor1MapSwitch, 0},
-                                                            {m::kVertexColorSwitch, 0}},
+                                                            {m::kVertexColorSwitch, 0},
+                                                            {m::kEnvironmentMapSwitch, 0},
+                                                            {m::kVertexLightSwitch, 0}},
                                                .scalars = {{m::kRoughness, 0.25F}}});
   m::MaterialAssetView view;
   require(m::decode_material_asset(payload, view).error == m::MaterialAssetError::None,

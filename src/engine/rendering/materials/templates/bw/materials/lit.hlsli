@@ -5,7 +5,10 @@
 //
 // Defines, one per switch of lit_template.hpp, contract 1: BW_BASE_COLOR_MAP,
 // BW_NORMAL_MAP, BW_OCCLUSION_REFLECTANCE_MAP, BW_MASKED, BW_BASE_COLOR_1_MAP,
-// BW_VERTEX_COLOR, and BW_MATERIAL_ATTRIBUTES, the lit row of the attribute table. A shader
+// BW_VERTEX_COLOR, BW_ENVIRONMENT_MAP, BW_VERTEX_LIGHT, and BW_MATERIAL_ATTRIBUTES, the lit row
+// of the attribute table. BW_VERTEX_LIGHT writes no attribute: the forward pass reads the
+// vertex's light itself (bw/rendering/scene/forward_pass.hpp, contract 3). With BW_ENVIRONMENT_MAP the environment attribute names the material's
+// cube and is bound; the template samples no cube. A shader
 // includes bw/bindless.hlsli, its generated include (which declares
 // BW_LitMaterial) and bw/materials/attributes.hlsli first.
 //
@@ -38,10 +41,10 @@
 //     0.0722);
 //   F0 = F90 = r * lerp(1, base.rgb / max(base.r, base.g, base.b, 1e-4),
 //     specular_tint);
-//   opacity = saturate(base.a * curve(opacity_facing, opacity_grazing,
-//     opacity_fresnel_exponent)), this curve alone taken with n_v =
-//     saturate(dot(N, V)), N the interpolated vertex normal at unit length
-//     whatever BW_NORMAL_MAP is;
+//   opacity = base.a * saturate(opacity_facing + (opacity_grazing -
+//     opacity_facing) * pow(abs(1 - dot(N, V)), opacity_fresnel_exponent)),
+//     N the shading normal (normal-mapped with BW_NORMAL_MAP), the dot not
+//     saturated;
 //   emissive = the emissive parameter times base.rgb;
 //   ambient occlusion = 1, or the occlusion_reflectance texture's first
 //     channel with BW_OCCLUSION_REFLECTANCE_MAP;
@@ -59,10 +62,11 @@
 #ifndef BW_MATERIALS_LIT_HLSLI
 #define BW_MATERIALS_LIT_HLSLI
 
-#if !defined(BW_BASE_COLOR_MAP) || !defined(BW_NORMAL_MAP) ||                                     \
+#if !defined(BW_BASE_COLOR_MAP) || !defined(BW_NORMAL_MAP) ||                                      \
     !defined(BW_OCCLUSION_REFLECTANCE_MAP) || !defined(BW_MASKED) ||                               \
-    !defined(BW_BASE_COLOR_1_MAP) || !defined(BW_VERTEX_COLOR)
-#error "the lit template's shaders are compiled with its six switch defines"
+    !defined(BW_BASE_COLOR_1_MAP) || !defined(BW_VERTEX_COLOR) || !defined(BW_ENVIRONMENT_MAP) ||  \
+    !defined(BW_VERTEX_LIGHT)
+#error "the lit template's shaders are compiled with its eight switch defines"
 #endif
 
 // What a pass gives the template for one pixel, in world space.
@@ -160,6 +164,9 @@ BwMaterialAttributes bw_lit_attributes(BW_LitMaterial material, BwLitPixel pixel
   const float2 uv0 = bw_lit_uv0(material, pixel.uv0);
 #endif
 #if BW_NORMAL_MAP
+  // The normal sampler: X and Y expanded from [0, 1], Z rebuilt from them,
+  // whatever the texture stores in its third channel.
+  // Source: Unreal Engine, f45729c0b6f0, Engine/Shaders/Private/Common.ush:1698-1711
   const float2 t_xy =
       2.0 * BW_TEXTURE2D(material.normal).Sample(BW_SAMPLER(material.sampler), uv0).xy - 1.0;
   const float t_z = sqrt(saturate(1.0 - dot(t_xy, t_xy)));
@@ -172,13 +179,12 @@ BwMaterialAttributes bw_lit_attributes(BW_LitMaterial material, BwLitPixel pixel
 #endif
   const float n_v = saturate(dot(attributes.normal, pixel.view));
 
-  float mask = lerp(1.0, dot(base.rgb, float3(0.2126, 0.7152, 0.0722)),
-                    material.reflectance_base_luminance);
+  float mask =
+      lerp(1.0, dot(base.rgb, float3(0.2126, 0.7152, 0.0722)), material.reflectance_base_luminance);
   float ambient_occlusion = 1.0;
 #if BW_OCCLUSION_REFLECTANCE_MAP
-  const float2 packed = BW_TEXTURE2D(material.occlusion_reflectance)
-                            .Sample(BW_SAMPLER(material.sampler), uv0)
-                            .xy;
+  const float2 packed =
+      BW_TEXTURE2D(material.occlusion_reflectance).Sample(BW_SAMPLER(material.sampler), uv0).xy;
   ambient_occlusion = packed.x;
   mask *= packed.y;
 #endif
@@ -190,15 +196,22 @@ BwMaterialAttributes bw_lit_attributes(BW_LitMaterial material, BwLitPixel pixel
   attributes.f0 = reflectance;
   attributes.f90 = reflectance;
   attributes.roughness = material.roughness;
-  // The fade toward the silhouette follows the surface's shape, not the
-  // normal texture.
-  const float vertex_n_v = saturate(dot(normalize(pixel.normal), pixel.view));
+  // The view factor of the shading normal, its dot unsaturated and its
+  // power of the distance from facing, clamped after scale and bias.
+  const float view_shape =
+      material.opacity_fresnel_exponent == 0.0
+          ? 1.0
+          : pow(abs(1.0 - dot(attributes.normal, pixel.view)), material.opacity_fresnel_exponent);
   attributes.opacity =
-      saturate(base.a * bw_lit_curve(material.opacity_facing, material.opacity_grazing,
-                                     material.opacity_fresnel_exponent, vertex_n_v));
+      base.a * saturate(material.opacity_facing +
+                        (material.opacity_grazing - material.opacity_facing) * view_shape);
   attributes.emissive = material.emissive * base.rgb;
   attributes.ambient_occlusion = ambient_occlusion;
   attributes.specular_occlusion = saturate(material.specular_occlusion);
+#if BW_ENVIRONMENT_MAP
+  attributes.environment = material.environment;
+  attributes.environment_bound = 1;
+#endif
   return attributes;
 }
 

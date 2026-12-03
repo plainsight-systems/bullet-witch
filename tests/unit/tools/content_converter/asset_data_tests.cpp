@@ -15,16 +15,20 @@
 #include "bw/rendering/rhi/format.hpp"
 #include "bw/rendering/texture_asset.hpp"
 #include "bw/testing/harness.hpp"
+#include "bw/testing/player_fixture.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -238,7 +242,8 @@ void morph_round_trip() {
   cc::MorphTargetsData set;
   set.group = 0;
   set.vertex_count = 4;
-  set.targets = {{"smile", counting(64, 1)}, {"blink", counting(64, 50)}};
+  set.targets = {{"smile", counting(std::size_t{4} * g::kMorphDeltaBytes, 1)},
+                 {"blink", counting(std::size_t{4} * g::kMorphDeltaBytes, 50)}};
   cc::EncodeFailure failure;
   const Bytes payload = cc::encode_morph_targets(set, failure);
   require(failure.ok() && !payload.empty(), "the morph set encodes");
@@ -380,17 +385,15 @@ void material_round_trip() {
 
 cc::SkeletonAssetData skeleton_data() {
   cc::SkeletonAssetData s;
-  s.bind_block = a::BindBlock::B;
+  const std::array<std::array<float, 4>, 3> rotations{
+      {{0.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.5F, 0.5F, 0.5F}, {0.0F, 0.6F, 0.0F, 0.8F}}};
   for (std::uint32_t k = 0; k < 3; ++k) {
     cc::BoneData b;
     b.name = k == 0U ? "N_ALL" : (k == 1U ? "Waist_direction" : "HipsBone");
-    b.id = 0x9461U + k;
     b.parent = static_cast<std::int32_t>(k) - 1;
-    b.field_12 = k;
-    b.field_20 = k == 2U ? 3 : -1;
     const auto f = static_cast<float>(k);
-    b.a = {{f, 0.5F, 0.25F, 1.0F}, {f, 1.0F, 2.0F}, {1.0F, 1.0F, 1.0F}};
-    b.b = {{0.0F, f, 0.0F, 1.0F}, {f, 3.0F, 4.0F}, {1.0F, 2.0F, 1.0F}};
+    b.local_rest = {rotations[k], {f, 1.0F, 2.0F}, {1.0F, 1.0F, 1.0F}};
+    b.inverse_bind = {1.0F, 0.25F * f, 0.0F, -f, 0.0F, 2.0F, 0.0F, -3.0F, 0.0F, 0.0F, 1.0F, -4.0F};
     s.bones.push_back(b);
   }
   // Point 0 absent, point 1 carried by two bones.
@@ -406,17 +409,15 @@ void skeleton_round_trip() {
   require(failure.ok() && !payload.empty(), "the skeleton encodes");
   a::SkeletonAssetView view;
   require(a::decode_skeleton_asset(payload, view).error == a::SkeletonAssetError::None, "decodes");
-  require(view.bind_block() == a::BindBlock::B && view.bone_count() == 3U, "bind B, three bones");
+  require(view.bone_count() == 3U, "three bones");
   for (std::uint32_t k = 0; k < 3; ++k) {
     const a::BoneRecord b = view.bone(k);
     const cc::BoneData& src = s.bones[k];
-    require(view.name(k) == src.name && b.id == src.id && b.parent == src.parent &&
-                b.field_12 == src.field_12 && b.field_20 == src.field_20,
-            k, "bone fields");
-    require(b.a.rotation == src.a.rotation && b.a.translation == src.a.translation &&
-                b.a.scale == src.a.scale && b.b.rotation == src.b.rotation &&
-                b.b.translation == src.b.translation && b.b.scale == src.b.scale,
-            k, "both transform blocks as given");
+    require(view.name(k) == src.name && b.parent == src.parent, k, "bone fields");
+    require(b.local_rest.rotation == src.local_rest.rotation &&
+                b.local_rest.translation == src.local_rest.translation &&
+                b.local_rest.scale == src.local_rest.scale && b.inverse_bind == src.inverse_bind,
+            k, "local rest and inverse bind as given");
   }
   require(view.rig_id() == s.rig_id && view.control_point_count() == 2U &&
               view.control_point(0).present == 0U,
@@ -508,7 +509,8 @@ void clip_round_trip() {
   a::ClipAssetView view;
   require(a::decode_clip_asset(payload, view).error == a::ClipAssetError::None, "decodes");
   const a::ClipPayloadHeader& h = view.header();
-  require(h.bone_count == 3U && h.end == 30.0F && h.rate == 60.0F && view.loops() &&
+  require(h.bone_count == 3U && h.end == 30.0F && h.rate == 60.0F && view.has_loop() &&
+              view.loops() &&
               h.interpolation == static_cast<std::uint32_t>(a::ClipInterpolation::Linear) &&
               (h.flags & a::kClipHasBlendIn) != 0U && h.blend_in_seconds == 0.25F &&
               (h.flags & a::kClipHasBlendOut) != 0U && h.blend_out_seconds == 0.5F &&
@@ -534,6 +536,26 @@ void clip_round_trip() {
   }
   cc::EncodeFailure again;
   require(cc::encode_clip_asset(clip_data(), again) == payload, "equal data, equal bytes");
+
+  // The loop as known true (above), known false and not known; and the
+  // decoder's rule 2: kClipLoops without kClipLoopKnown is FieldInvalid.
+  for (const std::optional<bool> loops : {std::optional<bool>{false}, std::optional<bool>{}}) {
+    cc::ClipAssetData variant = clip_data();
+    variant.loops = loops;
+    cc::EncodeFailure encoded;
+    const Bytes bytes = cc::encode_clip_asset(variant, encoded);
+    a::ClipAssetView decoded;
+    require(encoded.ok() && a::decode_clip_asset(bytes, decoded).error == a::ClipAssetError::None &&
+                decoded.has_loop() == loops.has_value() && !decoded.loops(),
+            "a clip that does not loop, and one whose loop is not known");
+  }
+  Bytes unknown_but_loops = payload;
+  a::ClipPayloadHeader patched = view.header();
+  patched.flags &= ~a::kClipLoopKnown;
+  std::memcpy(unknown_but_loops.data(), &patched, sizeof(patched));
+  a::ClipAssetView refused;
+  require(a::decode_clip_asset(unknown_but_loops, refused).error == a::ClipAssetError::FieldInvalid,
+          "kClipLoops without kClipLoopKnown is FieldInvalid");
 }
 
 void clip_set_round_trip() {
@@ -565,8 +587,8 @@ void clip_set_round_trip() {
 }
 
 // Base, override and additive layers with one mask of a Bone and a Branch
-// entry; one chain of three nodes (a root, a bone and a mid node), a link,
-// a capsule and a root; one aim of two turned bones.
+// entry; one root; one aim of two turned bones; a face slot on the face
+// layer and an empty one; pitch limits.
 cc::RigData rig_data() {
   cc::RigData r;
   r.layers = {{"base", a::LayerKind::Base, a::kNoMask},
@@ -574,32 +596,11 @@ cc::RigData rig_data() {
               {"face", a::LayerKind::Additive, a::kNoMask}};
   r.groups = {"empty", "arms"};
   r.masks = {{{a::MaskEntryKind::Branch, "Spine", 2.0F}, {a::MaskEntryKind::Bone, "Head", 0.5F}}};
-  a::RigChainRecord chain{};
-  chain.node_count = 3;
-  chain.link_count = 1;
-  chain.collider_count = 1;
-  chain.root_count = 1;
-  chain.step_seconds = 1.0F / 30.0F;
-  chain.max_steps = 4;
-  chain.gravity = {0.0F, -9.8F, 0.0F};
-  chain.cone_radians = 0.5F;
-  chain.damping = 0.1F;
-  chain.stiffness_per_length = 2.0F;
-  chain.wind_per_length = 0.0625F;
-  chain.link_per_length = 1.5F;
-  chain.gust_scale = 2.0F;
-  r.chains = {chain};
-  r.nodes = {{a::kNoRigIndex, a::NodePlace::Root, 0, 0, {}, 1},
-             {0, a::NodePlace::Bone, 0, 0, "Hair", 1},
-             {0, a::NodePlace::Mid, 0, 1, {}, 0}};
-  r.links = {{0, 2}};
-  a::RigColliderRecord capsule{};
-  capsule.axis = {0.0F, 1.0F, 0.0F};
-  capsule.half_length = 0.25F;
-  capsule.radius = 0.1F;
-  r.colliders = {{"Spine", capsule}};
   r.roots = {{6}};
   r.aims = {{"look", "Head", {0.0F, 0.0F, 1.0F}, 0.25F, 0.0F, {{"Spine", 0.4F}, {"Neck", 0.6F}}}};
+  r.face_slots = {{"blink", 2}, {}};
+  r.pitch_limits_degrees = std::array<float, 4>{65.0F, -90.0F, 90.0F, -45.0F};
+  r.pitch_no_clamp_degrees = 89.9F;
   return r;
 }
 
@@ -610,7 +611,7 @@ void rig_round_trip() {
   require(failure.ok() && !payload.empty(), "the rig encodes");
   a::RigAssetView view;
   require(a::decode_rig_asset(payload, view).error == a::RigAssetError::None, "decodes");
-  require(view.layer_count() == 3U && view.mask_count() == 1U && view.chain_count() == 1U &&
+  require(view.layer_count() == 3U && view.mask_count() == 1U && view.header().root_count == 1U &&
               view.aim_count() == 1U,
           "the counts");
   for (std::uint32_t l = 0; l < 3U; ++l) {
@@ -631,27 +632,37 @@ void rig_round_trip() {
                 entry.value == r.masks[0][e].value,
             e, "mask entry bone, kind and value");
   }
-  require(same_record(view.chain(0), r.chains[0]) && same_record(view.link(0), r.links[0]) &&
-              same_record(view.root(0), r.roots[0]),
-          "chain, link and root records as given");
-  for (std::uint32_t n = 0; n < 3U; ++n) {
-    const a::RigNodeRecord node = view.node(n);
-    const cc::RigNodeData& src = r.nodes[n];
-    require(node.parent == src.parent && node.place == static_cast<std::uint32_t>(src.place) &&
-                node.a == src.a && node.b == src.b && view.text(node.bone) == src.bone &&
-                node.collider_mask == src.collider_mask,
-            n, "node parent, place, references, bone and mask");
-  }
-  const a::RigColliderRecord collider = view.collider(0);
-  require(view.text(collider.bone) == "Spine" && collider.axis == r.colliders[0].record.axis &&
-              collider.radius == 0.1F,
-          "the collider and its bone");
+  require(same_record(view.root(0), r.roots[0]), "the root record as given");
   const a::RigAimRecord aim = view.aim(0);
   require(view.text(aim.name) == "look" && view.text(aim.end_bone) == "Head" &&
               aim.turn_count == 2U && aim.blend_seconds == 0.25F &&
               view.text(view.aim_turn(aim.first_turn + 1U).bone) == "Neck" &&
               view.aim_turn(aim.first_turn + 1U).share == 0.6F,
           "the aim, its end bone and its turns");
+  // (rig_asset.hpp, 7, 8; bound_rig.hpp, 5, 9e): binding carries slots and limits; each decoder
+  // refuses a slot on layer 1 (not Additive) and flag bit 2 (header byte 72), one row each.
+  cc::RigData fixture_rig = bw::testing::player::detail::rig();
+  fixture_rig.face_slots = r.face_slots, fixture_rig.pitch_limits_degrees = r.pitch_limits_degrees;
+  a::BoundRig bound;
+  const a::BoundRigView bv = bw::testing::player::detail::bound(
+      fixture_rig, bw::testing::player::fixture().skeleton, bound);
+  require(bv.face_slot(0).layer == 2U &&
+              bv.pitch_limits().value_or(a::PitchLimits{}).degrees[1] == -90.0F,
+          "bound");
+  for (const auto& [bytes, at, rig, bound_error] :
+       std::array<std::tuple<Bytes, std::size_t, a::RigAssetError, a::BoundRigError>, 4>{
+           {{payload, view.header().face_slots_offset + 8, a::RigAssetError::FaceSlotInvalid, {}},
+            {payload, 72, a::RigAssetError::FlagsInvalid, {}},
+            {bound.bytes, bv.header().face_slots_offset + 8, {}, a::BoundRigError::FaceSlotInvalid},
+            {bound.bytes, 72, {}, a::BoundRigError::FlagsInvalid}}}) {
+    Bytes mutated = bytes;
+    mutated.at(at) = std::byte{at == 72 ? std::uint8_t{3} : std::uint8_t{1}};
+    a::BoundRigView bound_view;
+    require(rig != a::RigAssetError::None
+                ? a::decode_rig_asset(mutated, view).error == rig
+                : a::decode_bound_rig(mutated, bound_view).error == bound_error,
+            at, "FaceSlotInvalid and FlagsInvalid, each decoder");
+  }
 }
 
 // (asset_data.hpp, encode_mesh_asset, encode_morph_targets,
@@ -661,10 +672,8 @@ void rig_round_trip() {
 // table; each layout header's decode_*; encode_clip_asset,
 // encode_clip_set_asset, encode_rig_asset and clip_asset.hpp,
 // clip_set_asset.hpp and rig_asset.hpp: the round trip, and the refusal of
-// what a sampler's or a chain step's reads rest on: keys out of the key
-// block, key times out of order, a track on a bone past the skeleton, a
-// node parent that does not precede it and a chain range that leaves its
-// table)
+// what a sampler's reads rest on: keys out of the key block, key times out
+// of order, a track on a bone past the skeleton)
 void round_trips() {
   mesh_round_trip();
   morph_round_trip();
@@ -714,7 +723,7 @@ void round_trips() {
     refusals.push_back(x);
   }
   {
-    cc::MorphTargetsData set{0, 4, {{"smile", counting(64, 1)}, {"blink", counting(56, 1)}}};
+    cc::MorphTargetsData set{0, 4, {{"smile", counting(96, 1)}, {"blink", counting(88, 1)}}};
     Refusal x{"morph delta bytes",
               {},
               {},
@@ -807,42 +816,6 @@ void round_trips() {
               1,
               0};
     x.bytes = cc::encode_clip_asset(c, x.failure);
-    refusals.push_back(x);
-  }
-  {
-    cc::RigData r = rig_data();
-    r.nodes[1].parent = 1;
-    Refusal x{"rig node parent not before it",
-              {},
-              {},
-              static_cast<std::uint32_t>(a::RigAssetError::NodeParentInvalid),
-              1,
-              0};
-    x.bytes = cc::encode_rig_asset(r, x.failure);
-    refusals.push_back(x);
-  }
-  {
-    cc::RigData r = rig_data();
-    r.chains[0].node_count = 4;
-    Refusal x{"rig chain node range past the table",
-              {},
-              {},
-              static_cast<std::uint32_t>(a::RigAssetError::ChainInvalid),
-              0,
-              0};
-    x.bytes = cc::encode_rig_asset(r, x.failure);
-    refusals.push_back(x);
-  }
-  {
-    cc::RigData r = rig_data();
-    r.chains[0].gust_scale = 0.0F;
-    Refusal x{"rig chain gust_scale 0",
-              {},
-              {},
-              static_cast<std::uint32_t>(a::RigAssetError::ChainInvalid),
-              0,
-              0};
-    x.bytes = cc::encode_rig_asset(r, x.failure);
     refusals.push_back(x);
   }
   {

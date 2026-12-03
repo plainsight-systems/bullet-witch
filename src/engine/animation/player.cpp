@@ -29,8 +29,8 @@
 // the output-so-far rule and the shortened blend, the three starts, rate,
 // coordinate and stop requests, the blend-out stop and hold, weight
 // tracks through fades and the stack, groups and the stops they make,
-// play ids and play events, root motion and events, the aims and the
-// chains, the evaluation and the publication.
+// play ids and play events, root motion and events, the aims, the
+// evaluation and the publication.
 //
 // Play events. A request changes only the requested copy of the layers, so
 // the BlendingOut events it raises (a replaced or stopped play) and the
@@ -50,15 +50,11 @@
 // begin: a play whose fades end in the advance in which its own blend-out
 // begins raises BlendedIn, then BlendingOut.
 //
-// Aims and chains. An aim keeps the last point it was given after set_aim
-// takes it away, so its weight fades out toward that point; set_aim takes
-// effect at once, and the next advance moves the weight. A world point is
-// brought into model space by the inverse of the evaluation's character
-// transform, which player.hpp requires to be rigid. Chains step by the
-// step of the last advance, and the model-space and skinning transforms
-// they read are taken again before each chain, after the aims and the
-// chains before it. A gust's direction is kept as given; the wind
-// normalizes it (controls.hpp, contract 5).
+// Aims. An aim keeps the last point it was given after set_aim takes it
+// away, so its weight fades out toward that point; set_aim takes effect at
+// once, and the next advance moves the weight. A world point is brought
+// into model space by the inverse of the evaluation's character transform,
+// which player.hpp requires to be rigid.
 //
 // Times. A clip source's time is in its clip's frames: a request's seconds
 // are times its clip's rate, and advance moves it by step * its rate * the
@@ -147,6 +143,11 @@ struct Live {
   bool raised_in{};
   bool raised_out{};
   bool raised_ended{};
+  // A source leaving on its own (layers.hpp, contract 2): its weight moves
+  // from leave_from to 0 over leave_seconds.
+  float leave_from{};
+  float leave_seconds{};
+  float leave_elapsed{};
 };
 
 // A move of a layer's weight from `from` to `to` over `seconds` on `curve`.
@@ -170,6 +171,9 @@ struct LayerState {
   // lands on it or it empties.
   bool blending_out{};
   LocalTransform root{identity_transform()};
+  // The sources a play with an outgoing blend time replaced, each leaving
+  // on its own (layers.hpp, contract 2), oldest first.
+  std::vector<Live> leaving{};
 };
 
 bool finite(float value) noexcept { return std::isfinite(value); }
@@ -180,6 +184,7 @@ void copy_layer(LayerState& to, const LayerState& from) {
   to.fade = from.fade;
   to.blending_out = from.blending_out;
   to.root = from.root;
+  to.leaving.assign(from.leaving.begin(), from.leaving.end());
 }
 
 // Each source's share of the layer's output, from the fade weights: the
@@ -248,6 +253,9 @@ struct Player::State {
   // and as the requests since have made them, which the next advance takes.
   std::vector<LayerState> layers{};
   std::vector<LayerState> requested{};
+  // Contract 10: per bone, 1 when apply_secondary gave it or one above it a
+  // new model transform; 2 when it was named.
+  std::vector<std::uint8_t> moved{};
   // Per layer: the mask's weight per bone for an override layer, else
   // empty.
   std::vector<std::vector<float>> masks{};
@@ -296,11 +304,8 @@ struct Player::State {
     float weight{};
   };
   std::vector<AimState> aims{};
-  // Per chain its state; the root frames of the chain being evaluated,
-  // sized for the chain with the most roots; the last advance's step.
-  std::vector<ChainState> chains{};
-  std::vector<ChainFrame> root_frames{};
-  float last_step{};
+  // Contract 9: per face slot, its clip source.
+  std::vector<std::optional<SourceId>> face_sources{};
   // Per layer, the last advance's report (layers.hpp, contract 5), and
   // whether that advance recorded it as the layer emptied.
   std::vector<LayerReport> reports{};
@@ -329,6 +334,8 @@ struct Player::State {
                           std::span<LocalTransform> out, std::span<float> values);
   void evaluate_layer(const LayerState& layer, bool additive);
   void note_carried(const LayerState& layer);
+  void note_carried(const Live& live);
+  void advance_leaving(LayerState& layer, float step);
   void reserve_for(std::uint32_t layer);
   void reserve_events();
   // Whether layer l is an override layer whose mask gives the root bone
@@ -474,15 +481,8 @@ PlayerFailure create_player(const Skeleton& skeleton, const BoundRigView& rig, P
   state.clip_pose = skeleton.rest;
   state.model.assign(bones * kTransformFloats, 0.0F);
   state.skinning.assign(bones * kTransformFloats, 0.0F);
+  state.moved.assign(bones, std::uint8_t{0});
   state.aims.resize(rig.aim_count());
-  state.chains.resize(rig.chain_count());
-  std::size_t most_roots = 0;
-  for (std::uint32_t c = 0; c < rig.chain_count(); ++c) {
-    const BoundChainRecord chain = rig.chain(c);
-    state.chains[c].nodes.resize(chain.node_count);
-    most_roots = std::max<std::size_t>(most_roots, chain.root_count);
-  }
-  state.root_frames.resize(most_roots);
   state.reports.resize(rig.layer_count());
   state.recorded.resize(rig.layer_count());
   out = std::move(built);
@@ -559,8 +559,14 @@ PlayerError Player::add_set(const ClipSetAssetView& set, std::span<const SourceI
 // events for two cycles of every live source.
 void Player::State::reserve_for(std::uint32_t layer) {
   layers[layer].sources.reserve(requested[layer].sources.capacity());
+  layers[layer].leaving.reserve(requested[layer].leaving.capacity());
   std::size_t events_room = 0;
   for (const LayerState& l : requested) {
+    for (const Live& live : l.leaving) {
+      const std::size_t count =
+          entry(live.source).kind == SourceKind::Clip ? entry(live.source).clip->event_count() : 0U;
+      events_room += 2U * count;
+    }
     for (const Live& live : l.sources) {
       std::size_t most = 0;
       const SourceEntry& e = entry(live.source);
@@ -584,7 +590,7 @@ void Player::State::reserve_for(std::uint32_t layer) {
 void Player::State::reserve_events() {
   std::size_t lives = 0;
   for (const LayerState& l : requested) {
-    lives += l.sources.size();
+    lives += l.sources.size() + l.leaving.size();
   }
   const std::size_t queued = pending_out.size() + pending_ended.size();
   play_events.reserve(queued + (3U * lives));
@@ -662,6 +668,13 @@ PlayResult Player::request(const PlayRequest& play) {
       play.blend_out_seconds < 0.0F) {
     return {RequestError::ValueInvalid, {}};
   }
+  // Layers.hpp, contract 2: an outgoing blend time is read on an Additive
+  // layer only.
+  const float outgoing = play.outgoing_blend_seconds.value_or(0.0F);
+  if (play.outgoing_blend_seconds.has_value() &&
+      (!finite(outgoing) || outgoing < 0.0F || kind != LayerKind::Additive)) {
+    return {RequestError::ValueInvalid, {}};
+  }
   LayerState& layer = state.requested[play.layer];
   Live live{};
   live.source = play.source.index;
@@ -706,6 +719,25 @@ PlayResult Player::request(const PlayRequest& play) {
   live.play = PlayId{state.accepted};
   // Contract 3f: the play this one replaces on its layer is interrupted.
   state.interrupt(layer);
+  if (play.outgoing_blend_seconds.has_value() && !layer.sources.empty()) {
+    // Layers.hpp, contract 2: what the play replaces leaves on its own, from
+    // its share of the layer's output.
+    set_effective(layer.sources);
+    for (Live& left : layer.sources) {
+      left.leave_from = left.effective * layer.weight;
+      left.leave_seconds = outgoing;
+      left.leave_elapsed = 0.0F;
+      if (left.leave_from <= kWeightThreshold || outgoing <= 0.0F) {
+        if (!left.raised_ended) {
+          left.raised_ended = true;
+          state.pending_ended.push_back({left.play, PlayEventKind::Ended, left.interrupted});
+        }
+        continue;
+      }
+      layer.leaving.push_back(left);
+    }
+    layer.sources.clear();
+  }
   if (layer.sources.empty()) {
     // Contract 3a: taken whole; above the base the layer's weight fades it
     // in.
@@ -849,28 +881,6 @@ RequestError Player::set_aim(std::uint32_t aim, const std::optional<AimPoint>& p
   return RequestError::None;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-RequestError Player::gust(std::uint32_t chain, std::span<const float, 3> direction, float strength,
-                          float seconds) {
-  if (chain >= state_->rig.chain_count()) {
-    return RequestError::ControlUnknown;
-  }
-  const bool zero = direction[0] == 0.0F && direction[1] == 0.0F && direction[2] == 0.0F;
-  if (!finite(direction[0]) || !finite(direction[1]) || !finite(direction[2]) || zero ||
-      !finite(strength) || !finite(seconds) || strength <= 0.0F || seconds <= 0.0F) {
-    return RequestError::ValueInvalid;
-  }
-  state_->chains[chain].gust =
-      ChainGust{{direction[0], direction[1], direction[2]}, strength, seconds, seconds};
-  return RequestError::None;
-}
-
-void Player::restart_chains() noexcept {
-  for (ChainState& chain : state_->chains) {
-    chain.restart = true;
-  }
-}
-
 namespace {
 
 // One stretch of a source's time within one cycle: from `from` to `to` in
@@ -999,7 +1009,28 @@ void Player::State::move_source(Live& live, float step, bool collect) {
 // Engine/Source/Runtime/Engine/Private/Animation/AnimNode_StateMachine.cpp:56-76, 603-612, 994-1052
 // Source: Unreal Engine, f45729c0b6f0,
 // Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:76-79, 2619-2637
+// Layers.hpp, contract 2: each source leaving on its own moves its weight
+// toward 0 on its own clock and plays on at its own rate; at 0 it leaves.
+void Player::State::advance_leaving(LayerState& layer, float step) {
+  std::size_t kept = 0;
+  for (Live& live : layer.leaving) {
+    live.finished_now = false;
+    live.leave_elapsed += step;
+    const float t = live.leave_elapsed / live.leave_seconds;
+    if (t >= 1.0F) {
+      raise_ended(live);
+      continue;
+    }
+    live.weight = live.leave_from * (1.0F - t);
+    live.effective = live.weight;
+    move_source(live, step, live.weight > kWeightThreshold);
+    layer.leaving[kept++] = live;
+  }
+  layer.leaving.resize(kept);
+}
+
 void Player::State::advance_layer(std::uint32_t index, LayerState& layer, float step) {
+  advance_leaving(layer, step);
   for (Live& live : layer.sources) {
     live.finished_now = false;
   }
@@ -1211,7 +1242,88 @@ void Player::advance(float step) {
     aim.weight =
         advance_aim_weight(aim.weight, aim.has_point, step, state.rig.aim(a).blend_seconds);
   }
-  state.last_step = step;
+  dispatch_face_events();
+}
+
+// Contract 9. set_face_sources checked every slot's layer and source, so
+// the requests made here are accepted.
+// Source: recovered face controller,
+// research/recovered-b8ec8c2/src/game/actors/animation/facial_animation.cpp:56-101
+void Player::dispatch_face_events() {
+  State& state = *state_;
+  constexpr std::uint32_t kExpressionScale = 10000000U;
+  constexpr std::uint32_t kDurationScale = 10000U;
+  // The events are copied: a request below may grow the event storage.
+  std::vector<std::uint32_t> values;
+  for (const PublishedEvent& event : state.events) {
+    if (event.kind == ClipEventKind::Fac && event.word_count != 0U) {
+      values.push_back(event.words[0]);
+    }
+  }
+  for (const std::uint32_t value : values) {
+    const std::uint32_t expression = (value / kExpressionScale) - 1U;
+    const std::uint32_t weight = (value % kExpressionScale) / kDurationScale;
+    const std::uint32_t duration = value % kDurationScale;
+    if (expression >= state.face_sources.size() || duration == 0U) {
+      continue;
+    }
+    const std::optional<SourceId> slot_source = state.face_sources[expression];
+    if (!slot_source) {
+      continue;
+    }
+    const SourceId source = slot_source.value_or(SourceId{});
+    const std::uint32_t layer = state.rig.face_slot(expression).layer;
+    const float frames = static_cast<float>(duration);
+    // The retirement's d frames are the retiring expression's: d over its
+    // own clip's rate. A layer with no clip to retire takes the slot clip's.
+    float retiring_rate = state.entry(source.index).clip->header().rate;
+    if (const LayerState& current = state.requested[layer]; !current.sources.empty()) {
+      const SourceEntry& retiring = state.entry(current.sources.back().source);
+      if (retiring.kind == SourceKind::Clip) {
+        retiring_rate = retiring.clip->header().rate;
+      }
+    }
+    const float seconds = frames / retiring_rate;
+    // The retiring expression plays on at rate 1; on an empty layer there is
+    // none, and the request is refused and changes nothing.
+    static_cast<void>(request(RateRequest{layer, 1.0F}));
+    if (weight == 0U) {
+      static_cast<void>(request(StopRequest{layer, seconds, FadeCurve::Linear}));
+      continue;
+    }
+    PlayRequest play{};
+    play.layer = layer;
+    play.source = source;
+    play.start = Start{StartKind::Time, 0.0F};
+    play.looping = false;
+    play.blend_seconds = 0.0F;
+    play.curve = FadeCurve::Linear;
+    play.rate = 1.0F / frames;
+    play.hold = true;
+    play.outgoing_blend_seconds = seconds;
+    static_cast<void>(request(play));
+  }
+}
+
+PlayerError Player::set_face_sources(std::span<const std::optional<SourceId>> by_slot) {
+  State& state = *state_;
+  if (by_slot.size() != state.rig.face_slot_count()) {
+    return PlayerError::FaceSourcesInvalid;
+  }
+  for (std::uint32_t s = 0; s < by_slot.size(); ++s) {
+    const BoundFaceSlotRecord slot = state.rig.face_slot(s);
+    const std::optional<SourceId> given = by_slot[s];
+    if (!given) {
+      continue;
+    }
+    const std::uint32_t index = given.value_or(SourceId{}).index;
+    if (slot.layer == kNoFaceLayer || slot.layer >= state.layers.size() ||
+        index >= state.sources.size() || state.sources[index].kind != SourceKind::Clip) {
+      return PlayerError::FaceSourcesInvalid;
+    }
+  }
+  state.face_sources.assign(by_slot.begin(), by_slot.end());
+  return PlayerError::None;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -1275,20 +1387,22 @@ void Player::State::evaluate_layer(const LayerState& layer, bool additive) {
   }
 }
 
-// The names a layer's live sources carry, appended in first-carried order.
-void Player::State::note_carried(const LayerState& layer) {
-  const auto carry = [this](std::uint32_t source) {
-    for (const std::uint32_t name : entry(source).track_names) {
+// The names a live source carries, appended in first-carried order.
+void Player::State::note_carried(const Live& live) {
+  for (std::uint32_t k = 0; k < live.clips.count; ++k) {
+    for (const std::uint32_t name : entry(live.clips.clips[k]).track_names) {
       if (carried[name] == 0U) {
         carried[name] = 1U;
         carried_order.push_back(name);
       }
     }
-  };
+  }
+}
+
+// The names a layer's live sources carry, appended in first-carried order.
+void Player::State::note_carried(const LayerState& layer) {
   for (const Live& live : layer.sources) {
-    for (std::uint32_t k = 0; k < live.clips.count; ++k) {
-      carry(live.clips.clips[k]);
-    }
+    note_carried(live);
   }
 }
 
@@ -1317,6 +1431,16 @@ void Player::evaluate(std::span<const float, kTransformFloats> character_to_worl
   }
   for (std::uint32_t l = 1; l < state.layers.size(); ++l) {
     const LayerState& layer = state.layers[l];
+    // Layers.hpp, contract 2: a source leaving on its own is added at its own
+    // weight, whatever the layer's.
+    for (const Live& live : layer.leaving) {
+      state.sample_source(live, true, state.source_pose, state.source_values);
+      apply_additive(state.source_pose, live.weight, state.pose);
+      for (std::size_t n = 0; n < state.stack_values.size(); ++n) {
+        state.stack_values[n] += state.source_values[n] * live.weight;
+      }
+      state.note_carried(live);
+    }
     if (layer.sources.empty() || layer.weight <= kWeightThreshold) {
       continue;
     }
@@ -1343,7 +1467,7 @@ void Player::evaluate(std::span<const float, kTransformFloats> character_to_worl
     state.track_names.push_back(state.names[name]);
     state.track_values.push_back(state.stack_values[name]);
   }
-  // Contract 5d: the aims, then the chains.
+  // Contract 5d: the aims.
   // Contract 5's precondition: the character's transform is rigid, so it
   // has an inverse.
   math::Rows to_model{};
@@ -1359,19 +1483,6 @@ void Player::evaluate(std::span<const float, kTransformFloats> character_to_worl
       point = math::transform_point(to_model, point);
     }
     apply_aim(skeleton, state.rig, a, point, aim.weight, state.pose);
-  }
-  for (std::uint32_t c = 0; c < state.chains.size(); ++c) {
-    local_to_model(skeleton, state.pose, state.model);
-    skinning_transforms(skeleton, state.model, state.skinning);
-    const BoundChainRecord chain = state.rig.chain(c);
-    for (std::uint32_t r = 0; r < chain.root_count; ++r) {
-      state.root_frames[r] =
-          root_frame(state.rig, chain.first_root + r, state.skinning, character_to_world);
-    }
-    const ChainInputs inputs{std::span<const ChainFrame>(state.root_frames).first(chain.root_count),
-                             state.model, character_to_world};
-    evaluate_chain(state.rig, c, inputs, state.last_step, state.chains[c]);
-    write_chain_pose(skeleton, state.rig, c, inputs, state.chains[c], state.pose);
   }
   // Contract 5e.
   local_to_model(skeleton, state.pose, state.model);
@@ -1419,8 +1530,64 @@ LayerReport Player::State::report_of(std::uint32_t layer) const noexcept {
   return report;
 }
 
+// Contract 10: the named bones' model transforms, their descendants'
+// recomposed from the evaluated local pose, parents first, then the
+// palette again.
+void Player::apply_secondary(std::span<const std::uint32_t> bones, std::span<const float> model) {
+  State& state = *state_;
+  const Skeleton& skeleton = *state.skeleton;
+  std::fill(state.moved.begin(), state.moved.end(), std::uint8_t{0});
+  for (std::size_t k = 0; k < bones.size(); ++k) {
+    std::copy_n(model.begin() + static_cast<std::ptrdiff_t>(k * kTransformFloats), kTransformFloats,
+                state.model.begin() +
+                    (static_cast<std::ptrdiff_t>(bones[k]) * std::ptrdiff_t{kTransformFloats}));
+    state.moved[bones[k]] = 2U;
+  }
+  for (std::size_t b = 0; b < skeleton.parents.size(); ++b) {
+    const std::int32_t parent = skeleton.parents[b];
+    if (state.moved[b] == 2U || parent == kNoParent ||
+        state.moved[static_cast<std::size_t>(parent)] == 0U) {
+      continue;
+    }
+    const LocalTransform& local = state.pose[b];
+    const math::Rows rows = math::compose(
+        std::span<const float, kTransformFloats>(
+            state.model.data() + (static_cast<std::size_t>(parent) * kTransformFloats),
+            kTransformFloats),
+        math::rows_of(local.rotation, local.translation, local.scale));
+    std::copy(rows.begin(), rows.end(),
+              state.model.begin() + static_cast<std::ptrdiff_t>(b * kTransformFloats));
+    state.moved[b] = 1U;
+  }
+  skinning_transforms(skeleton, state.model, state.skinning);
+  state.pose_changed = true;
+}
+
 LayerReport Player::layer_report(std::uint32_t layer) const noexcept {
   return state_->reports[layer];
+}
+
+std::uint32_t Player::live_source_count(std::uint32_t layer) const noexcept {
+  const LayerState& l = state_->layers[layer];
+  return static_cast<std::uint32_t>(l.sources.size() + l.leaving.size());
+}
+
+// Layers.hpp, contract 8: the layer's sources, then those leaving on their
+// own; a source's share within the layer as set_effective made it.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+LiveSource Player::live_source(std::uint32_t layer, std::uint32_t k) const noexcept {
+  const State& state = *state_;
+  const LayerState& l = state.layers[layer];
+  const bool leaving = k >= l.sources.size();
+  const Live& live = leaving ? l.leaving[k - l.sources.size()] : l.sources[k];
+  LiveSource out{};
+  out.source = SourceId{live.source};
+  out.play = live.play;
+  out.seconds = state.phase_of(live) * state.seconds_of(live);
+  const float layer_weight = layer == 0U ? 1.0F : l.weight;
+  out.weight = leaving ? live.weight : live.effective * layer_weight;
+  out.leaving = leaving;
+  return out;
 }
 
 LocalTransform Player::root_motion() const noexcept { return state_->root_motion; }

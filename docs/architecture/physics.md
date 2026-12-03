@@ -129,7 +129,7 @@ flowchart LR
     solver when simulation next starts.
 16. A step runs in this order. When simulation starts, every change game
     code made since the last step is pushed, the targets of skeletons'
-    bodies included. During simulation the solver steps on tasks. When
+    bodies included. During simulation the solver steps, on the calling thread. When
     simulation ends, breaking objects are evaluated, then the change list
     is gathered and handed to the world on the game thread.
 17. The step simulation takes is the world's dilated step held to a
@@ -170,6 +170,112 @@ flowchart LR
     to simulate, and back.
 24. Each body has a weight from animation to physics. The change list
     gives a body's transform by bone together with its weight.
+
+### Secondary motion
+
+A costume's skirt, hair and accessories move as a rig of rigid bodies in
+the scene, driven by the character's animated skeleton.
+
+| Part | What it is |
+|---|---|
+| Root | a kinematic body of no shape standing on a control point of the model |
+| Dynamic body | jointed to the body before it, its two swings each held within its own limit (a pyramid, each swing angle measured after the twist is taken off), twist and position locked, a swing motor toward its rest frame; its fitted capsule gives its mass, centre of mass and inertia, a small sphere at its link point its contact |
+| Collider | a kinematic capsule on an animated bone of the character, its radius shrunk from the source's so every enabled contact sphere stands clear of it at bind |
+| Attachment | a mass-normalised distance spring between two body origins |
+| Floor | a level kinematic box under the character wherever she stands, at its height plus the rig's floor offset; it rises and falls with that height and never slides |
+
+- The rig's data is the secondary payload: solver-neutral bodies in node
+  order, joint frames, colliders, attachments, pairs that do not collide,
+  and normalised responses. The scene builds the solver's objects from it.
+- One rig a character instance; two instances of one asset share only the
+  asset. Rig bodies are never met by a query.
+- The world composes each rig from the character's player, its bridge and
+  the scene; the renderer owns no part of it and draws the palette the
+  player publishes. The game and the dev viewer compose it the same
+  way; the viewer holds a physics scene of its own.
+- Rig bodies never collide with the scene's static bodies: a stage's
+  collision is not a rig contact. Contacts between rig bodies, including
+  those of different rigs, are not filtered out by this rule.
+- Each tick with a step: animation evaluates; the bridge states the roots'
+  and colliders' places, each dynamic body's rest frame (its parent's
+  place times its bind relation), its pushes (space, external force, wind)
+  and its simulation space's last and present places; the scene carries
+  the rig with its space, steps once for the world, and after the solve projects
+  every joint's endpoint; the bridge turns the output bodies back into
+  bones, and the player's one palette is made from them.
+- A spawn, a teleport and a costume replacement put every body at rest at
+  the evaluated pose, impulses and contacts cleared.
+- A rig simulates in a space, by default its character's (or the world's,
+  or a base bone's). Before each step the scene carries the rig's roots,
+  dynamic bodies and colliders rigidly with the space's move and turns the
+  bodies' velocities with it, so moving the space adds no velocity and
+  damping acts on the motion relative to the space; the floor stands in
+  the character's frame and is not carried.
+- The space push brings back a part of the character's motion: its
+  velocity and its acceleration, each turned into the space's axes and
+  scaled there per axis, opposed, their sum clamped per axis; the asset
+  holds the scales and the clamp. It is a sustained relative-motion
+  drive: a character at constant speed v keeps feeling -V v, so restoring
+  joints settle to a steady lag, and it does not end when the
+  acceleration does. A zero move gives no push. A reset starts the
+  velocity over at 0 and its tick is not simulated, so the first drive
+  after it feels the whole velocity as acceleration, clamped.
+- The asset's velocity and acceleration scales are a continuous mean
+  approximation of the game's carry, made by the converter; they leave
+  out the carry's varying scale, each chain's own head motion, its world
+  axes when the character tilts, its first-update bypass and its
+  correction feedback. The wind is a separate driver.
+  An external force, uniform in the world, is a push over each body's
+  mass. Pushes act at a body's centre of mass.
+- A dynamic body may carry an applied acceleration in its own frame, from
+  the asset. Each step the scene turns it by the body's rotation as the
+  drive finds it and adds the body's mass times it to the body's one force
+  with the drive's pushes. A root carries none, and an animated root
+  reaches its bodies only through their joints: it moves to its place over
+  the step with the velocities that take it there.
+- The wind is a force on each dynamic body the asset marks for it: the
+  scene's wind at the body's position, its direction times its speed,
+  times a unit scale, the body's wind scale and an adaption drawn each
+  step from a hash of the asset's seed, the body and the step count. The
+  same run gives the same adaptions. Each joint's motor holds the animated
+  rest frame alone.
+- After each step's solve, every joint's endpoint is projected, parent
+  before child through the joint tree, each joint measured from the poses
+  the solve left: the child alone moves, first by any axis error over
+  5 cm, then along the parent frame's three axes in turn through its own
+  mass and the sphere of its largest inertia, then by the remaining
+  translation. Parents, velocities and every other constraint are left as
+  the solve left them, so joints stay closed to the arithmetic's rounding.
+  The step after a spawn, teleport or reset is projected like any other.
+- Every rig constraint has its own iteration budget; the joints nearer a
+  root solve after those below them, and every joint after the soft
+  attachments. Each joint is solved with its own mass properties: a parent
+  much lighter than its child is made heavier, and each end's inertia more
+  even, for that joint alone; bodies, contacts and forces keep the bodies'
+  own.
+- In-asset collision is a full table in the asset: a dynamic body's contact
+  sphere meets only the character colliders its contact mask names; every
+  other pair in the rig does not collide. Contact spheres are cast along
+  their motion each step.
+- Damping is a continuous decay rate; the coefficient for a step is
+  (1 - exp(-d h)) / h for that step's h.
+
+### Wind
+
+| Part | What it is |
+|---|---|
+| Wind source | directional, or a point with a radius; a strength (its weight in a blend), a speed, a least and a greatest gust amount |
+| Wind at a point | every source's sample, weighted by its strength and blended: speed, gust amounts and direction, the direction made unit; +x and still with no source |
+| The game's wind | one directional source the game animates: the idle wind with its slow noise, and a script's gust ramping down over its time |
+
+- The scene's sources hold values only. The game writes them; whatever the
+  wind moves asks for it at a position.
+- A point source falls off with the square of the distance over its
+  radius and gives nothing beyond it.
+- With one source, the speed at a point is that source's speed; its
+  strength weighs it only against other sources.
+- The game's wind advances only with a consumed step of the rigs it moves,
+  and starts at time 0 with them.
 
 ### Objects that break
 
@@ -214,6 +320,12 @@ flowchart LR
     given the engine's allocator and its tasks, and registers with the
     library once, when the engine starts. Order of results, clusters and
     their breaking, and weights are this system's own, above the backend.
+    Every coordinate above the backend is in the world's frame (world.md,
+    invariant 17); a library that computes in another frame is given and
+    gives back values through one change inside the backend, the same for
+    positions, directions, rotations, shapes and results, so its frame
+    never crosses the boundary. A triangle's front is the side its
+    (b - a) x (c - a) points to, decided above the backend.
 36. A description whose hull cannot be built or whose mesh is malformed,
     and a body, a constraint, a skeleton's bodies or a breaking object
     that names a shape, a material, a profile, a bone or a piece that
@@ -238,7 +350,7 @@ flowchart TD
 flowchart TD
     A["Simulation start: the world's dilated step"] --> B["Skeletons' bodies take targets from the published pose"]
     B --> C["Push: bodies made and removed, targets, teleports, forces, impulses, strain"]
-    C --> D["During simulation: sub-steps on tasks"]
+    C --> D["During simulation: the step, on the calling thread"]
     D --> E["Simulation end: wait for the tasks"]
     E --> F["Breaking objects: strain against thresholds, releases, regrouping, removals"]
     F --> G["Gather what the solver reports, sort by id and by contact key"]
@@ -286,14 +398,18 @@ flowchart TD
 |---|---|---|
 | The scene, bodies, channels, responses, masks, profiles | `src/engine/physics` | game code, movement, the camera |
 | Queries and hits | `src/engine/physics` | movement, the camera, game code |
+| A character's walking and falling over static collision: its capsule swept along the floor, sliding along what blocks it, kept a hair above a walkable floor, falling under gravity and landing | `src/engine/characters` | the world, as the character's movement part |
 | Physical materials | `src/engine/physics` | descriptions, hits |
 | The step, the push and the change list | `src/engine/physics` | the world |
+| The scene's wind sources and the wind at a point | `src/engine/physics` | the secondary rigs |
+| The game's wind: its source's strength, speed and direction over time, and the gusts scripts start | `src/game` | the hosts, the dev viewer |
 | Constraints, skeletons' bodies and their weights | `src/engine/physics` | game code, animation |
 | Breaking objects: clusters, strain, release, removal | `src/engine/physics` | game code, the world |
 | The backend | `src/engine/physics/backends` | the scene |
 | Payload layouts of descriptions, physical materials, bodies per bone and breaking objects | `src/engine/content` | the converter, the readers |
 | Readers of those payloads | `src/engine/physics` | the scene |
 | The game's channels, profiles, surface types, and its tables by body and shape | `src/game` | the scene, game code |
+| A stage's collision pieces: the ids its package names, each a Collision asset added as a stage piece; a hit container whose every shape lies outside the queried sets is no piece. A gimmick's resident pieces are added as stage pieces, where they rest, when the game starts its slot | `src/game` (stage package policy), the converter | the host's physics scene |
 
 ## Boundaries
 

@@ -171,6 +171,7 @@ inline constexpr std::string_view kBaseColorTexture = "base_color";
 inline constexpr std::string_view kNormalTexture = "normal";
 inline constexpr std::string_view kOcclusionReflectanceTexture = "occlusion_reflectance";
 inline constexpr std::string_view kBaseColor1Texture = "base_color_1";
+inline constexpr std::string_view kEnvironmentTexture = "environment";
 // Vector records.
 inline constexpr std::string_view kBaseColorTint = "base_color_tint";
 inline constexpr std::string_view kEmissive = "emissive";
@@ -194,6 +195,8 @@ inline constexpr std::string_view kNormalMapSwitch = "normal_map";
 inline constexpr std::string_view kOcclusionReflectanceMapSwitch = "occlusion_reflectance_map";
 inline constexpr std::string_view kBaseColor1MapSwitch = "base_color_1_map";
 inline constexpr std::string_view kVertexColorSwitch = "vertex_color";
+inline constexpr std::string_view kEnvironmentMapSwitch = "environment_map";
+inline constexpr std::string_view kVertexLightSwitch = "vertex_light";
 
 } // namespace bw::materials
 

@@ -94,7 +94,7 @@ float frown_of(float smile) { return 0.5F * smile; }
 // target's position and normal delta times its weight added: the group is
 // shaped, so its normal is normalize(n + d_n) and its tangent made
 // orthogonal to it; a weighted vertex blends the transforms its draw's map
-// names by its weights over 255, not renormalized.
+// names by its weights over 65535, not renormalized.
 Expected expect(std::uint32_t v, const std::array<Rows, feed::kBones>& bones, float smile = 0.0F) {
   feed::Vertex vertex = feed::vertices()[v];
   Vec3 n = decoded(vertex.normal);
@@ -116,7 +116,7 @@ Expected expect(std::uint32_t v, const std::array<Rows, feed::kBones>& bones, fl
   Rows blend{};
   const std::array<std::uint32_t, 2> map{0, 1};
   for (std::size_t i = 0; i < 4; ++i) {
-    const float w = static_cast<float>(vertex.weights[i]) / 255.0F;
+    const float w = static_cast<float>(vertex.weights[i]) / 65535.0F;
     for (std::size_t k = 0; k < blend.size(); ++k) {
       blend[k] += w * bones[map[vertex.slots[i]]][k];
     }
@@ -135,11 +135,9 @@ struct Scene {
   geometry::SkinnedInstanceId id{};
 };
 
-// Fixture B, or `data` in its place, registered `placed` times, each with
-// `particles` cloth particles; s.id is the last.
-void build(rhi::Device& device, const Arguments& args, Scene& s,
-           const bw::content_converter::MeshAssetData& data = feed::mesh(),
-           std::uint32_t particles = 0, std::uint32_t placed = 1) {
+// Fixture B, registered once.
+void build(rhi::Device& device, const Arguments& args, Scene& s) {
+  const bw::content_converter::MeshAssetData data = feed::mesh();
   bw::content_converter::EncodeFailure encoded{};
   s.mesh_bytes = bw::content_converter::encode_mesh_asset(data, encoded);
   require(encoded.ok(), "fixture B's mesh encodes");
@@ -153,13 +151,11 @@ void build(rhi::Device& device, const Arguments& args, Scene& s,
   require(geometry::create_mesh_resources(device, s.mesh, "fixture B", s.resources).ok(),
           "the mesh's resources");
   geometry::FeedCapacity capacity{};
-  capacity.placed_meshes = placed;
-  capacity.bone_transforms = 2U * feed::kBones * placed;
-  capacity.boxes =
-      2U * static_cast<std::uint32_t>(data.draws.size() + data.clusters.size()) * placed;
-  capacity.copy_bytes = std::uint64_t{1024} * placed;
-  capacity.delta_bytes = std::uint64_t{1024} * placed;
-  capacity.cloth_particles = particles * placed;
+  capacity.placed_meshes = 1;
+  capacity.bone_transforms = 2U * feed::kBones;
+  capacity.boxes = 2U * static_cast<std::uint32_t>(data.draws.size() + data.clusters.size());
+  capacity.copy_bytes = 1024;
+  capacity.delta_bytes = 1024;
   const geometry::FeedFailure created =
       geometry::create_skinned_instances(device, args.shaders, capacity, s.instances);
   require(created.ok(), "create_skinned_instances: " + created.detail);
@@ -169,15 +165,11 @@ void build(rhi::Device& device, const Arguments& args, Scene& s,
   description.resources = &s.resources;
   description.morph_sets = sets;
   description.bone_count = feed::kBones;
-  description.cloth_particle_count = particles;
   description.debug_name = "fixture B";
-  for (std::uint32_t k = 0; k < placed; ++k) {
-    const geometry::FeedFailure added =
-        geometry::add_skinned_instance(s.instances, device, description, s.id);
-    require(added.ok(), "add_skinned_instance: error " +
-                            std::to_string(static_cast<unsigned>(added.error)) + " " +
-                            added.detail);
-  }
+  const geometry::FeedFailure added =
+      geometry::add_skinned_instance(s.instances, device, description, s.id);
+  require(added.ok(), "add_skinned_instance: error " +
+                          std::to_string(static_cast<unsigned>(added.error)) + " " + added.detail);
 }
 
 // One frame with `pose` set when given; what it declared, and the copy
@@ -188,16 +180,12 @@ struct Frame {
   std::vector<std::byte> boxes{};
 };
 
-// `smile` < 0 sets no tracks this frame; `particles`, when given, are set
-// as the frame's cloth; the copy read back is group `group`'s.
-Frame run_frame(rhi::Device& device, Scene& s, const std::vector<float>* pose, float smile = -1.0F,
-                const std::vector<float>* particles = nullptr, std::uint32_t group = 0) {
+// `smile` < 0 sets no tracks this frame; the copy read back is group 0's.
+Frame run_frame(rhi::Device& device, Scene& s, const std::vector<float>* pose,
+                float smile = -1.0F) {
   geometry::begin_feed_frame(s.instances);
   if (pose != nullptr) {
     require(geometry::set_pose(s.instances, s.id, *pose).ok(), "set_pose");
-  }
-  if (particles != nullptr) {
-    require(geometry::set_cloth(s.instances, s.id, *particles).ok(), "set_cloth");
   }
   if (smile >= 0.0F) {
     const std::array<std::string_view, 3> names{"other", "smile", "frown"};
@@ -209,7 +197,7 @@ Frame run_frame(rhi::Device& device, Scene& s, const std::vector<float>* pose, f
   const geometry::FeedFailure declared =
       geometry::declare_feed_frame(s.instances, device, frame_graph, out.declared);
   require(declared.ok(), "declare_feed_frame: " + declared.detail);
-  const geometry::CopyRange range = geometry::copy_range(s.instances, s.id, group);
+  const geometry::CopyRange range = geometry::copy_range(s.instances, s.id, 0);
   require(range.buffer != nullptr && range.size == std::uint64_t{feed::kVertices} * feed::kStride0,
           "the group's copy is a range of stream 0's size");
   const std::uint64_t bytes = range.buffer->description().size;
@@ -403,132 +391,9 @@ void shapes_and_boxes(const Arguments& args) {
   }
 }
 
-// Vertex v of an unshaped copy of fixture B's group under `bones`: as
-// expect() with no shape step, so the tangent is not made orthogonal.
-Expected expect_unshaped(std::uint32_t v, const std::array<Rows, feed::kBones>& bones) {
-  const feed::Vertex vertex = feed::vertices()[v];
-  const Vec3 n = decoded(vertex.normal);
-  const Vec3 t = decoded(vertex.tangent);
-  if (v >= 4U) {
-    return {vertex.position, n, t};
-  }
-  Rows blend{};
-  const std::array<std::uint32_t, 2> map{0, 1};
-  for (std::size_t i = 0; i < 4; ++i) {
-    const float w = static_cast<float>(vertex.weights[i]) / 255.0F;
-    for (std::size_t k = 0; k < blend.size(); ++k) {
-      blend[k] += w * bones[map[vertex.slots[i]]][k];
-    }
-  }
-  return {apply(blend, vertex.position, 1.0F), normalized(apply(blend, n, 0.0F)),
-          normalized(apply(blend, t, 0.0F))};
-}
-
-// (skinned_instances.hpp, contracts 2, 3, 4b and 5; deformation_shaders
-// .hpp, contract 3a): fixture B with a second group, an unshaped copy of the
-// first with its own two draws, both groups bound, registered twice with
-// three particles each. The second placed mesh's particles start at 3 and
-// its second group's binding records at 7, after the first group's, which
-// are all blend 1. In the second group vertex 0 has blend 0, vertex 1 blend
-// 0.25, the others blend 1 and a record of zeros, as the converter writes
-// outside the garment. Before the first set_cloth every vertex is skinned; a
-// frame that sets a pose and the cloth on the second placed mesh dispatches
-// it, vertex 0 takes the simulated place and the normalized differences of
-// the tips' places from it, and vertex 1, skinned by the pose first, three
-// quarters of the way there, not normalized again. Alone catches the
-// particle or binding offset dropped, or the bones left off a bound vertex.
-void cloth_blend(const Arguments& args) {
-  rhi::DeviceDescription description{};
-  description.backend = rhi::BackendKind::Metal;
-  description.miss_policy = rhi::PipelineMissPolicy::CreateOnMiss;
-  const std::unique_ptr<rhi::Device> device = take(rhi::Device::create(description), "device");
-  bw::content_converter::MeshAssetData data = feed::mesh();
-  bw::content_converter::MeshGroupData second = data.groups[0];
-  second.first_draw = 2;
-  second.morph_set = geometry::kNoMorphSet;
-  data.groups.push_back(second);
-  data.draws.push_back(data.draws[0]);
-  data.draws.push_back(data.draws[1]);
-  data.clusters.push_back(data.clusters[0]);
-  data.clusters.push_back(data.clusters[1]);
-  data.clusters[2].draw = 2;
-  data.clusters[3].draw = 3;
-  data.levels[0].cluster_count = 4;
-  data.groups[0].cloth_binding.resize(feed::kVertices);
-  for (geometry::MeshClothBindingRecord& r : data.groups[0].cloth_binding) {
-    r.blend = 1.0F;
-  }
-  std::vector<geometry::MeshClothBindingRecord>& bound = data.groups[1].cloth_binding;
-  bound.resize(feed::kVertices);
-  bound[0] = {{0, 1, 2}, {0.2F, 0.3F, 0.5F}, 0.1F,  {0.5F, 0.25F, 0.25F},
-              0.3F,      {0.1F, 0.6F, 0.3F}, -0.2F, 0.0F};
-  bound[1] = {{2, 0, 1}, {0.6F, 0.2F, 0.2F}, -0.05F, {0.3F, 0.3F, 0.4F},
-              0.2F,      {0.7F, 0.1F, 0.2F}, 0.15F,  0.25F};
-  for (std::uint32_t v = 2; v < feed::kVertices; ++v) {
-    bound[v].blend = 1.0F;
-  }
-  Scene s;
-  build(*device, args, s, data, 3, 2);
-  constexpr Rows kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-  const std::array<Rows, feed::kBones> rest{kIdentity, kIdentity};
-  const Frame first = run_frame(*device, s, nullptr, -1.0F, nullptr, 1);
-  for (std::uint32_t v = 0; v < feed::kVertices; ++v) {
-    require_vertex(first.copy, v, expect_unshaped(v, rest), "before the first set_cloth");
-  }
-
-  // Bone 0: a quarter turn about z, then (1, 2, 3); bone 1: a quarter turn
-  // about x, then (0, 0, 5).
-  const std::array<Rows, feed::kBones> bones{Rows{0, -1, 0, 1, 1, 0, 0, 2, 0, 0, 1, 3},
-                                             Rows{1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 5}};
-  std::vector<float> pose(bones[0].begin(), bones[0].end());
-  pose.insert(pose.end(), bones[1].begin(), bones[1].end());
-  const std::array<Vec3, 3> p{Vec3{0, 0, 2}, Vec3{1, 0, 2}, Vec3{0, 1, 2.5F}};
-  const std::array<Vec3, 3> n{Vec3{0, 0, 1}, Vec3{0.6F, 0, 0.8F}, Vec3{0, 0.8F, 0.6F}};
-  std::vector<float> particles;
-  for (std::size_t i = 0; i < 3; ++i) {
-    particles.insert(particles.end(), {p[i][0], p[i][1], p[i][2], n[i][0], n[i][1], n[i][2]});
-  }
-  const Frame frame = run_frame(*device, s, &pose, -1.0F, &particles, 1);
-  require(frame.declared.dispatched_meshes == 1U && frame.declared.cloth_uploads == 1U,
-          "a frame that sets the cloth uploads it and dispatches the placed mesh");
-  for (std::uint32_t v = 0; v < feed::kVertices; ++v) {
-    Expected want = expect_unshaped(v, bones);
-    const geometry::MeshClothBindingRecord& r = bound[v];
-    if (r.blend >= 1.0F) {
-      require_vertex(frame.copy, v, want, "a blend of 1 leaves the skinned vertex");
-      continue;
-    }
-    const auto place = [&](const std::array<float, 3>& b, float d) {
-      Vec3 out{};
-      for (std::size_t i = 0; i < 3; ++i) {
-        for (std::size_t a = 0; a < 3; ++a) {
-          out[a] += b[i] * (p[r.particles[i]][a] + n[r.particles[i]][a] * d);
-        }
-      }
-      return out;
-    };
-    const Vec3 sim = place(r.position_barycentrics, r.position_distance);
-    const auto tip = [&](const Vec3& t) {
-      return normalized({t[0] - sim[0], t[1] - sim[1], t[2] - sim[2]});
-    };
-    const std::array<Vec3, 3> simulated{sim, tip(place(r.normal_barycentrics, r.normal_distance)),
-                                        tip(place(r.tangent_barycentrics, r.tangent_distance))};
-    std::array<Vec3*, 3> skinned{&want.position, &want.normal, &want.tangent};
-    for (std::size_t k = 0; k < 3; ++k) {
-      for (std::size_t a = 0; a < 3; ++a) {
-        (*skinned[k])[a] += (1.0F - r.blend) * (simulated[k][a] - (*skinned[k])[a]);
-      }
-    }
-    require_vertex(frame.copy, v, want, "the cloth blended");
-  }
-  require(run_frame(*device, s, nullptr, -1.0F, nullptr, 1).declared.dispatched_meshes == 0U,
-          "a frame with neither pose nor cloth declares no dispatch");
-}
-
-constexpr std::array<bw::testing::Scenario<Arguments>, 3> kScenarios{{
+constexpr std::array<bw::testing::Scenario<Arguments>, 2> kScenarios{{
     {"skinning_copy", skinning_copy},
     {"shapes_and_boxes", shapes_and_boxes},
-    {"cloth_blend", cloth_blend},
 }};
 
 } // namespace

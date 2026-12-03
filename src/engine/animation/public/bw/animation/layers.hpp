@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 // Responsibility: what an animation controller or an ability says to
 // animation and what it hears back (docs/architecture/animation.md, the
@@ -57,6 +58,23 @@
 //      Omitted: sync groups with a leader chosen by weight and marker
 //      matching (BlendSpace.cpp:573-729); a start names the layer's current
 //      source and no clip of the game carries a marker.
+//      outgoing_blend_seconds, when set, is read on an Additive layer: the
+//      sources the play replaces there are not faded under it. Each leaves
+//      on its own: it plays on at its own rate (a rate request made before
+//      the play sets the current one's), its weight moves linearly from its
+//      share of the layer's output at the request (its share within the
+//      layer times the layer's weight) to 0 over outgoing_blend_seconds,
+//      and its pose and tracks are added to the stack at that weight,
+//      whatever the layer's own weight; at 0 it leaves (its Ended,
+//      player.hpp, contract 3f). A source already leaving keeps its fade.
+//      The play itself enters by blend_seconds as any other.
+//      Source: Unreal Engine, f45729c0b6f0,
+//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1513-1520, 1570-1599 (a
+//      montage's rate is set apart from its blend in; a stopping instance blends out on its own
+//      settings).
+//      Source: Unreal Engine, f45729c0b6f0,
+//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstanceProxy.cpp:1828-1853, 1874-1880
+//      (each additive slot pose, and its curves, is accumulated at its own weight).
 //   3. A RateRequest sets the rate of the layer's current source, which
 //      plays on from where it is. A CoordinateRequest sets the coordinate
 //      of the layer's current source, which must be a weighted set; the
@@ -86,8 +104,10 @@
 //                            character's rig does not have;
 //        ValueInvalid        a time, rate, blend time, coordinate, point
 //                            or direction that is not finite, a blend time
-//                            below 0, or a gust whose strength or duration
-//                            is not above 0 or whose direction is zero.
+//                            below 0, an outgoing blend time on a layer
+//                            that is not Additive, or a gust whose strength
+//                            or duration is not above 0 or whose direction
+//                            is zero.
 //      With several broken, which is named is not promised.
 //   5. A LayerReport is what a layer states after an advance: its weight;
 //      how many sources it holds; and of its current source, the newest,
@@ -131,6 +151,12 @@
 //   7. A PlayEvent is one event of a play (player.hpp, contract 3f): the
 //      play, its kind, and for BlendingOut and Ended whether the play was
 //      interrupted; a BlendedIn event's `interrupted` is false.
+//   8. A LiveSource is one source a layer holds after an advance (player.hpp,
+//      contract 7), oldest first, the sources leaving on their own
+//      (contract 2) after the rest: its source, its play, its time in
+//      seconds, its weight in the stack (its share within the layer times
+//      the layer's weight, or a leaving source's own weight) and whether it
+//      is leaving.
 //
 // Core guidelines read: I.1 (a request carries every value it needs),
 // E.27 (one named error per refusal, nothing changed on one), Enum.3,
@@ -168,6 +194,7 @@ struct PlayRequest {
   float rate{1.0F};
   float blend_out_seconds{};
   bool hold{};
+  std::optional<float> outgoing_blend_seconds{};
 };
 
 struct RateRequest {
@@ -220,6 +247,14 @@ struct PlayEvent {
   PlayId play{};
   PlayEventKind kind{PlayEventKind::BlendedIn};
   bool interrupted{};
+};
+
+struct LiveSource {
+  SourceId source{};
+  PlayId play{};
+  float seconds{};
+  float weight{};
+  bool leaving{};
 };
 
 struct LayerReport {

@@ -142,4 +142,15 @@ float adapt_exposure(const AdaptationInputs& inputs) noexcept {
          clamp_average(std::exp2(log_adapted), inputs.min_ev100, inputs.max_ev100);
 }
 
+#if BW_CAPTURE_TRACE
+// The adaptation kernel's unpacking of a bucket's two words
+// (bw/postprocess/exposure.hlsli, bw_bucket_value): weights are packed at
+// 2^19, and the carry counts wraps of the low word.
+float histogram_bucket_value(std::uint32_t low, std::uint32_t carry) noexcept {
+  constexpr float kFixedPoint = 524288.0F;
+  return (static_cast<float>(carry) * (4294967296.0F / kFixedPoint)) +
+         (static_cast<float>(low) * (1.0F / kFixedPoint));
+}
+#endif // BW_CAPTURE_TRACE
+
 } // namespace bw::postprocess

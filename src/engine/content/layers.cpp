@@ -17,12 +17,15 @@ namespace bw::content {
 
 namespace {
 
-// The record's keys in their required order.
-constexpr std::array<std::string_view, 3> kRecordKeys{"format_version", "install_path",
-                                                      "graphics_containers"};
+// The record's keys in their order: the first three required, the last,
+// the transaction, optional.
+constexpr std::array<std::string_view, 4> kRecordKeys{"format_version", "install_path",
+                                                      "graphics_containers", "transaction"};
 constexpr std::size_t kFormatVersionKey = 0;
 constexpr std::size_t kInstallPathKey = 1;
 constexpr std::size_t kGraphicsContainersKey = 2;
+constexpr std::size_t kTransactionKey = 3;
+constexpr std::size_t kRequiredKeys = 3;
 
 // Decimal digits only, at least one, within u32.
 [[nodiscard]] std::optional<std::uint32_t> parse_decimal_u32(std::string_view text) noexcept {
@@ -58,6 +61,28 @@ constexpr std::size_t kGraphicsContainersKey = 2;
     return "VersionMismatch";
   }
   return "Unknown";
+}
+
+// open_layers' admitted transactions: `import-characters`, or
+// `import-slice <set> <hash>` with a non-empty set word and 64 lower-case
+// hex digits.
+bool admitted_transaction(std::string_view text) {
+  constexpr std::string_view kSlice = "import-slice ";
+  constexpr std::size_t kHashDigits = 64;
+  if (text == "import-characters") {
+    return true;
+  }
+  if (!text.starts_with(kSlice)) {
+    return false;
+  }
+  const std::string_view rest = text.substr(kSlice.size());
+  const std::size_t space = rest.find(' ');
+  if (space == 0U || space == std::string_view::npos || rest.size() - space - 1U != kHashDigits) {
+    return false;
+  }
+  const std::string_view hash = rest.substr(space + 1U);
+  return rest.substr(0, space).find(' ') == std::string_view::npos &&
+         hash.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
 
 } // namespace
@@ -115,6 +140,15 @@ CacheRecordParse parse_converted_cache_record(std::string_view text) {
       parse.record.install_path = std::string(value);
       continue;
     }
+    if (index == kTransactionKey) {
+      if (value.empty()) {
+        parse.error = CacheRecordError::BadValue;
+        parse.line = line;
+        return parse;
+      }
+      parse.record.transaction = std::string(value);
+      continue;
+    }
     const std::optional<std::uint32_t> number = parse_decimal_u32(value);
     if (!number) {
       parse.error = CacheRecordError::BadValue;
@@ -127,7 +161,7 @@ CacheRecordParse parse_converted_cache_record(std::string_view text) {
       parse.record.graphics_containers = *number;
     }
   }
-  if (next_key != kRecordKeys.size()) {
+  if (next_key < kRequiredKeys) {
     parse.error = CacheRecordError::MissingKey;
     parse.line = 0;
     return parse;
@@ -153,6 +187,12 @@ std::string encode_converted_cache_record(const ConvertedCacheRecord& record) {
   text += '=';
   text += std::to_string(record.graphics_containers);
   text += '\n';
+  if (!record.transaction.empty()) {
+    text += kRecordKeys[kTransactionKey];
+    text += '=';
+    text += record.transaction;
+    text += '\n';
+  }
   return text;
 }
 
@@ -221,6 +261,13 @@ OpenLayersResult open_layers(const std::optional<std::filesystem::path>& overrid
                 record_path.string() + ":" + std::to_string(parse.line) + ": " +
                     std::string(cache_record_error_name(parse.error)));
   }
+  if (parse.record.transaction.empty()) {
+    return fail(LayerError::ConvertedRecordUntransacted, record_path.string());
+  }
+  if (!admitted_transaction(parse.record.transaction)) {
+    return fail(LayerError::ConvertedRecordNotAdmitted,
+                record_path.string() + ": " + parse.record.transaction);
+  }
   const auto set_layer = [&result](Layer layer, const std::filesystem::path& path) {
     const auto index = static_cast<std::size_t>(layer);
     result.layers.paths[index] = path;
@@ -257,6 +304,10 @@ std::string_view layer_error_name(LayerError error) noexcept {
     return "ConvertedRecordInvalid";
   case LayerError::ConvertedRecordVersionMismatch:
     return "ConvertedRecordVersionMismatch";
+  case LayerError::ConvertedRecordUntransacted:
+    return "ConvertedRecordUntransacted";
+  case LayerError::ConvertedRecordNotAdmitted:
+    return "ConvertedRecordNotAdmitted";
   }
   return "Unknown";
 }

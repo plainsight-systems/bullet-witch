@@ -19,11 +19,13 @@
 //   short4n    four 16-bit signed integers, each max(-1, c / 32767);
 //   half2      two 16-bit floats, low half first;
 //   ubyte4     four bytes as integers, low byte first;
-//   ubyte4n    four bytes, each c / 255.
+//   ubyte4n    four bytes, each c / 255;
+//   ushort4n   four 16-bit unsigned integers, low half first, each c / 65535.
 // The attribute slot numbers equal bw::geometry::VertexAttribute; a slot the
 // layout does not name reads BW_ATTRIBUTE_ABSENT.
 //
-// The short4n and ubyte4n conversions are the standard snorm 16 and unorm 8
+// The short4n, ubyte4n and ushort4n conversions are the standard snorm 16,
+// unorm 8 and unorm 16
 // conversions, written out here in HLSL arithmetic on every target;
 // f16tof32 reads the float16 in the low half of a uint.
 // Vertices are byte-aligned fixed formats, so each attribute
@@ -61,7 +63,7 @@ struct BwVertexStream {
 
 // Stream i of a VertexStreams block value (i is 0 or 1).
 #define BW_VERTEX_STREAM(streams, i)                                                               \
-  bw_make_vertex_stream((i) == 0 ? (streams).buffer0 : (streams).buffer1,                         \
+  bw_make_vertex_stream((i) == 0 ? (streams).buffer0 : (streams).buffer1,                          \
                         (i) == 0 ? (streams).stride0 : (streams).stride1)
 
 BwVertexStream bw_make_vertex_stream(uint buffer, uint stride) {
@@ -99,6 +101,11 @@ uint4 bw_load_ubyte4(BwVertexStream stream, uint vertex, uint offset) {
 
 float4 bw_load_ubyte4n(BwVertexStream stream, uint vertex, uint offset) {
   return float4(bw_load_ubyte4(stream, vertex, offset)) / 255.0;
+}
+
+float4 bw_load_ushort4n(BwVertexStream stream, uint vertex, uint offset) {
+  const uint2 words = BW_BUFFER(stream.buffer).Load2(bw_vertex_address(stream, vertex, offset));
+  return float4(words.x & 0xFFFFu, words.x >> 16, words.y & 0xFFFFu, words.y >> 16) / 65535.0;
 }
 
 #endif

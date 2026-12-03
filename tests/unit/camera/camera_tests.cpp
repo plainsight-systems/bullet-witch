@@ -108,12 +108,12 @@ bw::camera::CollisionPushValues push_values(bw::camera::SafePosition safe) noexc
 // transition wins, and an entry at weight 1 removes those below it.
 void stack_table() {
   const std::array a_nodes{bw::camera::attach(true),
-                           bw::camera::offset({0.0F, 1.0F, 0.0F}, bw::camera::OffsetSpace::World),
-                           bw::camera::boom({1.0F, 0.0F, -2.0F}, slot(10.0F)),
+                           bw::camera::offset({0.0F, 0.0F, 1.0F}, bw::camera::OffsetSpace::World),
+                           bw::camera::boom({-2.0F, 1.0F, 0.0F}, slot(10.0F)),
                            bw::camera::lens(kLensA)};
   const std::array b_nodes{bw::camera::attach(true),
-                           bw::camera::offset({0.0F, 0.0F, 1.0F}, bw::camera::OffsetSpace::Pose),
-                           bw::camera::boom({0.0F, 0.0F, -4.0F}, slot(20.0F)),
+                           bw::camera::offset({1.0F, 0.0F, 0.0F}, bw::camera::OffsetSpace::Pose),
+                           bw::camera::boom({-4.0F, 0.0F, 0.0F}, slot(20.0F)),
                            bw::camera::lens(kLensB)};
   const std::array rigs{bw::camera::RigDescription{"a", a_nodes, kAEnter, kAExit},
                         bw::camera::RigDescription{"b", b_nodes, kBEnter, kBExit}};
@@ -176,7 +176,7 @@ void stack_table() {
   const bw::math::Vector3f b_location =
       bw::camera::forward(0.0F, 0.0F) * 1.0F + bw::camera::forward(carried, 0.0F) * -4.0F;
   near(pose.location.x, b_location.x, "b x");
-  near(pose.location.z, b_location.z, "b z");
+  near(pose.location.y, b_location.y, "b y");
   near(pose.field_of_view_degrees, kLensB.field_of_view_degrees, "b's lens");
   // The first rig's pose: attach, the world offset up, the boom right and
   // behind at yaw 0, its lens.
@@ -188,7 +188,7 @@ void stack_table() {
   keys.begin_frame();
   input->evaluate(keys);
   const bw::camera::Pose& a_pose = first->evaluate(0.25).pose;
-  const bw::math::Vector3f a_location = bw::math::Vector3f{0.0F, 1.0F, 0.0F} +
+  const bw::math::Vector3f a_location = bw::math::Vector3f{0.0F, 0.0F, 1.0F} +
                                         bw::camera::right(0.0F) * 1.0F +
                                         bw::camera::forward(0.0F, 0.0F) * -2.0F;
   near(a_pose.location.x, a_location.x, "a x");
@@ -290,9 +290,9 @@ void interpolate_and_push() {
 // pull eases them back.
 void collision_nodes() {
   const std::array nodes{bw::camera::attach(true),
-                         bw::camera::offset({0.0F, 1.0F, 0.0F}, bw::camera::OffsetSpace::World),
+                         bw::camera::offset({0.0F, 0.0F, 1.0F}, bw::camera::OffsetSpace::World),
                          bw::camera::collision_push(push_values(bw::camera::SafePosition::Owner)),
-                         bw::camera::boom({0.0F, 0.0F, -4.0F}, slot(10.0F)),
+                         bw::camera::boom({-4.0F, 0.0F, 0.0F}, slot(10.0F)),
                          bw::camera::collision_push(push_values(bw::camera::SafePosition::Pivot)),
                          bw::camera::lens(kLensA)};
   const std::array rigs{bw::camera::RigDescription{"her", nodes, {}, {}}};
@@ -311,16 +311,16 @@ void collision_nodes() {
   keys.begin_frame();
   input->evaluate(keys);
 
-  // The pivot (0, 1, 0) is pushed halfway to the owner; the camera, 4 m
+  // The pivot (0, 0, 1) is pushed halfway to the owner; the camera, 4 m
   // behind the pushed pivot, is hit a quarter of the way from its end.
-  const bw::math::Vector3f pushed_pivot{0.0F, 0.5F, 0.0F};
+  const bw::math::Vector3f pushed_pivot{0.0F, 0.0F, 0.5F};
   const bw::math::Vector3f camera = pushed_pivot + bw::camera::forward(0.0F, 0.0F) * -4.0F;
   const bw::math::Vector3f hit = pushed_pivot + (camera - pushed_pivot) * 0.75F;
-  sweep.answers = {{true, bw::math::Vector3f{0.0F, 0.5F, 0.0F}}, {true, hit}};
+  sweep.answers = {{true, bw::math::Vector3f{0.0F, 0.0F, 0.5F}}, {true, hit}};
   const bw::camera::Evaluation& first = evaluator->evaluate(0.1);
   require(sweep.asked.size() == 2U, "two sweeps");
   near(sweep.asked[0].from, bw::math::Vector3f{0.0F, 0.0F, 0.0F}, "the first from the owner");
-  near(sweep.asked[0].to, bw::math::Vector3f{0.0F, 1.0F, 0.0F}, "to the pivot");
+  near(sweep.asked[0].to, bw::math::Vector3f{0.0F, 0.0F, 1.0F}, "to the pivot");
   near(sweep.asked[1].from, pushed_pivot, "the second from the pushed pivot");
   near(sweep.asked[1].to, camera, "to the camera");
   require(sweep.asked[1].radius == 0.05F && sweep.asked[1].channel == bw::physics::kChannelCamera,

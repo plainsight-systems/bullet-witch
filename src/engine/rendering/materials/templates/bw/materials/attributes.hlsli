@@ -59,6 +59,12 @@ struct BwMaterialAttributes {
   // How much of its surroundings the surface reflects, 0 to 1.
   float specular_occlusion;
 #endif
+#if BW_ATTRIBUTE_ACTIVE(14)
+  // The material's environment cube's descriptor index, read only while
+  // environment_bound is 1; 0 there names the scene's environment.
+  uint environment;
+  uint environment_bound;
+#endif
 };
 
 // The value a template starts from: every member zero but specular

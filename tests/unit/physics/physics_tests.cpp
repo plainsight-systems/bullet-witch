@@ -3,7 +3,9 @@
 #include "bw/physics/channels.hpp"
 #include "bw/physics/description.hpp"
 #include "bw/physics/hit.hpp"
+#include "bw/physics/secondary_asset.hpp"
 #include "bw/testing/harness.hpp"
+#include "bw/testing/secondary_fixture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -165,11 +167,55 @@ void description_errors() {
           "a source breaking no rule");
 }
 
+// (secondary_asset.hpp, rules 3 to 8): a root, a capsule jointed to it and a
+// collider decode; each row breaks one rule, an angle left in degrees among them.
+// (secondary_asset.hpp, contract 10): a light parent is raised to a fifth of its
+// child's mass, a kinematic end stays zero and each moment ratio is held to 5.
+void secondary_asset_binding() {
+  using F = bw::testing::SecondaryFixture;
+  using E = bw::physics::SecondaryAssetError;
+  struct Row {
+    void (*edit)(F&);
+    E error;
+  };
+  const std::array rows{Row{[](F&) {}, E::None},
+                        Row{[](F& f) { f.bodies[0].mass = 1.0F; }, E::BodyInvalid},
+                        Row{[](F& f) { f.bodies[1].parent = 1; }, E::BodyInvalid},
+                        Row{[](F& f) { f.bodies[1].name_length = 0; }, E::NameInvalid},
+                        Row{[](F& f) { f.bodies[1].collider_bits = 2U; }, E::BodyInvalid},
+                        Row{[](F& f) { f.bodies[1].inertia[1] = 0.0F; }, E::BodyInvalid},
+                        Row{[](F& f) { f.bodies[1].swing_limits[0] = 60.0F; }, E::BodyInvalid},
+                        Row{[](F& f) { f.bodies[1].contact_radius = 0.0F; }, E::BodyInvalid},
+                        Row{[](F& f) { f.collider.radius = 0.08F; }, E::ColliderInvalid},
+                        Row{[](F& f) { f.drop_pairs = 1U; }, E::PairInvalid},
+                        Row{[](F& f) { f.header.step_seconds = 0.0F; }, E::ParameterInvalid}};
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    bw::testing::SecondaryFixture f = bw::testing::secondary_fixture(1);
+    rows[index].edit(f);
+    bw::physics::SecondaryAssetView view;
+    require(bw::physics::decode_secondary_asset(f.bytes(), view).error == rows[index].error, index,
+            "error");
+  }
+  using M = bw::physics::SecondaryJointMass;
+  const M parent{1.0F / 0.001F, {1.0e4F, 1.0e4F, 1.0e4F}};
+  const M child{1.0F / 0.4F, {100.0F, 1000.0F, 100.0F}};
+  const auto light = bw::physics::secondary_joint_conditioning(parent, child);
+  require(std::abs((1.0F / light.parent.inverse_mass) - 0.08F) < 1.0e-6F, "parent mass raised");
+  require(light.child.inverse_mass == child.inverse_mass, "child mass kept");
+  require(std::abs((light.child.inverse_inertia[1] / light.child.inverse_inertia[0]) - 5.0F) <
+              1.0e-5F,
+          "child moments held to a ratio of 5");
+  const auto rooted = bw::physics::secondary_joint_conditioning(M{}, child);
+  require(rooted.parent.inverse_mass == 0.0F && rooted.parent.inverse_inertia[0] == 0.0F,
+          "kinematic end zero");
+}
+
 using Scenario = bw::testing::Scenario<void>;
 constexpr std::array kScenarios{
     Scenario{"answers", &answers},
     Scenario{"order_hits", &order_hits},
     Scenario{"description_errors", &description_errors},
+    Scenario{"secondary_asset_binding", &secondary_asset_binding},
 };
 
 } // namespace

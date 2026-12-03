@@ -11,3 +11,15 @@ set_tests_properties(integration.game.stage_run
 if(BW_GAME_DATA STREQUAL "")
   set_tests_properties(integration.game.stage_run PROPERTIES DISABLED TRUE)
 endif()
+
+# Integration: a stage's start, the point her spawn and the wide view stand
+# on, and the unscripted preview policy over a physics scene
+# (bw/game/stage/stage_package.hpp, contracts 6 to 6b), on a collision
+# payload the test builds; no game data.
+add_executable(game_stage_start_tests stage_start_tests.cpp)
+target_link_libraries(game_stage_start_tests PRIVATE bw_test_harness bw_game_stage bw_allocator)
+foreach(scenario scripted_start preview_places preview_fails)
+  add_test(NAME integration.game.stage_start.${scenario}
+    COMMAND game_stage_start_tests ${scenario})
+  set_tests_properties(integration.game.stage_start.${scenario} PROPERTIES TIMEOUT 10)
+endforeach()

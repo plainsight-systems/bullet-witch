@@ -7,10 +7,10 @@ set(animation_player_scenarios
   stack_and_tracks
   sets_root_events
   groups
-  play_events)
+  play_events
+  secondary_pose_publication)
 add_executable(animation_player_integration_tests player_tests.cpp)
-target_link_libraries(animation_player_integration_tests PRIVATE bw_test_harness bw_animation
-  bw_content_converter)
+target_link_libraries(animation_player_integration_tests PRIVATE bw_test_harness bw_content_converter)
 foreach(scenario IN LISTS animation_player_scenarios)
   add_test(NAME integration.animation.player.${scenario}
     COMMAND animation_player_integration_tests ${scenario})
@@ -19,9 +19,8 @@ endforeach()
 # Integration scenarios of the controls (controls.hpp) on fixture A's
 # skeleton and its controls rig, bound to it; one CTest entry per scenario.
 add_executable(animation_controls_integration_tests controls_tests.cpp)
-target_link_libraries(animation_controls_integration_tests PRIVATE bw_test_harness bw_animation
-  bw_content_converter)
-foreach(scenario IN ITEMS aim chain)
+target_link_libraries(animation_controls_integration_tests PRIVATE bw_test_harness bw_content_converter)
+foreach(scenario IN ITEMS aim root_frame)
   add_test(NAME integration.animation.controls.${scenario}
     COMMAND animation_controls_integration_tests ${scenario})
   set_tests_properties(integration.animation.controls.${scenario} PROPERTIES TIMEOUT 10)

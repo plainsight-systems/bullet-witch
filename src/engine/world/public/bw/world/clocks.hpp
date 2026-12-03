@@ -10,11 +10,17 @@
 //      stores it as clocks.step, the step of the tick in progress.
 //      Precondition: step is finite and not negative.
 //   2. A new Clocks reads 0 on all four and a step of 0.
-//
-// The four differ only under pause and dilation, which have no caller:
-// world time and audio time stop while paused, and world time and
-// unpaused time advance by the dilated step. Until then they advance
-// together.
+//   3. Under the world's playback controls (world.hpp, contract 9), one
+//      presented frame of real delta r at dilation d advances:
+//        running              real r, unpaused r * d, world r * d,
+//                             audio r; step r * d;
+//        paused               real r, unpaused r * d; world and audio
+//                             unchanged; step 0;
+//        paused, one step q   real r, unpaused r * d, world q; audio
+//                             unchanged; step q.
+//      With d 1 and nothing paused that is advance(clocks, r): the four
+//      advance together. World time is what every simulation part reads;
+//      real time is what an inspection camera reads while paused.
 namespace bw::world {
 
 struct Clocks {

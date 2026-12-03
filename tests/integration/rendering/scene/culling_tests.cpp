@@ -158,8 +158,8 @@ void build(rhi::Device& device, const Arguments& args, const std::vector<Placeme
 // A view from the origin down -z, 90 degrees, near 0.5, far 100.
 scene::SceneView main_view(math::Vector3f eye) {
   const scene::PerspectiveView perspective{eye,
-                                           eye + math::Vector3f{0.0F, 0.0F, -1.0F},
-                                           math::Vector3f{0.0F, 1.0F, 0.0F},
+                                           eye + math::Vector3f{1.0F, 0.0F, 0.0F},
+                                           math::Vector3f{0.0F, 0.0F, 1.0F},
                                            1.5707964F,
                                            0.5F,
                                            100.0F};
@@ -339,17 +339,20 @@ void records_match_cpu(const Arguments& args) {
   placements.reserve(9);
   for (std::uint32_t i = 0; i < 8; ++i) {
     placements.push_back(
-        Placement{math::Vector3f{-6.3F + (static_cast<float>(i) * 0.8F), 0.0F, -5.0F}, i % 2U});
+        Placement{math::Vector3f{5.0F, -6.3F + (static_cast<float>(i) * 0.8F), 0.0F}, i % 2U});
   }
-  placements.push_back(Placement{math::Vector3f{0.0F, 0.0F, 20.0F}, 0});
+  placements.push_back(Placement{math::Vector3f{-20.0F, 0.0F, 0.0F}, 0});
   Scene s(static_cast<std::uint32_t>(placements.size()));
   build(*device, args, placements, s);
   const math::Vector3f eye{0.0F, 0.0F, 0.0F};
   scene::SceneView behind = main_view(eye);
   {
-    const scene::PerspectiveView back{
-        eye,   math::Vector3f{0.0F, 0.0F, 1.0F}, math::Vector3f{0.0F, 1.0F, 0.0F}, 1.5707964F, 0.5F,
-        100.0F};
+    const scene::PerspectiveView back{eye,
+                                      math::Vector3f{-1.0F, 0.0F, 0.0F},
+                                      math::Vector3f{0.0F, 0.0F, 1.0F},
+                                      1.5707964F,
+                                      0.5F,
+                                      100.0F};
     scene::SceneViewDescription description{};
     description.world_to_clip = scene::world_to_clip(back, 1.0F);
     description.view_to_clip = math::Matrix4f::perspective(1.5707964F, 1.0F, 0.5F, 100.0F);
@@ -389,9 +392,9 @@ void records_match_cpu(const Arguments& args) {
 // same frame, and no cluster is in both lists.
 void occlusion_two_phase(const Arguments& args) {
   const std::unique_ptr<rhi::Device> device = metal_device();
-  const std::vector<Placement> placements{Placement{math::Vector3f{-3.0F, 3.0F, -6.0F}, 0},
-                                          Placement{math::Vector3f{3.0F, 3.0F, -6.0F}, 0},
-                                          Placement{math::Vector3f{-3.0F, -3.0F, -6.0F}, 0}};
+  const std::vector<Placement> placements{Placement{math::Vector3f{6.0F, -3.0F, 3.0F}, 0},
+                                          Placement{math::Vector3f{6.0F, 3.0F, 3.0F}, 0},
+                                          Placement{math::Vector3f{6.0F, -3.0F, -3.0F}, 0}};
   Scene s(3);
   build(*device, args, placements, s);
   const math::Vector3f eye{0.0F, 0.0F, 0.0F};
@@ -423,10 +426,11 @@ void occlusion_two_phase(const Arguments& args) {
 }
 
 // (culling.hpp, contract 2a): fixture B (bw/testing/feed_fixture.hpp) as
-// one placed mesh in the geometry feed with both bones moved by (10, 0, 0),
-// and four instances of it: its weighted draw and its bone-bound draw at
-// (0, 0, -5), where their cooked boxes are in the main view and their
-// moved boxes are not, and again at (-10, 0, -5), where the reverse holds.
+// one placed mesh in the geometry feed with both bones moved by (0, 10, 0),
+// to the view's right, and four instances of it: its weighted draw and its
+// bone-bound draw at (5, 0, 0), where their cooked boxes are in the main
+// view and their moved boxes are not, and again at (5, -10, 0), where the
+// reverse holds.
 // The weighted draw is culled by the feed's boxes and the bone-bound one by
 // its cooked box under the bone, so only the second pair is drawn.
 void feed_boxes(const Arguments& args) {
@@ -452,8 +456,8 @@ void feed_boxes(const Arguments& args) {
               .ok(),
           "create_skinned_instances");
   const std::array<geometry::MorphTargetsView, 1> sets{shapes};
-  geometry::SkinnedMeshDescription description{&mesh, &resources, sets,       fixture::kBones,
-                                               0,     0,          "fixture B"};
+  geometry::SkinnedMeshDescription description{&mesh,           &resources, sets,
+                                               fixture::kBones, 0,          "fixture B"};
   geometry::SkinnedInstanceId id{};
   require(geometry::add_skinned_instance(feed, *device, description, id).ok(),
           "add_skinned_instance");
@@ -494,15 +498,15 @@ void feed_boxes(const Arguments& args) {
                        cluster.center.z + cluster.extent.z}};
     instance.pipeline = 0;
     instance.transform =
-        math::Matrix4f::translation(math::Vector3f{i < 2U ? 0.0F : -10.0F, 0.0F, -5.0F});
+        math::Matrix4f::translation(math::Vector3f{5.0F, i < 2U ? 0.0F : -10.0F, 0.0F});
     require(s.set.enter(instance, ids[i]) == scene::InstanceError::None, "enter");
   }
   require(scene::create_culling(*device, args.shaders, s.culling).ok(), "create_culling");
   require(scene::create_depth_hierarchy(*device, args.shaders, s.hierarchy).ok(),
           "create_depth_hierarchy");
 
-  const std::array<float, 24> pose{1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0,
-                                   1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0};
+  const std::array<float, 24> pose{1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1, 0,
+                                   1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1, 0};
   geometry::FeedFrame declared{};
   const FeedHook hook = [&](graph::FrameGraph& frame_graph) {
     geometry::begin_feed_frame(feed);

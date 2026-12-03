@@ -20,12 +20,13 @@
 //              `rotation` its yaw to the owner's facing yaw and its pitch
 //              to 0 (invariant 9).
 //      Offset  moves the location by `offset`: in World space along the
-//              world's axes; in Pose space x along the pose's right, y
-//              along its up, z along its forward (pose.hpp, contract 3).
+//              world's axes; in Pose space x along the pose's forward, y
+//              along its right, z along its up (pose.hpp, contract 3), the
+//              world's axes turned with the pose.
 //      Boom    sets the pose's yaw and pitch to its input slot's value,
 //              then moves the location from where it was, the pivot, by
-//              `offset` in that rotated frame: x to the right, y up, z
-//              forward, so a camera behind the pivot has a negative z
+//              `offset` in that rotated frame: x forward, y to the right,
+//              z up, so a camera behind the pivot has a negative x
 //              (invariant 10).
 //      Lens    sets the field of view, the sensor, near and far.
 //      CollisionPush  sweeps a sphere of its radius from its safe

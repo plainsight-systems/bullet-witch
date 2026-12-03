@@ -21,10 +21,10 @@
 //
 // Contract.
 //   1. rigs() is her two rigs, kRigStandard and kRigShooting. Each is, in
-//      order: Attach to her place; Offset by (0, kPivotHeight, 0) in World
+//      order: Attach to her place; Offset by (0, 0, kPivotHeight) in World
 //      space; a CollisionPush from her place (SafePosition::Owner), which
 //      keeps the pivot under what is over her; Boom with the offset
-//      (kShoulder, 0, -kBehind) and an input
+//      (-kBehind, kShoulder, 0) and an input
 //      slot on the Look action, its speed the rig's turn rate on both
 //      axes, its yaw wrapped at 360 and its pitch held between minus and
 //      plus kPitchLimit; a CollisionPush from the pivot

@@ -4,6 +4,8 @@
 
 #include "bw/content/collision_payload.hpp"
 #include "bw/content_converter/cpr_container.hpp"
+#include "bw/content_converter/source_bases.hpp"
+#include "bw/math/frame/basis.hpp"
 
 #include "bytes.hpp"
 
@@ -92,8 +94,14 @@ HitReadFailure read_shape(std::span<const std::byte> record, std::size_t block, 
   }
   out.name = std::string(text.text);
   out.positions.resize(static_cast<std::size_t>(vertex_count) * 3U);
-  for (std::size_t value = 0; value < out.positions.size(); ++value) {
-    out.positions[value] = bytes::f32(record, static_cast<std::size_t>(vertex_data) + value * 4U);
+  for (std::size_t vertex = 0; vertex < vertex_count; ++vertex) {
+    const std::size_t at = static_cast<std::size_t>(vertex_data) + (vertex * 12U);
+    const math::Vector3f engine = math::to_engine_point(
+        kOriginalBasis, math::Vector3f{bytes::f32(record, at), bytes::f32(record, at + 4U),
+                                       bytes::f32(record, at + 8U)});
+    out.positions[vertex * 3U] = engine.x;
+    out.positions[(vertex * 3U) + 1U] = engine.y;
+    out.positions[(vertex * 3U) + 2U] = engine.z;
   }
   out.indices.resize(static_cast<std::size_t>(triangle_count) * 3U);
   out.attributes.resize(triangle_count);

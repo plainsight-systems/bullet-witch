@@ -1,0 +1,29 @@
+# A stage package in the game: game_host's scripted capture of a stage
+# (bw/content/stage_asset.hpp) drawn whole, its placed instances and its
+# sky behind every surface, its visibility volumes, material clips and
+# environment (bw/rendering/stage_scene.hpp), with Alicia placed on its
+# collision and moved by her movement over it
+# (bw/characters/character_movement.hpp): her clip's root motion walks her
+# and the stick, pushed right from tick 60 to tick 90, turns her toward
+# the camera's right. Each mark's line carries her place, the placing
+# trace's floor hits, the stage field (placed, instances, sky draws) and
+# the volumes field (shown, tested; bw/hosts/game_host_options.hpp). Run
+# with the package, her place (or --spawn) and a cache cooked with
+# `import-slice --set all`:
+#   game_host --cache <all cache> --stage stage.01.default
+#     --asset model.pw0.mesh --place -313.162,-236.097,37.15,5
+#     --clip model.pw0.motion.compress.pw0_walk_l
+#     --fixed-step 0.016666666666666667 --script <this file> --dump DIR
+# With the standing clip (pw0_stand_l) she stays where she was put. A
+# build with BW_CAPTURE_TRACE adds --trace DIR/trace.jsonl and, for a wide
+# view of the stage, --spawn --inspect (its inspection view, of the start
+# she stands on) or --trace-view X,Y,Z,YAW,PITCH.
+0 mark t000
+30 mark t030
+60 set PadLeftX 1
+60 mark t060
+90 set PadLeftX 0
+90 mark t090
+120 mark t120
+180 mark t180
+181 end

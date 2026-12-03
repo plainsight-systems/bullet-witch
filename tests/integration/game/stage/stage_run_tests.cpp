@@ -99,11 +99,12 @@ void stage_run(const Arguments& arguments) {
     }
   }
 
-  // Her place on the ground at the read's wall spot, the wall toward -x;
-  // the stick held until she faces +x, so the boom reaches back at it.
-  const Vector3f spot{261.641F, 35.149F, 289.331F};
+  // Her place on the ground at the read's wall spot, the wall toward +y;
+  // the stick held to the left until she faces -y (yaw 270), so the boom
+  // reaches back at it.
+  const Vector3f spot{-289.331F, -261.641F, 35.149F};
   std::array<bw::physics::Hit, 1> ground{};
-  require(scene->trace(spot + Vector3f{0, 2, 0}, spot - Vector3f{0, 2, 0},
+  require(scene->trace(spot + Vector3f{0, 0, 2}, spot - Vector3f{0, 0, 2},
                        bw::physics::by_channel(bw::physics::kChannelCharacter), {},
                        bw::physics::QueryMode::Single, ground)
                   .count == 1U,
@@ -118,17 +119,20 @@ void stage_run(const Arguments& arguments) {
   director.rig = evaluator->find_rig(alicia::kRigStandard);
   evaluator->set_director(&director);
   evaluator->context().owner_location =
-      ground[0].location + Vector3f{0, alicia::kBodyBelowPlace, 0};
+      ground[0].location + Vector3f{0, 0, alicia::kBodyBelowPlace};
   bw::input::KeyState keys;
   const bw::camera::Evaluation* evaluation = nullptr;
-  for (int guard = 0;
-       guard < 600 && (evaluation == nullptr || evaluation->pose.yaw_degrees < 85.0F); ++guard) {
-    keys.accumulate({bw::platform::InputElement::PadRightX, 1.0F});
+  const auto turned = [&] {
+    return evaluation != nullptr && evaluation->pose.yaw_degrees > 180.0F &&
+           evaluation->pose.yaw_degrees <= 275.0F;
+  };
+  for (int guard = 0; guard < 600 && !turned(); ++guard) {
+    keys.accumulate({bw::platform::InputElement::PadRightX, -1.0F});
     keys.begin_frame();
     input->evaluate(keys);
     evaluation = &evaluator->evaluate(1.0 / 60.0);
   }
-  const Vector3f pivot = evaluator->context().owner_location + Vector3f{0, alicia::kPivotHeight, 0};
+  const Vector3f pivot = evaluator->context().owner_location + Vector3f{0, 0, alicia::kPivotHeight};
   const float yaw = evaluation->pose.yaw_degrees;
   const Vector3f unpushed =
       pivot + bw::camera::right(yaw) * alicia::kShoulder +

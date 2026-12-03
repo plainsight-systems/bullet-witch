@@ -102,6 +102,16 @@ inline constexpr std::uint32_t kInstanceCastsShadow = 1U << 9U;
 // Set by the set in the record of every instance that exists; a record
 // without it is an empty slot, which the dispatch and the CPU order skip.
 inline constexpr std::uint32_t kInstanceLive = 1U << 10U;
+// A background instance (a stage's sky): the forward pass draws it at the
+// far depth and unlit (forward_pass.hpp, contracts 2 and 3). It has no
+// pipeline index, so the CPU issues it, after the opaque draws and before
+// the blended ones (cpu_order.hpp, contract 3), and no depth draw meets it.
+// Source: Unreal Engine, f45729c0b6f0,
+// Engine/Source/Runtime/Renderer/Private/SkyPassRendering.cpp:24-37,341-350 (sky materials
+// drawn in a pass of their own after the opaque base pass, depth tested and not written);
+// Engine/Source/Runtime/Renderer/Private/BasePassRendering.cpp:1512-1534 (that pass recorded
+// before translucency).
+inline constexpr std::uint32_t kInstanceBackground = 1U << 11U;
 inline constexpr std::uint32_t kInstanceKindMask = 0xFFU;
 
 // An axis-aligned box. Empty when min is above max on any axis.
@@ -138,7 +148,7 @@ struct InstanceDescription {
   float max_displacement{};
   math::Matrix4f transform{};
   InstanceKind kind{InstanceKind::Mesh};
-  // kInstanceCarriesBakedLight, kInstanceCastsShadow.
+  // kInstanceCarriesBakedLight, kInstanceCastsShadow, kInstanceBackground.
   std::uint32_t flags{};
   std::int32_t sort_priority{};
 };

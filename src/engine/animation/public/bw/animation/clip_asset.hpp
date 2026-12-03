@@ -32,8 +32,11 @@
 //   1. The header fits; sections are 16-aligned and within the payload.
 //   2. rate is finite and above 0; end is finite and at least 0
 //      (TimingInvalid). interpolation is an enumerator of
-//      ClipInterpolation; flags has no bit beyond the three named
-//      (FieldInvalid). A blend time is finite and at least 0 when its flag
+//      ClipInterpolation; flags has no bit beyond the four named, and
+//      kClipLoops only with kClipLoopKnown (FieldInvalid): a clip states
+//      whether it loops, or that this is not known. has_loop() is
+//      kClipLoopKnown; loops() is kClipLoops, meaningful only when
+//      has_loop(). A blend time is finite and at least 0 when its flag
 //      is set and 0 when it is clear (BlendTimeInvalid).
 //   3. Bone tracks: each names a bone below bone_count, and no two name
 //      one bone (TrackBoneInvalid). bone_count is at least 1 when the clip
@@ -55,9 +58,9 @@
 //      0; end is at least -1; word_count is at most kClipEventWords
 //      (EventInvalid). Events are in non-decreasing start order
 //      (EventOrderInvalid). end is the entry's end word as stored, or -1
-//      for a table that has none; it is not compared with start: the
-//      original stores 0 there on entries that start later. The words are
-//      the original entry's parameter words as stored, in file order;
+//      for a table that has none; it is not compared with start: a table
+//      may store 0 there on entries that start later. The words are the
+//      entry's parameter words as the writer was given them, in order;
 //      their meaning, and the end's, is their consumer's.
 //   A view answers by copy; key_times and key_values give the bytes a
 //   sampler reads (sampling.hpp).
@@ -73,8 +76,8 @@
 // times held as asset defaults).
 // Omitted: the per-track codec selection and bitwise key packing of
 // Engine/Source/Runtime/Engine/Public/AnimEncoding_VariableKeyLerp.h:
-// 188-285. The original's keys are already key-reduced and are kept as
-// stored, so a channel is one of four fixed encodings.
+// 188-285. A writer keeps every key it is given, so a channel is one of
+// four fixed encodings, chosen by channel and not by the keys.
 // Omitted: sync markers (BlendSpace.cpp:573-729); no clip of the game
 // carries a marker.
 //
@@ -93,6 +96,8 @@ inline constexpr std::uint32_t kClipEventWords = 5;
 inline constexpr std::uint32_t kClipLoops = 1U << 0U;
 inline constexpr std::uint32_t kClipHasBlendIn = 1U << 1U;
 inline constexpr std::uint32_t kClipHasBlendOut = 1U << 2U;
+// Whether the clip loops is known: kClipLoops then says it.
+inline constexpr std::uint32_t kClipLoopKnown = 1U << 3U;
 
 // A u32 in the file. How a value between two keys is made (sampling.hpp).
 // Omitted: Cubic (animation.md, invariant 4). The original makes every
@@ -132,7 +137,7 @@ enum class ClipKeyEncoding : std::uint8_t {
   return 0;
 }
 
-// A u32 in the file. The original's per-clip event tables, by their tags.
+// A u32 in the file. The per-clip event tables, by their tags.
 enum class ClipEventKind : std::uint8_t {
   Se = 0,
   Vo = 1,
@@ -247,6 +252,9 @@ public:
     return header_.weight_track_count;
   }
   [[nodiscard]] std::uint32_t event_count() const noexcept { return header_.event_count; }
+  // Whether the clip states if it loops (rule 2).
+  [[nodiscard]] bool has_loop() const noexcept { return (header_.flags & kClipLoopKnown) != 0U; }
+  // Meaningful only when has_loop().
   [[nodiscard]] bool loops() const noexcept { return (header_.flags & kClipLoops) != 0U; }
   // The clip's length in seconds: end over rate.
   [[nodiscard]] float seconds() const noexcept { return header_.end / header_.rate; }

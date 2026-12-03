@@ -72,7 +72,8 @@ const ShapeSpec kGround{"polymsh1",
                         {{0, 1, 2, 0x0500}, {2, 1, 3, 0x0700}}};
 const ShapeSpec kWall{"np_wall", 0x66U, {5, 0, 0, 5, 2, 0, 5, 0, 2}, {{0, 1, 2, 0}}};
 
-// (hit_reader.hpp, contracts 1 and 2): fields as stored in table order; the
+// (hit_reader.hpp, contracts 1 and 2): fields as stored in table order, the
+// positions changed by the original's basis, (-z, -x, y); the
 // records found by name whatever their case, one absent giving no shapes;
 // one row per HitReadError, naming the shape and, from a container, the
 // record.
@@ -82,7 +83,8 @@ void read_record() {
   require(record.shapes.size() == 2U, "two shapes");
   const cc::HitShape& ground = record.shapes[0];
   require(ground.name == "polymsh1" && ground.flags == 0x64U, "name and flags");
-  require(ground.positions == kGround.positions, "positions as stored");
+  require(ground.positions == std::vector<float>{0, 0, 0, -1, 0, 0, 0, -1, 0, -1, -1, 0},
+          "positions in the engine's frame");
   require(ground.indices == std::vector<std::uint32_t>{0, 1, 2, 2, 1, 3}, "indices as stored");
   require(ground.attributes == std::vector<std::uint16_t>{0x0500, 0x0700}, "attributes");
   require(record.shapes[1].name == "np_wall" && record.shapes[1].indices.size() == 3U,

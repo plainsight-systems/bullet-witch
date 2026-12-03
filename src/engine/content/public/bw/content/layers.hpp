@@ -27,14 +27,28 @@
 //   missing asset reports it (invariant 10).
 //   The converted cache record is the text file kConvertedCacheRecordFile in
 //   the converted layer's directory, lines "key=value" ended by '\n', keys
-//   in this order and each exactly once: format_version (decimal
+//   in this order, the first three each exactly once: format_version (decimal
 //   kCookedFormatVersion), install_path (the path the converter was given,
 //   verbatim; may hold any byte but '\n'), graphics_containers (decimal
-//   count the converter saw). parse_converted_cache_record names the first
+//   count the converter saw), then optionally transaction (the converter
+//   run that wrote the record, any bytes but '\n', at least one; absent
+//   means none is named, and the record holds an empty one, which
+//   open_layers refuses).
+//   parse_converted_cache_record names the first
 //   failure and the 1-based line; encode writes the same form, so the two
 //   round-trip. VersionMismatch is reported after the whole file parsed.
 //   open_layers: the converted directory must exist, hold a record that
-//   parses and carries kCookedFormatVersion; an overrides or published
+//   parses and carries kCookedFormatVersion, and whose transaction is
+//   admitted: `import-slice <set> <hash>`, a complete slice import (<set>
+//   a non-empty word, <hash> 64 lower-case hex digits), or
+//   `import-characters`, the small character fixture, the one explicit
+//   exception to the slice. A record with no transaction is
+//   ConvertedRecordUntransacted; one with another transaction (a stage
+//   collision `convert`, say) ConvertedRecordNotAdmitted. The record is the
+//   cache's admission, which the converter's character and slice imports
+//   remove before anything else and write last, for a complete run only,
+//   so a cache such a run left incomplete is ConvertedRecordMissing; an
+//   overrides or published
 //   directory, when given, must exist. A failure is returned
 //   as a LayerError with the path in `detail`; a directory probe the OS
 //   refuses is LayerDirectoryUnreadable with the path and the OS message,
@@ -94,6 +108,7 @@ struct ConvertedCacheRecord {
   std::uint32_t format_version{};
   std::string install_path{};
   std::uint32_t graphics_containers{};
+  std::string transaction{};
   [[nodiscard]] friend bool operator==(const ConvertedCacheRecord&,
                                        const ConvertedCacheRecord&) = default;
 };
@@ -131,6 +146,11 @@ enum class LayerError : std::uint8_t {
   ConvertedRecordUnreadable,
   ConvertedRecordInvalid,
   ConvertedRecordVersionMismatch,
+  // A record that names no transaction: one an earlier converter wrote.
+  ConvertedRecordUntransacted,
+  // A record whose transaction is neither a complete slice import nor the
+  // character fixture.
+  ConvertedRecordNotAdmitted,
 };
 
 // The enumerator's name as written above, for a failure line.

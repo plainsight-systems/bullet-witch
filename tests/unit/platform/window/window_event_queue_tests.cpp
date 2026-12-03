@@ -1,6 +1,8 @@
 // Unit test: the invariants of WindowEventQueue (bw/platform/window/window.hpp),
-// one scenario per CTest entry, and the four of WindowInputBuffer in one
-// scenario. Each scenario names the invariant it asserts.
+// one scenario per CTest entry, the four of WindowInputBuffer in one
+// scenario, and the cursor capture policy (cursor_capture.hpp) in one. Each
+// scenario names the invariant it asserts.
+#include "bw/platform/window/cursor_capture.hpp"
 #include "bw/platform/window/window.hpp"
 
 #include "bw/testing/harness.hpp"
@@ -208,6 +210,37 @@ void input_buffer() {
   require(!buffer.pop(popped), "nothing else was kept");
 }
 
+// (cursor_capture.hpp, contracts 2 to 5 and 7): chord release, Escape while held, the last
+// release clearing the latch and the want, a fresh press, focus loss clearing a latch.
+void capture_policy() {
+  using bw::platform::CaptureRequest;
+  bw::platform::CursorCapturePolicy policy;
+  policy.focus(true);
+  policy.press(MouseButton::Left, true);
+  policy.press(MouseButton::Middle, true);
+  require(policy.request() == CaptureRequest::Capture, "a press in the viewport asks capture");
+  policy.actual(true);
+  policy.release(MouseButton::Left);
+  require(policy.wanted() && policy.request() == CaptureRequest::None,
+          "capture holds while another button is down");
+  policy.escape();
+  require(policy.latched() && policy.request() == CaptureRequest::Release,
+          "Escape while held releases and latches");
+  policy.press(MouseButton::Right, true);
+  policy.release(MouseButton::Middle);
+  require(!policy.wanted() && policy.latched(), "no press or early release ends the latch");
+  policy.release(MouseButton::Right);
+  policy.press(MouseButton::Left, true);
+  require(!policy.latched() && policy.wanted(), "the last release clears the latch");
+  policy.release(MouseButton::Left);
+  require(!policy.wanted(), "the last release stops wanting capture");
+  policy.press(MouseButton::Left, true);
+  policy.escape();
+  policy.focus(false);
+  policy.focus(true);
+  require(!policy.wanted() && !policy.latched(), "focus loss clears it; its return asks nothing");
+}
+
 using Scenario = bw::testing::Scenario<void>;
 
 constexpr std::array kScenarios{
@@ -217,6 +250,7 @@ constexpr std::array kScenarios{
     Scenario{"full_queue_drops_and_reports", &full_queue_drops_and_reports},
     Scenario{"mouse_moves_coalesce", &mouse_moves_coalesce},
     Scenario{"input_buffer", &input_buffer},
+    Scenario{"capture_policy", &capture_policy},
 };
 
 } // namespace

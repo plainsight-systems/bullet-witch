@@ -4,8 +4,6 @@
 #include "bw/animation/clip_set_asset.hpp"
 #include "bw/animation/rig_asset.hpp"
 #include "bw/animation/skeleton_asset.hpp"
-#include "bw/cloth/bodies_asset.hpp"
-#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
@@ -65,19 +63,13 @@
 //   that is present sets its flag.
 //   Skeleton: a control point whose bones and weights differ in count, or
 //   an absent one with influences, is refused as ControlPointInvalid for
-//   that point, before any byte is written. The rig id is the last string
-//   of the table.
+//   that point, before any byte is written. The rig id, then the secondary
+//   id, are the last strings of the table; an empty one adds no byte.
 //   Rig: names are added to the string table in section order (layers,
-//   mask entries, nodes, colliders, aims' names and end bones, turns,
-//   groups); an empty name is written as offset 0 and length 0.
-//   Mesh: the string table holds the skeleton id, the cloth id, then the
-//   track bindings' names; an empty id adds no byte. A group's cloth
-//   binding records follow its index bytes. A group whose binding is not
-//   empty and does not hold vertex_count records is refused as
-//   ClothBindingOutOfBounds for that group, before any byte is written.
-//   Cloth: a tether table that does not hold one record a particle is
-//   refused as SectionOutOfBounds, the tether section's size being
-//   particle_count records. The string table holds the bodies id alone.
+//   mask entries, aims' names and end bones, turns, groups); an empty name
+//   is written as offset 0 and length 0.
+//   Mesh: the string table holds the skeleton id, then the track
+//   bindings' names; an empty id adds no byte.
 namespace bw::content_converter {
 
 namespace {
@@ -165,16 +157,14 @@ std::uint64_t mesh_bytes(const MeshAssetData& data) noexcept {
   for (const std::vector<std::uint32_t>& map : data.bone_maps) {
     total += map.size() * sizeof(std::uint32_t);
   }
-  total += data.skeleton_id.size() + data.cloth_id.size();
+  total += data.skeleton_id.size();
   total += data.clusters.size() * sizeof(geometry::MeshClusterRecord);
   total += data.levels.size() * sizeof(geometry::MeshLevelRecord);
   for (const MeshTrackBindingData& b : data.track_bindings) {
     total += sizeof(geometry::MeshTrackBindingRecord) + b.track.size() + b.parameter.size();
   }
   for (const MeshGroupData& g : data.groups) {
-    total += g.stream0.size() + g.stream1.size() + (g.indices.size() * 2U) +
-             (g.cloth_binding.size() * sizeof(geometry::MeshClothBindingRecord)) +
-             (kAlignment * 4U);
+    total += g.stream0.size() + g.stream1.size() + (g.indices.size() * 2U) + (kAlignment * 4U);
   }
   return total;
 }
@@ -193,11 +183,6 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
       failure = failure_of(E::StreamSizeMismatch, u32(g));
       return {};
     }
-    if (!data.groups[g].cloth_binding.empty() &&
-        data.groups[g].cloth_binding.size() != data.groups[g].vertex_count) {
-      failure = failure_of(E::ClothBindingOutOfBounds, u32(g));
-      return {};
-    }
   }
   geometry::MeshPayloadHeader h{};
   h.group_count = u32(data.groups.size());
@@ -213,7 +198,6 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
   h.bone_entry_count = u32(entries.size());
   Strings strings;
   const Strings::Slice skeleton = strings.add(data.skeleton_id);
-  const Strings::Slice cloth = strings.add(data.cloth_id);
   std::vector<geometry::MeshTrackBindingRecord> bindings;
   for (const MeshTrackBindingData& b : data.track_bindings) {
     const Strings::Slice track = strings.add(b.track);
@@ -224,8 +208,6 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
   h.string_bytes = u32(strings.bytes().size());
   h.skeleton_id_offset = skeleton.offset;
   h.skeleton_id_length = skeleton.length;
-  h.cloth_id_offset = cloth.length == 0U ? 0U : cloth.offset;
-  h.cloth_id_length = cloth.length;
   h.bounds_max = data.bounds_max;
   h.bounds_min = data.bounds_min;
   h.center = data.center;
@@ -270,9 +252,6 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
     record.first_draw = group.first_draw;
     record.draw_count = group.draw_count;
     record.morph_set = group.morph_set;
-    if (!group.cloth_binding.empty()) {
-      record.cloth_binding_offset = u32(out.append(std::as_bytes(std::span(group.cloth_binding))));
-    }
     out.write(h.groups_offset + (g * sizeof(geometry::MeshGroupRecord)), record);
   }
   out.write(header_at, h);
@@ -351,14 +330,13 @@ std::vector<std::byte> encode_skeleton_asset(const SkeletonAssetData& data,
     total += sizeof(animation::ControlPointRecord) +
              (point.bones.size() * sizeof(animation::ControlPointInfluenceRecord));
   }
-  total += data.rig_id.size();
+  total += data.rig_id.size() + data.secondary_id.size();
   if (total > kMaxPayloadBytes) {
     failure = failure_of(E::SectionOutOfBounds, 0);
     return {};
   }
   animation::SkeletonPayloadHeader h{};
   h.bone_count = u32(data.bones.size());
-  h.bind_block = static_cast<std::uint32_t>(data.bind_block);
   Strings strings;
   std::vector<animation::BoneRecord> records;
   for (const BoneData& bone : data.bones) {
@@ -366,12 +344,9 @@ std::vector<std::byte> encode_skeleton_asset(const SkeletonAssetData& data,
     animation::BoneRecord r{};
     r.name_offset = name.offset;
     r.name_length = name.length;
-    r.id = bone.id;
     r.parent = bone.parent;
-    r.field_12 = bone.field_12;
-    r.field_20 = bone.field_20;
-    r.a = bone.a;
-    r.b = bone.b;
+    r.local_rest = bone.local_rest;
+    r.inverse_bind = bone.inverse_bind;
     records.push_back(r);
   }
   std::vector<animation::ControlPointRecord> points;
@@ -393,6 +368,9 @@ std::vector<std::byte> encode_skeleton_asset(const SkeletonAssetData& data,
   const Strings::Slice rig = strings.add(data.rig_id);
   h.rig_id_offset = rig.length == 0U ? 0U : rig.offset;
   h.rig_id_length = rig.length;
+  const Strings::Slice secondary = strings.add(data.secondary_id);
+  h.secondary_id_offset = secondary.length == 0U ? 0U : secondary.offset;
+  h.secondary_id_length = secondary.length;
   h.control_point_count = u32(points.size());
   h.control_point_influence_count = u32(influences.size());
   h.string_bytes = u32(strings.bytes().size());
@@ -628,7 +606,8 @@ std::vector<std::byte> encode_clip_asset(const ClipAssetData& data, EncodeFailur
   h.end = data.end;
   h.rate = data.rate;
   h.interpolation = static_cast<std::uint32_t>(data.interpolation);
-  h.flags = (data.loops ? animation::kClipLoops : 0U) |
+  h.flags = (data.loops.has_value() ? animation::kClipLoopKnown : 0U) |
+            (data.loops.value_or(false) ? animation::kClipLoops : 0U) |
             (data.blend_in_seconds ? animation::kClipHasBlendIn : 0U) |
             (data.blend_out_seconds ? animation::kClipHasBlendOut : 0U);
   h.blend_in_seconds = data.blend_in_seconds.value_or(0.0F);
@@ -714,13 +693,12 @@ std::vector<std::byte> encode_clip_set_asset(const ClipSetData& data, EncodeFail
 std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& failure) {
   using E = animation::RigAssetError;
   failure = {};
-  std::uint64_t total = sizeof(animation::RigPayloadHeader) + (kAlignment * 13U);
+  std::uint64_t total = sizeof(animation::RigPayloadHeader) + (kAlignment * 10U);
+  for (const RigFaceSlotData& slot : data.face_slots) {
+    total += sizeof(animation::RigFaceSlotRecord) + slot.clip.size();
+  }
   total += data.layers.size() * sizeof(animation::RigLayerRecord);
   total += data.masks.size() * sizeof(animation::RigMaskRecord);
-  total += data.chains.size() * sizeof(animation::RigChainRecord);
-  total += data.nodes.size() * sizeof(animation::RigNodeRecord);
-  total += data.links.size() * sizeof(animation::RigLinkRecord);
-  total += data.colliders.size() * sizeof(animation::RigColliderRecord);
   total += data.roots.size() * sizeof(animation::RigRootRecord);
   total += data.aims.size() * sizeof(animation::RigAimRecord);
   for (const std::string& group : data.groups) {
@@ -733,12 +711,6 @@ std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& fail
     for (const RigMaskEntryData& entry : mask) {
       total += sizeof(animation::RigMaskEntryRecord) + entry.bone.size();
     }
-  }
-  for (const RigNodeData& node : data.nodes) {
-    total += node.bone.size();
-  }
-  for (const RigColliderData& collider : data.colliders) {
-    total += collider.bone.size();
   }
   for (const RigAimData& aim : data.aims) {
     total += aim.name.size() + aim.end_bone.size();
@@ -771,25 +743,6 @@ std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& fail
       entries.push_back({name(entry.bone), static_cast<std::uint32_t>(entry.kind), entry.value});
     }
   }
-  std::vector<animation::RigNodeRecord> nodes;
-  nodes.reserve(data.nodes.size());
-  for (const RigNodeData& node : data.nodes) {
-    animation::RigNodeRecord r{};
-    r.parent = node.parent;
-    r.place = static_cast<std::uint32_t>(node.place);
-    r.a = node.a;
-    r.b = node.b;
-    r.bone = name(node.bone);
-    r.collider_mask = node.collider_mask;
-    nodes.push_back(r);
-  }
-  std::vector<animation::RigColliderRecord> colliders;
-  colliders.reserve(data.colliders.size());
-  for (const RigColliderData& collider : data.colliders) {
-    animation::RigColliderRecord r = collider.record;
-    r.bone = name(collider.bone);
-    colliders.push_back(r);
-  }
   std::vector<animation::RigAimRecord> aims;
   aims.reserve(data.aims.size());
   std::vector<animation::RigAimTurnRecord> turns;
@@ -812,14 +765,21 @@ std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& fail
   for (const std::string& group : data.groups) {
     groups.push_back({name(group)});
   }
+  std::vector<animation::RigFaceSlotRecord> face_slots;
+  face_slots.reserve(data.face_slots.size());
+  for (const RigFaceSlotData& slot : data.face_slots) {
+    face_slots.push_back({name(slot.clip), slot.layer, 0U});
+  }
   animation::RigPayloadHeader h{};
+  h.face_slot_count = u32(face_slots.size());
+  if (data.pitch_limits_degrees) {
+    h.flags = animation::kRigHasPitchLimits;
+    h.pitch_limits_degrees = *data.pitch_limits_degrees;
+    h.pitch_no_clamp_degrees = data.pitch_no_clamp_degrees;
+  }
   h.layer_count = u32(layers.size());
   h.mask_count = u32(masks.size());
   h.mask_entry_count = u32(entries.size());
-  h.chain_count = u32(data.chains.size());
-  h.node_count = u32(nodes.size());
-  h.link_count = u32(data.links.size());
-  h.collider_count = u32(colliders.size());
   h.root_count = u32(data.roots.size());
   h.aim_count = u32(aims.size());
   h.aim_turn_count = u32(turns.size());
@@ -830,89 +790,16 @@ std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& fail
   h.layers_offset = u32(out.append(std::as_bytes(std::span(layers))));
   h.masks_offset = u32(out.append(std::as_bytes(std::span(masks))));
   h.mask_entries_offset = u32(out.append(std::as_bytes(std::span(entries))));
-  h.chains_offset = u32(out.append(std::as_bytes(std::span(data.chains))));
-  h.nodes_offset = u32(out.append(std::as_bytes(std::span(nodes))));
-  h.links_offset = u32(out.append(std::as_bytes(std::span(data.links))));
-  h.colliders_offset = u32(out.append(std::as_bytes(std::span(colliders))));
   h.roots_offset = u32(out.append(std::as_bytes(std::span(data.roots))));
   h.aims_offset = u32(out.append(std::as_bytes(std::span(aims))));
   h.aim_turns_offset = u32(out.append(std::as_bytes(std::span(turns))));
   h.groups_offset = u32(out.append(std::as_bytes(std::span(groups))));
+  h.face_slots_offset = u32(out.append(std::as_bytes(std::span(face_slots))));
   h.strings_offset = u32(out.append(strings.bytes()));
   out.write(header_at, h);
   std::vector<std::byte> payload = out.take();
   animation::RigAssetView view;
   const animation::RigAssetFailure decoded = animation::decode_rig_asset(payload, view);
-  if (decoded.error != E::None) {
-    failure = failure_of(decoded.error, decoded.index);
-    return {};
-  }
-  return payload;
-}
-
-std::vector<std::byte> encode_cloth_asset(const ClothAssetData& data, EncodeFailure& failure) {
-  using E = cloth::ClothAssetError;
-  failure = {};
-  const std::uint64_t total = sizeof(cloth::ClothPayloadHeader) + (kAlignment * 5U) +
-                              (data.particles.size() * sizeof(cloth::ClothParticleRecord)) +
-                              (data.triangles.size() * sizeof(cloth::ClothTriangleRecord)) +
-                              (data.tethers.size() * sizeof(cloth::ClothTetherRecord)) +
-                              data.bodies_id.size();
-  if (total > kMaxPayloadBytes || data.tethers.size() != data.particles.size()) {
-    failure = failure_of(E::SectionOutOfBounds, 0);
-    return {};
-  }
-  cloth::ClothPayloadHeader h{};
-  h.constants = data.constants;
-  h.particle_count = u32(data.particles.size());
-  h.triangle_count = u32(data.triangles.size());
-  Strings strings;
-  const Strings::Slice bodies = strings.add(data.bodies_id);
-  h.string_bytes = u32(strings.bytes().size());
-  h.bodies_id_offset = bodies.offset;
-  h.bodies_id_length = bodies.length;
-  Builder out;
-  const std::size_t header_at = out.reserve(sizeof(h));
-  h.particles_offset = u32(out.append(std::as_bytes(std::span(data.particles))));
-  h.triangles_offset = u32(out.append(std::as_bytes(std::span(data.triangles))));
-  h.tethers_offset = u32(out.append(std::as_bytes(std::span(data.tethers))));
-  h.strings_offset = u32(out.append(strings.bytes()));
-  out.write(header_at, h);
-  std::vector<std::byte> payload = out.take();
-  cloth::ClothAssetView view;
-  const cloth::ClothAssetFailure decoded = cloth::decode_cloth_asset(payload, view);
-  if (decoded.error != E::None) {
-    failure = failure_of(decoded.error, decoded.index);
-    return {};
-  }
-  return payload;
-}
-
-std::vector<std::byte> encode_bodies_asset(const BodiesAssetData& data, EncodeFailure& failure) {
-  using E = cloth::BodiesAssetError;
-  failure = {};
-  const std::uint64_t total =
-      sizeof(cloth::BodiesPayloadHeader) + (kAlignment * 4U) +
-      (data.bodies.size() * sizeof(cloth::BodyRecord)) +
-      (data.collider_vertices.size() * sizeof(cloth::ColliderVertexRecord)) +
-      (data.collider_triangles.size() * sizeof(cloth::ColliderTriangleRecord));
-  if (total > kMaxPayloadBytes) {
-    failure = failure_of(E::SectionOutOfBounds, 0);
-    return {};
-  }
-  cloth::BodiesPayloadHeader h{};
-  h.body_count = u32(data.bodies.size());
-  Builder out;
-  const std::size_t header_at = out.reserve(sizeof(h));
-  h.bodies_offset = u32(out.append(std::as_bytes(std::span(data.bodies))));
-  h.collider_vertex_count = u32(data.collider_vertices.size());
-  h.collider_vertices_offset = u32(out.append(std::as_bytes(std::span(data.collider_vertices))));
-  h.collider_triangle_count = u32(data.collider_triangles.size());
-  h.collider_triangles_offset = u32(out.append(std::as_bytes(std::span(data.collider_triangles))));
-  out.write(header_at, h);
-  std::vector<std::byte> payload = out.take();
-  cloth::BodiesAssetView view;
-  const cloth::BodiesAssetFailure decoded = cloth::decode_bodies_asset(payload, view);
   if (decoded.error != E::None) {
     failure = failure_of(decoded.error, decoded.index);
     return {};

@@ -51,29 +51,29 @@ float horizontal_fov_degrees(float vertical_degrees, float aspect) noexcept {
 math::Vector3f forward(float yaw_degrees, float pitch_degrees) noexcept {
   const float yaw = yaw_degrees * kDegreesToRadians;
   const float pitch = pitch_degrees * kDegreesToRadians;
-  return math::Vector3f{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
-                        -std::cos(yaw) * std::cos(pitch)};
+  return math::Vector3f{std::cos(yaw) * std::cos(pitch), std::sin(yaw) * std::cos(pitch),
+                        std::sin(pitch)};
 }
 
 math::Vector3f right(float yaw_degrees) noexcept {
   const float yaw = yaw_degrees * kDegreesToRadians;
-  return math::Vector3f{std::cos(yaw), 0.0F, std::sin(yaw)};
+  return math::Vector3f{-std::sin(yaw), std::cos(yaw), 0.0F};
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 math::Vector3f up(float yaw_degrees, float pitch_degrees) noexcept {
-  return right(yaw_degrees).cross(forward(yaw_degrees, pitch_degrees));
+  return forward(yaw_degrees, pitch_degrees).cross(right(yaw_degrees));
 }
 
 // The yaw of forward(yaw, 0) that points where `rotation` turns an
-// object's forward (-z): sin(yaw) = d.x and -cos(yaw) = d.z.
+// object's forward (+x): cos(yaw) = d.x and sin(yaw) = d.y.
 float facing_yaw_degrees(const math::Quaternion4f& rotation) noexcept {
   const math::Vector3f direction = rotation.rotate(
       math::Vector3f{world::kObjectForwardX, world::kObjectForwardY, world::kObjectForwardZ});
-  if (direction.x == 0.0F && direction.z == 0.0F) {
+  if (direction.x == 0.0F && direction.y == 0.0F) {
     return 0.0F;
   }
-  float yaw = std::atan2(direction.x, -direction.z) * kRadiansToDegrees;
+  float yaw = std::atan2(direction.y, direction.x) * kRadiansToDegrees;
   if (yaw < 0.0F) {
     yaw += 360.0F;
   }

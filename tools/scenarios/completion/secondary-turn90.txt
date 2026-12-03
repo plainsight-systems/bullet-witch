@@ -1,0 +1,25 @@
+# Her secondary rig's dense replay of a stand, a start into a walk and a
+# 90 degree turn while walking, in the character viewer (development
+# trace, --replay; viewer_options.hpp), one costume a run:
+#   character_viewer --cache <cooked secondary cache> --asset model.pwN.mesh
+#     --fixed-step 0.016666666666666667 --script <this file>
+#     --trace trace.json --replay replay.jsonl
+# The paired run without the simulation takes --secondary off --surface
+# DIR and this script with every `tick N` written as N dumps, so a
+# surface is written each frame.
+play base model.pw0.motion.compress.pw0_stand_l loop
+tick 59
+dump t-stand.png
+play base model.pw0.motion.compress.pw0_walk_l loop blend 0.2
+advance 1.5
+tick 29
+dump t-start.png
+turn 90 0.5
+tick 14
+dump t-turn45.png
+tick 14
+dump t-turn90.png
+tick 29
+dump t-walk.png
+tick 59
+dump t-settle.png

@@ -46,7 +46,8 @@
 //      a. every draw of the mesh names a material (DrawWithoutMaterial,
 //         index the draw);
 //      b. for each material of the model, in index order: each texture
-//         the model holds for it is 2D (TextureNotTexture2D, index the
+//         the model holds for it is 2D, and its environment texture a cube
+//         (materials::kEnvironmentTexture; TextureNotTexture2D, index the
 //         material, name the parameter); create_material from its asset,
 //         those textures and the one sampler (MaterialFailed, index the
 //         material, material_error and name from create_material); an
@@ -152,6 +153,26 @@
 //      tracks (track_binding.hpp, contract 2) and queues each changed
 //      instance's block (material_buffer.hpp, contract 5a). A model with
 //      no binding does nothing.
+//   2f. create_models_draw(device, models, ...) is create_model_draw over
+//      several models drawn as one scene (a stage's meshes): a, b and c for
+//      each model in order, every material an instance of its own in
+//      `material_buffer` (instances and slots hold model 0's materials,
+//      then model 1's, ...); one pipeline per distinct (permutation, blend
+//      mode) over all of them, so each table index is recorded once; and
+//      draw_pipelines and draw_materials over every model's draws in order,
+//      model k's first at model_first_draw[k]; then e for every model with
+//      one copy, the bound draws and draw_slot's d counted over every
+//      model's draws (model k's draw d is model_first_draw[k] + d), models
+//      in order. The models listed in `background` draw background
+//      instances (scene/instance.hpp, kInstanceBackground): their draws
+//      take pipelines of their own, keyed by (permutation, blend mode,
+//      background), with no table index, no face culled (a background is
+//      seen from inside) and depth tested LessEqual and not written,
+//      whatever the blend mode, since no depth draw meets them;
+//      record_model_draw issues a background record with such a pipeline.
+//      A failure
+//      names the model's mesh id in its detail and its index is the draw
+//      or material counted over all the models.
 //   5. On a failure of create_model_draw `out` is left empty. The detail
 //      text is for a person; its wording is not part of the contract.
 //
@@ -171,6 +192,8 @@ struct ModelPipeline {
   // blended mode, whose draws the CPU issues.
   std::uint32_t table_index{};
   rhi::Ref<rhi::GraphicsPipeline> pipeline{};
+  // Contract 2f: a background model's pipeline.
+  bool background{};
 };
 
 struct ModelDraw {
@@ -187,6 +210,8 @@ struct ModelDraw {
   std::vector<std::uint32_t> draw_materials{};
   rhi::Ref<rhi::Sampler> sampler{};
   rhi::Ref<rhi::RasterizerState> rasterizer{};
+  // Contract 2f: no face culled, for a background's pipelines.
+  rhi::Ref<rhi::RasterizerState> rasterizer_inside{};
   // Depth tested Equal, and tested LessEqual; neither written.
   rhi::Ref<rhi::DepthStencilState> depth_equal{};
   rhi::Ref<rhi::DepthStencilState> depth_read{};
@@ -206,6 +231,9 @@ struct ModelDraw {
   materials::TrackBindings bindings{};
   // The indices apply_model_tracks' last call changed; storage kept.
   std::vector<std::uint32_t> changed_instances{};
+  // Contract 2f: for each model, the index of its first draw in
+  // draw_pipelines and draw_materials; empty for create_model_draw.
+  std::vector<std::uint32_t> model_first_draw{};
 };
 
 enum class ModelDrawError : std::uint8_t {
@@ -242,6 +270,14 @@ struct ModelDrawFailure {
                                                  scene::PipelineTable& table,
                                                  rhi::Format color_format, std::uint32_t copies,
                                                  ModelDraw& out);
+
+[[nodiscard]] ModelDrawFailure create_models_draw(rhi::Device& device,
+                                                  std::span<const ModelResources* const> models,
+                                                  const std::filesystem::path& shader_directory,
+                                                  materials::MaterialBuffer& material_buffer,
+                                                  scene::PipelineTable& table,
+                                                  rhi::Format color_format, ModelDraw& out,
+                                                  std::span<const std::uint32_t> background = {});
 
 // Preconditions: copy is below the copies `draw` was created with and d is
 // below the model's draw count.

@@ -1,0 +1,5 @@
+1 set PadRightX 1
+32 mark side
+64 set PadRightX 0
+70 mark front
+70 end

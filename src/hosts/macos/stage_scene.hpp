@@ -4,12 +4,23 @@
 #include "host_scene.hpp"
 #include "model_scene.hpp"
 
+#include "bw/game/stage/stage_package.hpp"
 #include "bw/hosts/game_host_options.hpp"
 #include "bw/rendering/graph/builder.hpp"
 #include "bw/rendering/graph/declaration.hpp"
 #include "bw/rendering/model_scene.hpp"
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/format.hpp"
+#include "bw/rendering/stage_scene.hpp"
+#if BW_CAPTURE_TRACE
+#include "bw/rendering/postprocess/grade.hpp"
+#include "bw/rendering/postprocess/post_chain.hpp"
+#include "bw/rendering/rhi/viewport.hpp"
+#include "bw/rendering/scene/fixture_light.hpp"
+
+#include <cstdint>
+#include <optional>
+#endif // BW_CAPTURE_TRACE
 
 #include <memory>
 #include <string>
@@ -41,9 +52,35 @@ namespace bw::hosts {
 // The shell sets the inherited inputs each frame (her view, her
 // transform, the cut flag, the clock); `scene` is her model and `stage`
 // the piece, drawn at the identity. Neither is moved.
+// --stage: the stage package drawn as one scene beside her model, into one
+// depth and one colour (bw/rendering/stage_scene.hpp).
 struct StageScene final : AssetScene {
-  std::unique_ptr<rendering::ModelScene> stage{std::make_unique<rendering::ModelScene>()};
+  game::StagePackage package{};
+  std::unique_ptr<rendering::StagePackageScene> stage{
+      std::make_unique<rendering::StagePackageScene>()};
   std::string stage_asset{};
+#if BW_CAPTURE_TRACE
+  // What the last declare drew with, for the light trace (light_trace.hpp):
+  // the frame's scene colour and post frame, the capture the camera's eye
+  // selected, the stage's frame inputs, the grade, the size, the chain's
+  // time step and reset, and the block her draws took.
+  struct LightFrame {
+    graph::TextureHandle scene_color{};
+    postprocess::PostFrame post{};
+    std::uint32_t capture{};
+    rendering::StageFrameInputs inputs{};
+    postprocess::Grade grade{};
+    rhi::Extent2 size{};
+    float delta_seconds{};
+    bool reset{};
+    scene::FixtureLight character_light{};
+    // --fixed-exposure was given (set at build, kept across frames).
+    bool fixed_exposure{};
+  };
+  LightFrame light_frame{};
+  // --character-components: her draws' scales; empty to take the stage's.
+  std::optional<rendering::LightComponents> character_components{};
+#endif // BW_CAPTURE_TRACE
 
   [[nodiscard]] bool declare(rhi::Device& device, graph::FrameGraph& graph,
                              graph::TextureHandle target, rhi::Extent2 size,

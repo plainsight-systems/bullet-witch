@@ -18,11 +18,11 @@
 // `remaster.chara.<name>.rig`). The parse is a pure function of the text
 // and the cook a pure function of the description: a rig names bones and
 // holds what its author stated, and is bound to each model that uses it
-// at run time, so no skeleton is read here. Two statements belong to the
-// conversion of the models the description lists and not to the rig:
-// `garment`, which says which of their geometry is cloth and holds the
-// garment's block, and `body_min_size`, which sizes their bodies
-// (conversion.hpp, "Cloth and bodies"; cloth_conversion.hpp).
+// at run time, so no skeleton is read here. The description also holds the
+// game's secondary-motion content: the `garment`, `body_min_size` and
+// `cloth_wind` statements and every chain's statements other than its
+// roots. The parse reads and checks them; the cook writes none of them,
+// since the rig asset carries no secondary motion.
 //
 // Grammar. One statement per line; words separated by spaces or tabs; a
 // blank line or one whose first word starts with '#' is skipped; a '\r'
@@ -40,18 +40,16 @@
 //                                 whose names begin with a PREFIX,
 //                                 bytewise, and its geometry the triangles
 //                                 with a vertex weighted to one of them;
-//                                 DEGREES is the cone that sizes its max
-//                                 distances (cloth_conversion.hpp,
-//                                 max_distances). The rig's own data does
-//                                 not hold it or its block. This project's
-//                                 statement: which geometry is cloth is
-//                                 an artist's choice the sources leave to
-//                                 the author, and the cone is the
-//                                 original's value
+//                                 DEGREES is the cone that limits its
+//                                 sway. The rig's own data does not hold
+//                                 it or its block. This project's
+//                                 statement: which geometry sways is an
+//                                 artist's choice the sources leave to the
+//                                 author, and the cone is the original's
+//                                 value
 //   In a garment's block, its values in the words of the chain's
 //   statements below, each stated once and all three required, on the
-//   interval cloth_conversion.hpp's kGarmentStepSeconds (the game's chain
-//   step, 1/30 s):
+//   game's chain step, 1/30 s:
 //     gravity X Y Z               the garment's gravity, metres a second
 //                                 squared, the description's space
 //     damping VALUE               the share of its velocity a particle
@@ -60,8 +58,7 @@
 //                                 the share of the reference bone's
 //                                 movement along each world axis a
 //                                 particle does not follow is X, Y, Z
-//                                 times SLOPE * noise + OFFSET
-//                                 (bw/cloth/simulation.hpp, step 2); X, Y
+//                                 times SLOPE * noise + OFFSET; X, Y
 //                                 and Z each 0 to 1, SLOPE and OFFSET at
 //                                 least 0, SLOPE + OFFSET finite in single
 //                                 precision, and each of X, Y, Z times
@@ -69,18 +66,16 @@
 //   This project's statements: the values are the game's chain record for
 //   the garment.
 //   body_min_size METRES          the minimum bone size of the characters'
-//                                 bodies (cloth_conversion.hpp,
-//                                 fit_bodies); once. Belongs to no block.
+//                                 bodies; once. Belongs to no block.
 //                                 This project's value: the source's
 //                                 default of 0.20 loses the feet and the
 //                                 pelvis of the game's models, 0.17 keeps
 //                                 every one
-//   cloth_wind X Y Z              the cloth's own wind of the characters'
+//   cloth_wind X Y Z              the own wind of the characters'
 //                                 garments, a velocity in m/s in the
-//                                 description's space (the conversion
-//                                 negates z, as the build does a chain's
-//                                 idle wind); once, optional, (0, 0, 0)
-//                                 without one. Belongs to no block
+//                                 description's space; once, optional,
+//                                 (0, 0, 0) without one. Belongs to no
+//                                 block
 //   layer NAME base|additive      a layer of the stack, in stack order
 //   layer NAME override MASK      an override layer and its mask's name
 //   group NAME LAYER [LAYER]...   a group: the layers, by their `layer`
@@ -102,8 +97,7 @@
 //   cone DEGREES
 //   idle_wind X Y Z STRENGTH
 //   gust_scale VALUE              what a gust's speed in m/s is multiplied
-//                                 by for this chain (controls.hpp,
-//                                 contract 5); above 0; once in every
+//                                 by for this chain; above 0; once in every
 //                                 chain: a chain without it, with a
 //                                 second, or with a value not above 0,
 //                                 is InvalidNumber, named at the `chain`
@@ -158,37 +152,33 @@
 //      outside the range its grammar line states, named at its statement;
 //      a garment whose `gravity`, `damping` or `world_damping` values
 //      differ from the first garment's, named at its statement: a
-//      description's garments are one cloth to the step, with one set of
-//      constants); BodyMinSizeInvalid (a `body_min_size` not
-//      above 0, a second `body_min_size`, or a description with a
-//      `garment` and no `body_min_size`, named at the first `garment`'s
-//      line). `cone` misspelled is UnknownKeyword; a `garment` with no
-//      PREFIX is ArgumentCount. A second `cloth_wind` is GarmentInvalid.
+//      description's garments share one set of constants); BodyMinSizeInvalid (a `body_min_size`
+//      not above 0, a second `body_min_size`, or a description with a `garment` and no
+//      `body_min_size`, named at the first `garment`'s line). `cone` misspelled is UnknownKeyword;
+//      a `garment` with no PREFIX is ArgumentCount. A second `cloth_wind` is GarmentInvalid.
 //   2. cook_rig(description, out) writes the rig's data
 //      (bw/animation/rig_asset.hpp), a pure function of the description.
 //      It needs no skeleton: every bone stays a name, and what depends on
 //      a model's bones or proportions is made when the rig is bound to
 //      that model (bw/animation/bound_rig.hpp, bind_rig):
-//      a. a layer's mask resolves against the masks (MaskUnknown); node,
-//         root and collider references resolve within their chain
-//         (ReferenceInvalid); a group's LAYER words resolve against the
+//      a. a layer's mask resolves against the masks (MaskUnknown); a
+//         group's LAYER words resolve against the
 //         layers' names, and no layer is named twice by the groups
 //         (GroupInvalid); each names the statement's line. Groups are
 //         written in file order and each layer carries its group's index;
 //         a base layer in a group or two groups of one NAME fail by the
-//         decoder's rule (rig_asset.hpp, rules 2 and 9);
+//         decoder's rule (rig_asset.hpp, rules 2 and 6);
 //      b. a `bone NAME WEIGHT` statement is a Bone mask entry and a
-//         `branch NAME DEPTH` statement a Branch entry, in file order; a
-//         node's place is Root, Bone or Mid as its statement says; the
-//         chain's `damping` and three `per_length` values are written on
-//         the chain as stated;
+//         `branch NAME DEPTH` statement a Branch entry, in file order;
+//         every chain's `root` statements are root records, chains in file
+//         order and each chain's roots in index order, each its control
+//         point as stated;
 //      c. an aim's axis is normalized; degrees become radians;
 //      d. the description holds places and directions in the
-//         original's space, and the cook takes each into
-//         the engine's space (conversion.hpp, "Space") by negating its z:
-//         a capsule's centre and axis, a chain's gravity and idle wind
-//         direction, an aim's axis. `world_damping` is a factor per axis,
-//         not a direction, and is kept.
+//         original's numbers (source_bases.hpp, kOriginalBasis), and the
+//         cook changes each into the engine's frame by that basis: an
+//         aim's axis, in its bone's space, is (-z, -x, y) of the stated
+//         one.
 //      The result passes decode_rig_asset; a description the decoder
 //      would refuse fails here by the decoder's rule through
 //      encode_rig_asset.
@@ -198,9 +188,12 @@
 // the line), F.20.
 namespace bw::content_converter {
 enum class RigNodePlace : std::uint8_t { Root, Bone, Mid };
+enum class RigColliderKind : std::uint8_t { Capsule, Floor };
+// A node with no parent.
+inline constexpr std::int32_t kRigNoParent = -1;
 
 struct RigTextNode {
-  std::int32_t parent{animation::kNoRigIndex};
+  std::int32_t parent{kRigNoParent};
   RigNodePlace place{RigNodePlace::Bone};
   // Root: the chain's root index. Mid: the two nodes.
   std::uint32_t a{};
@@ -211,7 +204,7 @@ struct RigTextNode {
 };
 
 struct RigTextCollider {
-  animation::ColliderKind kind{animation::ColliderKind::Capsule};
+  RigColliderKind kind{RigColliderKind::Capsule};
   std::string bone{};
   std::array<float, 3> center{};
   std::array<float, 3> axis{};
@@ -351,10 +344,14 @@ struct RigTextParse {
 enum class RigCookError : std::uint8_t {
   None,
   MaskUnknown,
-  ReferenceInvalid,
   // encode_rig_asset refused the result; `encode` holds its failure.
   EncodeFailed,
   GroupInvalid,
+  // cook_exported_rig (exported_rig.hpp): the description's layers are not
+  // the exported stack's.
+  LayersDiffer,
+  // cook_exported_rig: the description's aims are not the exported ones.
+  AimsDiffer,
 };
 
 struct RigCookFailure {

@@ -12,7 +12,8 @@
 // bw/rendering/geometry/pulled_mesh_fixture.hpp: the generated cube.
 //
 // Contract (the header's): 24 vertices, four per face; 36 16-bit indices, two
-// triangles per face, wound counter-clockwise seen from outside; unit
+// triangles per face, wound counter-clockwise seen from outside in the
+// engine's left-handed axes; unit
 // half-extent centered at the origin. Stream 1 holds position float3 at
 // stride 12; stream 0 holds normal short4n at 0 (w 32767), texture
 // coordinate set 0 half2 at 8, color 0 ubyte4n at 12, bone slots
@@ -22,10 +23,12 @@
 //
 // Algorithm: for each face, a normal n and two in-plane axes u and v with
 // u x v = n. The corners n + a*u + b*v for (a, b) in (-1, -1), (1, -1),
-// (1, 1), (-1, 1) are then counter-clockwise seen from the +n side, that is
-// from outside, and the triangles (0, 1, 2) and (0, 2, 3) of the face keep
-// that order. The texture coordinate of a corner is ((a + 1) / 2, (b + 1) /
-// 2). The vertex is rigid: bone slot 0 with weight 1.
+// (1, 1), (-1, 1) then turn about n by the arithmetic's right-hand rule; in
+// the engine's left-handed axes that is clockwise seen from the +n side, so
+// the triangles (0, 2, 1) and (0, 3, 2) of the face take them in the other
+// order, counter-clockwise seen from outside: (b - a) x (c - a) of each
+// points inward, as for every front face in a left-handed frame. The texture coordinate of a corner
+// is ((a + 1) / 2, (b + 1) / 2). The vertex is rigid: bone slot 0 with weight 1.
 //
 // Design and cost: built once per call into three vectors of the exact final
 // size; no other allocation.
@@ -68,7 +71,7 @@ constexpr std::array<Face, kFaces> kCubeFaces{{
 }};
 
 // The two triangles of a face, as corner numbers.
-constexpr std::array<std::uint16_t, 6> kFaceTriangles{0, 1, 2, 0, 2, 3};
+constexpr std::array<std::uint16_t, 6> kFaceTriangles{0, 2, 1, 0, 3, 2};
 
 constexpr std::array<std::array<float, 2>, kCornersPerFace> kCorners{{
     {-1.0F, -1.0F},

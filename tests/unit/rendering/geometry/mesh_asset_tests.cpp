@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -90,8 +89,6 @@ struct Mesh {
   std::array<Bytes, 2> indices;
   std::string skeleton;
   std::vector<g::MeshTrackBindingRecord> bindings;
-  // Group 1's cloth binding, empty for none.
-  std::vector<g::MeshClothBindingRecord> cloth_binding;
   Bytes bytes;
 };
 
@@ -192,9 +189,6 @@ void lay_out(Mesh& m) {
   m.groups[1].stream1_size = static_cast<std::uint32_t>(m.streams[3].size());
   m.groups[0].index_offset = append(b, m.indices[0]);
   m.groups[1].index_offset = append(b, m.indices[1]);
-  if (!m.cloth_binding.empty()) {
-    m.groups[1].cloth_binding_offset = append_records(b, m.cloth_binding);
-  }
   pad16(b);
   for (std::size_t i = 0; i < m.groups.size(); ++i) {
     write_at(b, h.groups_offset + (i * sizeof(g::MeshGroupRecord)), m.groups[i]);
@@ -323,8 +317,8 @@ void rejections_named() {
           E::SectionOutOfBounds, 0, V::None},
       Row{"no groups", [](Bytes& b) { patch_header(b, [](H& h) { h.group_count = 0; }); },
           E::NoGroups, 0, V::None},
-      Row{"group 0 names element type 5",
-          [](Bytes& b) { patch_group(b, 0, [](G& r) { r.attributes[2].type = 5; }); },
+      Row{"group 0 names element type 6",
+          [](Bytes& b) { patch_group(b, 0, [](G& r) { r.attributes[2].type = 6; }); },
           E::AttributeUnknown, 0, V::None},
       Row{"group 0 names normal twice",
           [](Bytes& b) {
@@ -482,59 +476,8 @@ void cluster_tables() {
   }
 }
 
-// (mesh_asset.hpp, rules 8 and 15, MeshAssetView::cloth_id, cloth_binding):
-// the minimal mesh with a cloth id and one binding record a vertex of group
-// 1 decodes; the id and every field of each record read back, and group 0,
-// with none, keeps kNoClothBinding. A binding section that does not fit in
-// the payload is ClothBindingOutOfBounds for its group, and a cloth id past
-// the string table is ClothIdInvalid. Alone catches the section or the id
-// not validated, or read from the wrong place.
-void cloth_binding() {
-  constexpr std::string_view kCloth = "model.pw0.mesh.cloth";
-  Mesh mesh = make_mesh();
-  const auto cloth_at = static_cast<std::uint32_t>(mesh.skeleton.size());
-  mesh.skeleton += kCloth;
-  for (std::uint32_t v = 0; v < 3U; ++v) {
-    const auto f = static_cast<float>(v);
-    mesh.cloth_binding.push_back({{v, v + 1U, v + 2U},
-                                  {0.25F, 0.5F, 0.25F + f},
-                                  0.01F * f,
-                                  {0.5F, 0.25F, 0.25F},
-                                  0.02F,
-                                  {0.25F, 0.25F, 0.5F},
-                                  -0.03F,
-                                  f / 2.0F});
-  }
-  lay_out(mesh);
-  patch_header(mesh.bytes, [&](g::MeshPayloadHeader& h) {
-    h.cloth_id_offset = cloth_at;
-    h.cloth_id_length = static_cast<std::uint32_t>(kCloth.size());
-  });
-  g::MeshAssetView view;
-  require(g::decode_mesh_asset(mesh.bytes, view).error == g::MeshAssetError::None &&
-              view.cloth_id() == kCloth && view.group(0).cloth_binding_offset == g::kNoClothBinding,
-          "the mesh with a cloth id and a bound group decodes");
-  for (std::uint32_t v = 0; v < 3U; ++v) {
-    const g::MeshClothBindingRecord record = view.cloth_binding(view.group(1), v);
-    using Raw = std::array<std::byte, sizeof(record)>;
-    require(std::bit_cast<Raw>(record) == std::bit_cast<Raw>(mesh.cloth_binding[v]), v,
-            "the vertex's binding record reads back");
-  }
-  Bytes bytes = mesh.bytes;
-  patch_group(bytes, 1, [&](g::MeshGroupRecord& r) {
-    r.cloth_binding_offset = static_cast<std::uint32_t>(bytes.size()) - 64U;
-  });
-  const g::MeshAssetFailure failure = g::decode_mesh_asset(bytes, view);
-  require(failure.error == g::MeshAssetError::ClothBindingOutOfBounds && failure.index == 1U,
-          "a binding section past the payload names its group");
-  bytes = mesh.bytes;
-  patch_header(bytes, [](g::MeshPayloadHeader& h) { h.cloth_id_length += 1000U; });
-  require(g::decode_mesh_asset(bytes, view).error == g::MeshAssetError::ClothIdInvalid,
-          "a cloth id past the string table is refused");
-}
-
-// Morph targets: group 3, 2 vertices, targets "blink" and "smile", each 32
-// delta bytes (kMorphDeltaBytes a vertex); header, records, deltas, strings at 16-byte boundaries.
+// Morph targets: group 3, 2 vertices, targets "blink" and "smile", each
+// 2 * kMorphDeltaBytes delta bytes; header, records, deltas, strings at 16-byte boundaries.
 struct Morphs {
   Bytes bytes;
   std::array<Bytes, 2> deltas;
@@ -542,7 +485,8 @@ struct Morphs {
 
 Morphs make_morphs() {
   Morphs m;
-  m.deltas = {filled(32, 1), filled(32, 100)};
+  m.deltas = {filled(std::size_t{2} * g::kMorphDeltaBytes, 1),
+              filled(std::size_t{2} * g::kMorphDeltaBytes, 100)};
   const std::string strings = "blinksmile";
   g::MorphTargetsPayloadHeader h{};
   h.group = 3;
@@ -639,7 +583,6 @@ using Scenario = bw::testing::Scenario<void>;
 constexpr std::array kScenarios{
     Scenario{"rejections_named", &rejections_named},
     Scenario{"cluster_tables", &cluster_tables},
-    Scenario{"cloth_binding", &cloth_binding},
     Scenario{"morph_targets_rejections_named", &morph_targets_rejections_named},
 };
 

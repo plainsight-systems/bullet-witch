@@ -1413,6 +1413,18 @@ void decode_ubyte4n(const std::filesystem::path& artifacts) {
       [](std::uint32_t p) { return bytes4_value(p, 1.0F / 255.0F); }, 0.5F / 255.0F, "c / 255");
 }
 
+// (vertex_streams.hpp, UShort4Norm, c / 65535): the short4n lanes read unsigned, 65535 too.
+void vertex_decode_type5(const std::filesystem::path& artifacts) {
+  const auto unit = [](std::uint32_t p, std::size_t l) {
+    return static_cast<float>(static_cast<std::uint16_t>(short_lane(p, l))) / 65535.0F;
+  };
+  require_decoded(
+      artifacts,
+      single_stream_draw(VertexAttribute::BoneWeights, VertexElementType::UShort4Norm, kProbeCount,
+                         write_short4n),
+      [&](std::uint32_t p) { return std::array{unit(p, 0), unit(p, 1), unit(p, 2), unit(p, 3)}; },
+      0.5F / 65535.0F, "c / 65535");
+}
 // (vertex_streams.hpp, VertexStreams buffer1, stride1; attribute_word: the
 // stream in the high 16 bits): the short4n moves to stream 1 (byte 4, stride
 // 16); stream 0 holds float3 positions at stride 12; the probe reads stream 1.
@@ -1469,15 +1481,18 @@ Vec3 normalized(const Vec3& v) {
   return {v[0] / length, v[1] / length, v[2] / length};
 }
 
-// A right-handed view from (3.0, 2.4, 4.2) at the origin with +y up, times a
-// perspective of 40 degrees, aspect 1, near 0.1, far 100, depth in [0, 1]; row
-// r of view * projection is (v0 f, v1 f, v2 a + v3 b, -v2) for view row v.
-// The camera sees the +x, +y and +z faces.
+// A view from (-4.2, 3.0, 2.4) at the origin with +z up in the engine's
+// left-handed axes (bw/math/frame/basis.hpp): back z = the eye's direction,
+// right x = z cross up, up y = x cross z, so the view space is the clip
+// contract's right-handed one; times a perspective of 40 degrees, aspect 1,
+// near 0.1, far 100, depth in [0, 1]; row r of view * projection is (v0 f,
+// v1 f, v2 a + v3 b, -v2) for view row v. The camera sees the -x, +y and +z
+// faces.
 Mat4 cube_world_to_clip() {
-  const Vec3 eye{3.0F, 2.4F, 4.2F};
+  const Vec3 eye{-4.2F, 3.0F, 2.4F};
   const Vec3 z = normalized(eye);
-  const Vec3 x = normalized({z[2], 0.0F, -z[0]});
-  const Vec3 y{z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+  const Vec3 x = normalized({z[1], -z[0], 0.0F});
+  const Vec3 y{x[1] * z[2] - x[2] * z[1], x[2] * z[0] - x[0] * z[2], x[0] * z[1] - x[1] * z[0]};
   const float f = 1.0F / std::tan(40.0F * 3.14159265358979F / 360.0F);
   const float a = 100.0F / (0.1F - 100.0F);
   const float b = 0.1F * 100.0F / (0.1F - 100.0F);
@@ -1512,7 +1527,10 @@ float segment_distance(const Point& p, const Point& a, const Point& b) {
 // a front-facing triangle takes its shaded color, others the clear color,
 // rounded to 8 bits. Texels within one texel of a projected edge are skipped,
 // so the fill rule does not matter; the rest match within one unit, and each
-// of the three visible faces covers at least 200 compared texels.
+// of the three visible faces covers at least 200 compared texels. Those
+// are the faces whose outward normals look toward the eye, -x, +y and +z: a
+// winding the view's reflection does not cancel, or one reversed twice,
+// shows the other three.
 void cube_offscreen_matches_reference(const std::filesystem::path& artifacts) {
   constexpr std::uint32_t kSize = 128;
   const bw::geometry::FixtureCube cube = bw::geometry::make_fixture_cube();
@@ -1540,7 +1558,7 @@ void cube_offscreen_matches_reference(const std::filesystem::path& artifacts) {
     std::array<long, 4> rgba{};
     Vec3 normal{};
   };
-  const Vec3 light = normalized({0.4F, 0.8F, 0.45F});
+  const Vec3 light = normalized({-0.45F, 0.4F, 0.8F});
   std::array<Triangle, 12> triangles{};
   for (std::size_t t = 0; t < triangles.size(); ++t) {
     std::array<Point, 3>& w = triangles[t].window;
@@ -1612,6 +1630,10 @@ void cube_offscreen_matches_reference(const std::filesystem::path& artifacts) {
       face_texels += triangles[u].normal == t.normal ? compared[u] : 0U;
     }
     triangles_of_seen_faces += face_texels >= 200U ? 1U : 0U;
+    const bool toward_eye = t.normal == Vec3{-1.0F, 0.0F, 0.0F} ||
+                            t.normal == Vec3{0.0F, 1.0F, 0.0F} ||
+                            t.normal == Vec3{0.0F, 0.0F, 1.0F};
+    require((face_texels >= 200U) == toward_eye, "the faces seen are the -x, +y and +z faces");
   }
   require(triangles_of_seen_faces == 6U, "three faces each cover at least 200 compared texels");
 }
@@ -1865,6 +1887,7 @@ constexpr std::array kScenarios{
     Scenario{"decode_half2", &decode_half2},
     Scenario{"decode_ubyte4", &decode_ubyte4},
     Scenario{"decode_ubyte4n", &decode_ubyte4n},
+    Scenario{"vertex_decode_type5", &vertex_decode_type5},
     Scenario{"decode_from_second_stream", &decode_from_second_stream},
     Scenario{"decode_with_base_vertex", &decode_with_base_vertex},
     Scenario{"cube_offscreen_matches_reference", &cube_offscreen_matches_reference},

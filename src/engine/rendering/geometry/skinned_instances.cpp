@@ -34,7 +34,7 @@
 
 // Responsibility: the out-of-line part of
 // bw/rendering/geometry/skinned_instances.hpp: registration (contract 2),
-// the pose and particle uploads and the track binding (contract 3), the
+// the pose uploads and the track binding (contract 3), the
 // shape, skinning and bounds dispatches of a frame (contracts 4 to 6),
 // draw_deformation (contract 7), bone_bound_box (contract 8) and copy_range
 // (contract 9).
@@ -62,17 +62,6 @@
 // clusters' boxes, in mesh order; a dispatch writes the slot its last
 // dispatch did not, and the first writes slot 0.
 //
-// One particle buffer holds every placed mesh's particles, at its particle
-// range, kClothParticleFloats floats a particle; set_cloth writes the
-// range into a host-side image of it, and the frame copies each range set
-// that frame to the device through one upload buffer, in a copy pass
-// declared beside the bone buffer's. A placed mesh's binding records are a
-// table of its own, made at registration with its other tables: each bound
-// group's records in vertex order, the groups in mesh order; the block's
-// binding_first is the group's first record in that table. The flag
-// kSkinHasCloth is set on a bound group's dispatches once the placed mesh's
-// cloth has been set; before that the kernel leaves its vertices skinned.
-//
 // A frame declares up to three compute passes, each one dispatch per item:
 // the shape pass (a dispatch per shaped group whose binding changed), the
 // skinning pass (a dispatch per draw of every group with a copy of every
@@ -92,7 +81,6 @@ constexpr std::uint32_t kSkinGroupSize = 64;
 constexpr std::uint64_t kAddressableBytes = std::uint64_t{1} << 32U;
 constexpr std::uint64_t kDeltaVertexBytes = std::uint64_t{kShapeDeltaFloats} * sizeof(float);
 constexpr std::uint64_t kBoxBytes = std::uint64_t{kBoxFloats} * sizeof(float);
-constexpr std::uint64_t kParticleBytes = std::uint64_t{kClothParticleFloats} * sizeof(float);
 // The bounds kernel's range words (geometry_bounds.hlsl): four a draw,
 // eight a cluster.
 constexpr std::size_t kDrawWords = 4;
@@ -120,9 +108,6 @@ struct GroupEntry {
   std::vector<std::pair<std::uint32_t, std::uint32_t>> target_slices{};
   ShapeWeights binding{};
   ShapeWeights dispatched{};
-  // A bound group: its first record in the placed mesh's binding table.
-  bool bound{};
-  std::uint32_t binding_first{};
 };
 
 struct DrawEntry {
@@ -148,15 +133,6 @@ struct Entry {
   rhi::Ref<rhi::ShaderResourceView> indices_view{};
   rhi::Ref<rhi::Buffer> ranges{};
   rhi::Ref<rhi::ShaderResourceView> ranges_view{};
-  // The bound groups' binding records, when the mesh has a bound group.
-  rhi::Ref<rhi::Buffer> bindings{};
-  rhi::Ref<rhi::ShaderResourceView> bindings_view{};
-  // The placed mesh's particle range; whether set_cloth ran this frame and
-  // whether it ever has.
-  std::uint32_t particle_first{};
-  std::uint32_t particle_count{};
-  bool cloth_set{};
-  bool cloth_ever_set{};
   // The first of the placed mesh's boxes; the slot its last dispatch wrote,
   // and whether the other slot holds the dispatch before (a frame of a
   // dispatch after the first).
@@ -199,23 +175,7 @@ struct SkinnedInstances::State {
     State* state{};
     void operator()(graph::RecordContext& context) const;
   };
-  // Copies the frame's particle runs from the upload buffer.
-  struct ClothUpload {
-    State* state{};
-    void operator()(graph::RecordContext& context) const;
-  };
-  // One placed mesh's particles set this frame: `count` particles from
-  // `first`, read from the upload buffer where the runs before it end.
-  struct ParticleRun {
-    std::uint32_t first{};
-    std::uint32_t count{};
-  };
-
-  explicit State(const FeedCapacity& c)
-      : capacity(c), bones(c.bone_transforms),
-        particle_floats(std::size_t{c.cloth_particles} * kClothParticleFloats, 0.0F) {
-    particle_packed.reserve(particle_floats.size());
-  }
+  explicit State(const FeedCapacity& c) : capacity(c), bones(c.bone_transforms) {}
 
   FeedCapacity capacity{};
   rhi::Ref<rhi::ComputePipeline> shape{};
@@ -235,18 +195,6 @@ struct SkinnedInstances::State {
   rhi::Ref<rhi::ShaderResourceView> boxes_view{};
   rhi::Ref<rhi::UnorderedAccessView> boxes_storage{};
   std::uint32_t boxes_used{};
-  // The particle buffer, its sampled view and its host-side image.
-  rhi::Ref<rhi::Buffer> particles{};
-  rhi::Ref<rhi::ShaderResourceView> particles_view{};
-  std::vector<float> particle_floats{};
-  std::uint32_t particles_used{};
-  // The frame declared last: its particle runs, their packed floats, the
-  // upload buffer and both buffers' handles.
-  std::vector<ParticleRun> particle_runs{};
-  std::vector<float> particle_packed{};
-  rhi::Ref<rhi::Buffer> particle_upload{};
-  graph::BufferHandle particles_handle{};
-  graph::BufferHandle particle_upload_handle{};
   std::vector<Entry> entries{};
   // The frame declared last: its dispatches.
   std::vector<ShapeDispatch> shape_dispatches{};
@@ -256,7 +204,6 @@ struct SkinnedInstances::State {
   ShapePass shape_pass{this};
   SkinPass skin_pass{this};
   BoundsPass bounds_pass{this};
-  ClothUpload cloth_upload{this};
 };
 
 struct SkinnedInstancesAccess {
@@ -296,16 +243,6 @@ rhi::BufferResult feed_buffer(rhi::Device& device, std::uint64_t size,
   return device.create_buffer(description, initial);
 }
 
-// A buffer the frame's copy pass writes and the kernels read.
-rhi::BufferResult copied_buffer(rhi::Device& device, std::uint64_t size, std::string_view name) {
-  rhi::BufferDescription description{};
-  description.size = std::max(size, kMinimumBufferBytes);
-  description.usage = rhi::BufferUsage::ShaderResource | rhi::BufferUsage::CopyDestination;
-  description.initial_access = rhi::kShaderResourceMask;
-  description.debug_name = name;
-  return device.create_buffer(description);
-}
-
 // Contract 2c for a group that gets a copy.
 bool layout_supported(const VertexStreamLayout& layout) noexcept {
   if (layout.stream_count != 2U) {
@@ -336,7 +273,7 @@ bool layout_supported(const VertexStreamLayout& layout) noexcept {
     } else if (a.attribute == VertexAttribute::BoneSlots) {
       slots = a.type == VertexElementType::UByte4;
     } else if (a.attribute == VertexAttribute::BoneWeights) {
-      weights = a.type == VertexElementType::UByte4Norm;
+      weights = a.type == VertexElementType::UShort4Norm;
     }
   }
   return position && normal && slots && weights;
@@ -453,20 +390,6 @@ FeedFailure create_skinned_instances(rhi::Device& device,
       !viewed.ok()) {
     return viewed;
   }
-  rhi::BufferResult particles = copied_buffer(
-      device, std::uint64_t{capacity.cloth_particles} * kParticleBytes, "geometry feed particles");
-  if (!particles.ok()) {
-    return device_failed(FeedError::BufferFailed, particles.error(), "the particle buffer",
-                         particles.detail());
-  }
-  rhi::ShaderResourceViewResult particles_view =
-      device.create_shader_resource_view(particles.value(), rhi::BufferViewDescription{});
-  if (!particles_view.ok()) {
-    return device_failed(FeedError::BufferFailed, particles_view.error(),
-                         "the particle buffer's sampled view", particles_view.detail());
-  }
-  state->particles = std::move(particles.value());
-  state->particles_view = std::move(particles_view.value());
   SkinnedInstancesAccess::set(out, std::move(state));
   return {};
 }
@@ -531,21 +454,6 @@ FeedFailure add_skinned_instance(SkinnedInstances& feed, rhi::Device& device,
       }
     }
   }
-  // Every particle a bound group's records name is one of the model's
-  // cloth.
-  for (std::uint32_t g = 0; g < mesh.group_count(); ++g) {
-    const MeshGroupRecord group = mesh.group(g);
-    if (group.cloth_binding_offset == kNoClothBinding) {
-      continue;
-    }
-    for (std::uint32_t v = 0; v < group.vertex_count; ++v) {
-      const MeshClothBindingRecord record = mesh.cloth_binding(group, v);
-      if (std::any_of(record.particles.begin(), record.particles.end(),
-                      [&](std::uint32_t i) { return i >= description.cloth_particle_count; })) {
-        return failed(FeedError::ClothParticleOutOfRange, g);
-      }
-    }
-  }
   // b. Each shaped group's morph set.
   for (std::uint32_t g = 0; g < mesh.group_count(); ++g) {
     const MeshGroupRecord group = mesh.group(g);
@@ -582,8 +490,7 @@ FeedFailure add_skinned_instance(SkinnedInstances& feed, rhi::Device& device,
     for (std::uint32_t d = group.first_draw; d < group.first_draw + group.draw_count; ++d) {
       weighted = weighted || !bone_bound[d];
     }
-    out.bound = group.cloth_binding_offset != kNoClothBinding;
-    out.has_copy = out.shaped || weighted || out.bound;
+    out.has_copy = out.shaped || weighted;
     out.block = resources.groups[g].block;
     // c. The layout the kernel reads.
     if (out.has_copy && !layout_supported(mesh.layout(group))) {
@@ -629,10 +536,6 @@ FeedFailure add_skinned_instance(SkinnedInstances& feed, rhi::Device& device,
   }
   if (delta_end > std::min(state.capacity.delta_bytes, kAddressableBytes)) {
     return failed(FeedError::DeltaFull);
-  }
-  if (description.cloth_particle_count >
-      std::uint64_t{state.capacity.cloth_particles} - state.particles_used) {
-    return failed(FeedError::ClothFull);
   }
   for (std::uint32_t g = 0; g < mesh.group_count(); ++g) {
     GroupEntry& out = entry.groups[g];
@@ -769,36 +672,12 @@ FeedFailure add_skinned_instance(SkinnedInstances& feed, rhi::Device& device,
       !made.ok()) {
     return made;
   }
-  // The bound groups' binding records, group after group.
-  std::vector<MeshClothBindingRecord> records;
-  for (std::uint32_t g = 0; g < mesh.group_count(); ++g) {
-    GroupEntry& out = entry.groups[g];
-    if (!out.bound) {
-      continue;
-    }
-    const MeshGroupRecord group = mesh.group(g);
-    out.binding_first = static_cast<std::uint32_t>(records.size());
-    for (std::uint32_t v = 0; v < group.vertex_count; ++v) {
-      records.push_back(mesh.cloth_binding(group, v));
-    }
-  }
-  if (!records.empty()) {
-    if (FeedFailure made =
-            make_table(device, std::as_bytes(std::span<const MeshClothBindingRecord>(records)),
-                       "the binding table", entry.bindings, entry.bindings_view);
-        !made.ok()) {
-      return made;
-    }
-  }
   const BoneBufferError allocated = state.bones.allocate(description.bone_count, entry.range);
   if (allocated != BoneBufferError::None) {
     return failed(FeedError::BoneRangeFull);
   }
   entry.box_base = state.boxes_used;
   state.boxes_used += static_cast<std::uint32_t>(boxes);
-  entry.particle_first = state.particles_used;
-  entry.particle_count = description.cloth_particle_count;
-  state.particles_used += description.cloth_particle_count;
   state.copy_used = copy_end;
   state.delta_used = delta_end;
   id = SkinnedInstanceId{static_cast<std::uint32_t>(state.entries.size())};
@@ -806,7 +685,6 @@ FeedFailure add_skinned_instance(SkinnedInstances& feed, rhi::Device& device,
   state.shape_dispatches.reserve(state.shape_dispatches.capacity() + mesh.group_count());
   state.bounds_dispatches.reserve(state.bounds_dispatches.capacity() + 1U);
   state.bounds_groups.reserve(state.bounds_groups.capacity() + 1U);
-  state.particle_runs.reserve(state.particle_runs.capacity() + 1U);
   state.entries.push_back(std::move(entry));
   return {};
 }
@@ -816,7 +694,6 @@ void begin_feed_frame(SkinnedInstances& feed) noexcept {
   state.bones.begin_frame();
   for (Entry& entry : state.entries) {
     entry.pose_set = false;
-    entry.cloth_set = false;
   }
 }
 
@@ -841,30 +718,6 @@ FeedFailure set_pose(SkinnedInstances& feed, SkinnedInstanceId id,
     break;
   }
   return failed(FeedError::IdInvalid);
-}
-
-// Contract 3: the placed mesh's particles into the host-side image, for the
-// frame's upload.
-FeedFailure set_cloth(SkinnedInstances& feed, SkinnedInstanceId id,
-                      std::span<const float> particles) {
-  FeedState& state = SkinnedInstancesAccess::state(feed);
-  if (!id.valid() || id.index >= state.entries.size()) {
-    return failed(FeedError::IdInvalid);
-  }
-  Entry& entry = state.entries[id.index];
-  if (particles.size() != std::size_t{entry.particle_count} * kClothParticleFloats) {
-    return failed(FeedError::ClothSizeMismatch);
-  }
-  if (entry.cloth_set) {
-    return failed(FeedError::ClothSetTwice);
-  }
-  std::copy(
-      particles.begin(), particles.end(),
-      state.particle_floats.begin() +
-          static_cast<std::ptrdiff_t>(std::size_t{entry.particle_first} * kClothParticleFloats));
-  entry.cloth_set = true;
-  entry.cloth_ever_set = true;
-  return {};
 }
 
 // Contract 3: each shaped group's targets bound to the tracks, held for the
@@ -947,13 +800,6 @@ SkinDispatch skin_block(const FeedState& state, const Entry& entry, const DrawEn
   block.map_first = draw.map_first;
   block.bone_first = entry.range.first + (current * entry.range.bone_count);
   block.flags = (group.shaped ? kSkinHasDelta : 0U) | (draw.bone_bound ? kSkinNoBones : 0U);
-  if (group.bound && entry.cloth_ever_set) {
-    block.flags |= kSkinHasCloth;
-    block.particles = state.particles_view->buffer_index();
-    block.bindings = entry.bindings_view->buffer_index();
-    block.particle_first = entry.particle_first;
-    block.binding_first = group.binding_first;
-  }
   return block;
 }
 
@@ -994,37 +840,6 @@ FeedFailure declare_feed_frame(SkinnedInstances& feed, rhi::Device& device,
                                graph::FrameGraph& graph, FeedFrame& frame) {
   FeedState& state = SkinnedInstancesAccess::state(feed);
   frame = FeedFrame{};
-  // The particle runs set this frame and their upload buffer, made before
-  // anything is declared so that a refusal declares nothing.
-  state.particle_runs.clear();
-  state.particle_packed.clear();
-  for (const Entry& entry : state.entries) {
-    if (entry.cloth_set && entry.particle_count != 0U) {
-      state.particle_runs.push_back({entry.particle_first, entry.particle_count});
-      const auto first =
-          state.particle_floats.begin() +
-          static_cast<std::ptrdiff_t>(std::size_t{entry.particle_first} * kClothParticleFloats);
-      state.particle_packed.insert(
-          state.particle_packed.end(), first,
-          first + static_cast<std::ptrdiff_t>(std::size_t{entry.particle_count} *
-                                              kClothParticleFloats));
-    }
-  }
-  state.particle_upload = {};
-  if (!state.particle_runs.empty()) {
-    rhi::BufferDescription description{};
-    description.size = state.particle_packed.size() * sizeof(float);
-    description.usage = rhi::BufferUsage::CopySource;
-    description.initial_access = rhi::Access::CopySource;
-    description.debug_name = "geometry feed particle upload";
-    rhi::BufferResult created = device.create_buffer(
-        description, std::as_bytes(std::span<const float>(state.particle_packed)));
-    if (!created.ok()) {
-      return device_failed(FeedError::BufferFailed, created.error(), "the particle upload",
-                           created.detail());
-    }
-    state.particle_upload = std::move(created.value());
-  }
   const BoneUploadFailure uploaded =
       declare_bone_upload(device, state.bones, state.bones_gpu, graph);
   if (!uploaded.ok()) {
@@ -1041,17 +856,6 @@ FeedFailure declare_feed_frame(SkinnedInstances& feed, rhi::Device& device,
   frame.boxes_index = state.boxes_view->buffer_index();
   const graph::BufferHandle deltas =
       state.deltas ? import_kept(graph, *state.deltas) : graph::BufferHandle{};
-  state.particles_handle = import_kept(graph, *state.particles);
-  frame.cloth_uploads = static_cast<std::uint32_t>(state.particle_runs.size());
-  if (!state.particle_runs.empty()) {
-    state.particle_upload_handle = graph.import_buffer(graph::ImportedBuffer{
-        state.particle_upload.get(), rhi::Access::CopySource, rhi::Access::CopySource});
-    const std::array<graph::BufferUse, 2> uses{
-        graph::BufferUse{state.particles_handle, graph::Access::CopyDestination},
-        graph::BufferUse{state.particle_upload_handle, graph::Access::CopySource}};
-    graph.add_pass(graph::PassDeclaration{
-        "geometry feed particle upload", graph::PassKind::Copy, {}, uses, state.cloth_upload});
-  }
 
   state.shape_dispatches.clear();
   state.dispatches.clear();
@@ -1067,10 +871,9 @@ FeedFailure declare_feed_frame(SkinnedInstances& feed, rhi::Device& device,
         shaped_now = true;
       }
     }
-    // b and c. Dispatched when posed, its cloth set, shaped or new;
-    // otherwise nothing.
+    // b and c. Dispatched when posed, shaped or new; otherwise nothing.
     entry.box_previous_differs = false;
-    if (!entry.pose_set && !entry.cloth_set && !shaped_now && entry.dispatched_before) {
+    if (!entry.pose_set && !shaped_now && entry.dispatched_before) {
       continue;
     }
     if (entry.dispatched_before) {
@@ -1097,11 +900,10 @@ FeedFailure declare_feed_frame(SkinnedInstances& feed, rhi::Device& device,
         "geometry feed shapes", graph::PassKind::Compute, {}, uses, state.shape_pass});
   }
   if (!state.dispatches.empty()) {
-    std::array<graph::BufferUse, 4> uses{
+    std::array<graph::BufferUse, 3> uses{
         graph::BufferUse{frame.bones, graph::Access::Sampled},
-        graph::BufferUse{frame.copies, graph::Access::ComputeWrite},
-        graph::BufferUse{state.particles_handle, graph::Access::Sampled}, graph::BufferUse{}};
-    std::size_t use_count = 3;
+        graph::BufferUse{frame.copies, graph::Access::ComputeWrite}, graph::BufferUse{}};
+    std::size_t use_count = 2;
     if (deltas.valid()) {
       uses[use_count++] = graph::BufferUse{deltas, graph::Access::Sampled};
     }
@@ -1138,19 +940,6 @@ void SkinnedInstances::State::SkinPass::operator()(graph::RecordContext& context
     list.set_draw_block(block);
     list.dispatch(
         rhi::DispatchArguments{(block.vertex_count + kSkinGroupSize - 1U) / kSkinGroupSize, 1, 1});
-  }
-}
-
-void SkinnedInstances::State::ClothUpload::operator()(graph::RecordContext& context) const {
-  rhi::Buffer* source = context.buffer(state->particle_upload_handle);
-  rhi::Buffer* destination = context.buffer(state->particles_handle);
-  std::uint64_t offset = 0;
-  for (const ParticleRun& run : state->particle_runs) {
-    const std::uint64_t bytes = std::uint64_t{run.count} * kParticleBytes;
-    context.list().copy_buffer(
-        *source, *destination,
-        rhi::BufferCopy{offset, std::uint64_t{run.first} * kParticleBytes, bytes});
-    offset += bytes;
   }
 }
 

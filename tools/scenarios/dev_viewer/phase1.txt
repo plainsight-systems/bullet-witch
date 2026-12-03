@@ -1,0 +1,106 @@
+locomotion on
+set preview.wind true
+set p.RigidBodyNode.EnableComponentAcceleration true
+set p.RigidBodyNode.EnableSimulation true
+set p.RigidBodyNode.GravityScale 1
+set preview.timeDilation 1
+set preview.pause false
+reset
+steering_yaw 0
+drive 0 0
+tick 120
+set preview.pause true
+camera front
+frame
+dump 01-stand-front.png
+camera side
+dump 01-stand-side.png
+camera back
+dump 01-stand-back.png
+
+# Start: one actual movement tick from rest.
+drive 0 1
+command preview.step
+tick 1
+camera front
+dump 02-start-front.png
+camera side
+dump 02-start-side.png
+camera back
+dump 02-start-back.png
+
+# Settled full-speed dash.
+set preview.pause false
+tick 60
+set preview.pause true
+camera front
+dump 03-run-front.png
+camera side
+dump 03-run-side.png
+camera back
+dump 03-run-back.png
+
+# 90-degree input turn; 3 ticks expose the turn, before 1440 deg/s finishes it.
+drive 1 0
+set preview.pause false
+tick 3
+set preview.pause true
+camera front
+dump 04-turn-front.png
+camera side
+dump 04-turn-side.png
+camera back
+dump 04-turn-back.png
+set preview.pause false
+tick 57
+
+# Release: preserve the first braking tick, then the settled stop.
+drive 0 0
+set preview.pause true
+command preview.step
+tick 1
+camera front
+dump 05-brake-front.png
+camera side
+dump 05-brake-side.png
+camera back
+dump 05-brake-back.png
+set preview.pause false
+tick 60
+set preview.pause true
+camera front
+dump 06-stop-front.png
+camera side
+dump 06-stop-side.png
+camera back
+dump 06-stop-back.png
+
+# A reproducible walk anchor (processed analog fraction v_walk/v_dash).
+drive 0 0.28114202
+set preview.pause false
+tick 60
+set preview.pause true
+camera front
+dump 07-walk-front.png
+camera side
+dump 07-walk-side.png
+camera back
+dump 07-walk-back.png
+
+# In-place comparison with secondary disabled, and a clean re-enable.
+drive 0 0
+set preview.pause false
+tick 60
+set preview.pause true
+set p.RigidBodyNode.EnableSimulation false
+camera back
+dump 08-animation-only-back.png
+set p.RigidBodyNode.EnableSimulation true
+command preview.step
+tick 1
+dump 09-secondary-reset-back.png
+set preview.pause false
+tick 60
+set preview.pause true
+dump 10-secondary-resumed-back.png
+export 10-secondary-resumed

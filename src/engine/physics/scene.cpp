@@ -11,6 +11,7 @@
 #include "bw/physics/description.hpp"
 #include "bw/physics/hit.hpp"
 #include "bw/physics/query.hpp"
+#include "bw/physics/secondary_asset.hpp"
 
 #include <algorithm>
 #include <array>
@@ -119,8 +120,19 @@ enum class QueryKind : std::uint8_t { Trace, Sweep, Overlap };
 
 } // namespace
 
+// A secondary rig the scene gave (contract 10): its solver handle, its
+// counts and the solver bodies it takes.
+struct StoredRig {
+  bool live{};
+  std::uint32_t solver{};
+  std::uint32_t bodies{};
+  std::uint32_t colliders{};
+};
+
 struct Scene::State {
   SceneDescription limits{};
+  std::vector<StoredRig> rigs{};
+  std::uint32_t rig_bodies{};
   Backend* backend{};
   std::unique_ptr<solver::World> world{};
   std::vector<StoredProfile> profiles{};
@@ -307,7 +319,7 @@ public:
       // reverse of the sweep's direction, or up for a sweep of no length.
       best_.start_penetrating = true;
       const bool given = met.normal.length_squared() > 0.0F;
-      const math::Vector3f up{0.0F, 1.0F, 0.0F};
+      const math::Vector3f up{0.0F, 0.0F, 1.0F};
       const math::Vector3f fallback = blocking_ || length_ <= 0.0F ? up : -unit_direction_;
       best_.normal = given ? met.normal : fallback;
       best_.penetration_depth = given ? depth : 0.0F;
@@ -465,7 +477,8 @@ std::unique_ptr<Scene> Scene::create(Backend& backend, const SceneDescription& d
   State& state = *scene->state_;
   state.limits = description;
   state.backend = &backend;
-  state.world = solver::World::create(description.max_bodies * kShapesPerBody);
+  state.world = solver::World::create(description.max_bodies * kShapesPerBody,
+                                      description.max_secondary_bodies);
   state.profiles.reserve(description.max_profiles);
   state.descriptions.reserve(description.max_descriptions);
   state.bodies.reserve(description.max_bodies);
@@ -672,6 +685,163 @@ QueryResult Scene::overlap(const QueryShape& shape, const math::Vector3f& at,
                        options, mode, state.gathered);
   state.world->collide_shape(shape, at, rotation, visitor);
   return answer_overlap(std::span(state.gathered).first(visitor.count()), mode, out);
+}
+
+namespace {
+
+bool finite_place(const SecondaryPlace& place) noexcept {
+  const math::Quaternion4f& q = place.rotation;
+  const float length = std::sqrt((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w));
+  return std::isfinite(place.position.x) && std::isfinite(place.position.y) &&
+         std::isfinite(place.position.z) && std::isfinite(length) &&
+         std::abs(length - 1.0F) <= kSecondaryUnitTolerance;
+}
+
+bool finite_places(std::span<const SecondaryPlace> places) noexcept {
+  return std::all_of(places.begin(), places.end(), finite_place);
+}
+
+} // namespace
+
+// Contract 10.
+SecondaryRigResult Scene::add_secondary_rig(const SecondaryAssetView& asset,
+                                            std::span<const SecondaryPlace> bodies,
+                                            std::span<const SecondaryPlace> colliders,
+                                            float floor) {
+  State& state = *state_;
+  SecondaryRigResult result{};
+  const std::uint32_t takes = asset.body_count() + asset.collider_count() + 1U;
+  bool stiffness = true;
+  for (std::uint32_t k = 0; k < asset.body_count(); ++k) {
+    const SecondaryBodyRecord b = asset.body(k);
+    stiffness = stiffness && b.rest_stiffness[0] == b.rest_stiffness[1];
+  }
+  if (bodies.size() != asset.body_count() || colliders.size() != asset.collider_count() ||
+      !finite_places(bodies) || !finite_places(colliders) || !std::isfinite(floor) || !stiffness) {
+    result.failure.error = PhysicsError::SecondaryRigInvalid;
+    return result;
+  }
+  if (state.rig_bodies + takes > state.limits.max_secondary_bodies) {
+    result.failure.error = PhysicsError::SecondaryRigsFull;
+    return result;
+  }
+  const std::optional<std::uint32_t> made = state.world->add_rig(asset, bodies, colliders, floor);
+  if (!made) {
+    result.failure.error = PhysicsError::SecondaryRigInvalid;
+    return result;
+  }
+  state.rig_bodies += takes;
+  result.id = SecondaryRigId{static_cast<std::uint32_t>(state.rigs.size())};
+  state.rigs.push_back({true, *made, asset.body_count(), asset.collider_count()});
+  return result;
+}
+
+PhysicsError Scene::drive_secondary_rig(SecondaryRigId id, const SecondaryDrive& drive,
+                                        float seconds) {
+  State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  const StoredRig& rig = state.rigs[id.value];
+  const bool accelerations =
+      drive.accelerations.size() == rig.bodies &&
+      std::all_of(drive.accelerations.begin(), drive.accelerations.end(),
+                  [](const math::Vector3f& a) {
+                    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
+                  });
+  const bool targets =
+      (drive.targets.empty() || drive.targets.size() == rig.bodies) &&
+      std::all_of(drive.targets.begin(), drive.targets.end(), [](const math::Quaternion4f& q) {
+        return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) &&
+               std::isfinite(q.w) &&
+               std::abs(((q.x * q.x) + (q.y * q.y) + (q.z * q.z) + (q.w * q.w)) - 1.0F) <=
+                   kSecondaryUnitTolerance;
+      });
+  const std::array<SecondaryPlace, 2> space{drive.space_from, drive.space_to};
+  if (drive.bodies.size() != rig.bodies || drive.colliders.size() != rig.colliders ||
+      !accelerations || !targets || !finite_places(drive.bodies) ||
+      !finite_places(drive.colliders) || !finite_places(space) || !std::isfinite(drive.floor) ||
+      !std::isfinite(seconds) || seconds <= 0.0F) {
+    return PhysicsError::SecondaryRigInvalid;
+  }
+  state.world->carry_rig(rig.solver, drive.space_from, drive.space_to);
+  state.world->drive_rig(rig.solver, drive.bodies, drive.targets, drive.colliders,
+                         drive.accelerations, drive.floor, seconds);
+  return PhysicsError::None;
+}
+
+PhysicsError Scene::step(float seconds) {
+  if (!std::isfinite(seconds) || seconds <= 0.0F) {
+    return PhysicsError::SecondaryRigInvalid;
+  }
+  return state_->world->step(seconds) ? PhysicsError::None
+                                      : PhysicsError::SecondaryProjectionFailed;
+}
+
+PhysicsError Scene::read_secondary_rig(SecondaryRigId id, std::span<SecondaryBodyState> out) const {
+  const State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  if (out.size() != state.rigs[id.value].bodies) {
+    return PhysicsError::SecondaryRigInvalid;
+  }
+  state.world->read_rig(state.rigs[id.value].solver, out);
+  return PhysicsError::None;
+}
+
+PhysicsError Scene::reset_secondary_rig(SecondaryRigId id, const SecondaryDrive& drive) {
+  State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  const StoredRig& rig = state.rigs[id.value];
+  if (drive.bodies.size() != rig.bodies || drive.colliders.size() != rig.colliders ||
+      !finite_places(drive.bodies) || !finite_places(drive.colliders) ||
+      !std::isfinite(drive.floor)) {
+    return PhysicsError::SecondaryRigInvalid;
+  }
+  state.world->reset_rig(rig.solver, drive.bodies, drive.colliders, drive.floor);
+  return PhysicsError::None;
+}
+
+// Contract 12: checked before anything changes; the backend takes the
+// options at the rig's next step (backend.hpp, contract 8).
+PhysicsError Scene::set_secondary_rig_options(SecondaryRigId id,
+                                              const SecondaryRigOptions& options) {
+  State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  if (!std::isfinite(options.gravity_scale) || options.gravity_scale < 0.0F) {
+    return PhysicsError::SecondaryRigInvalid;
+  }
+  state.world->set_rig_options(state.rigs[id.value].solver, options.simulation_enabled,
+                               options.gravity_scale);
+  return PhysicsError::None;
+}
+
+#if BW_CAPTURE_TRACE
+PhysicsError Scene::read_secondary_carry(SecondaryRigId id, SecondaryCarryTrace& out) const {
+  const State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  state.world->read_carry(state.rigs[id.value].solver, out);
+  return PhysicsError::None;
+}
+#endif
+
+PhysicsError Scene::remove_secondary_rig(SecondaryRigId id) {
+  State& state = *state_;
+  if (id.value >= state.rigs.size() || !state.rigs[id.value].live) {
+    return PhysicsError::UnknownSecondaryRig;
+  }
+  StoredRig& rig = state.rigs[id.value];
+  state.world->remove_rig(rig.solver);
+  state.rig_bodies -= rig.bodies + rig.colliders + 1U;
+  rig.live = false;
+  return PhysicsError::None;
 }
 
 } // namespace bw::physics

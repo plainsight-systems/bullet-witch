@@ -13,11 +13,12 @@
 //
 // Contract.
 //   1. A Transform is a location in metres and a rotation, a unit
-//      quaternion. The world's axes are right-handed with +y up. An
-//      object's forward is its rotation applied to (kObjectForwardX,
-//      kObjectForwardY, kObjectForwardZ), which is -z, the way the
-//      game's character meshes face in their own axes, and its up is +y
-//      at the identity rotation. The yaw an object faces is read with
+//      quaternion. The world's axes are the engine's frame
+//      (bw/math/frame/basis.hpp: left-handed, +x forward, +y right, +z
+//      up). An object's forward is its rotation applied to
+//      (kObjectForwardX, kObjectForwardY, kObjectForwardZ), which is +x,
+//      the way a character's model faces in its own axes, and its up is
+//      +z at the identity rotation. The yaw an object faces is read with
 //      bw/camera/pose.hpp, facing_yaw_degrees.
 //   2. An ObjectId names one object of one World for that object's life;
 //      kNoObject names none.
@@ -29,9 +30,9 @@ struct Transform {
 };
 
 // The direction an object faces at the identity rotation.
-inline constexpr float kObjectForwardX = 0.0F;
+inline constexpr float kObjectForwardX = 1.0F;
 inline constexpr float kObjectForwardY = 0.0F;
-inline constexpr float kObjectForwardZ = -1.0F;
+inline constexpr float kObjectForwardZ = 0.0F;
 
 struct ObjectId {
   std::uint32_t value{0xFFFFFFFFU};

@@ -30,11 +30,12 @@
 //
 // Contract.
 //   1. read_hit_record(record, out) fills `out` with the record's shapes
-//      in table order: each shape's name, flags, positions as stored
-//      (three floats a vertex; the piece's mesh and its hit records share
-//      one coordinate space as stored, and nothing is mirrored or
-//      scaled), triangles as stored (three indices each, in the stored
-//      order) and one attribute per triangle. A record of zero shapes
+//      in table order: each shape's name, flags, positions (three floats a
+//      vertex, stored in the original's numbers and changed to the
+//      engine's frame by kOriginalBasis, source_bases.hpp: (-z, -x, y);
+//      that change is a rotation, so nothing is mirrored or scaled and a
+//      triangle's front stays its front), triangles as stored (three
+//      indices each, in the stored order) and one attribute per triangle. A record of zero shapes
 //      reads as no shapes. The first rule broken names the failure and
 //      its shape, and `out` is then not meaningful; with several broken,
 //      which is named is not promised:

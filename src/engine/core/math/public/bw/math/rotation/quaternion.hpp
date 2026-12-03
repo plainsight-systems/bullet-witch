@@ -39,10 +39,10 @@ template <typename T> struct alignas(16) Quaternion4 {
 
   // Construct through the protected native-register constructor.
   [[nodiscard]] static Quaternion4 from_register(Register value);
-  // The rotation by `radians` about `axis`, counter-clockwise seen from the
-  // axis tip in a right-handed frame: XYZ = axis * sin(radians / 2),
+  // The rotation by `radians` about `axis`: XYZ = axis * sin(radians / 2),
   // W = cos(radians / 2), then the diagnostic. Precondition: axis has unit
-  // length; the result is then normalized within rounding.
+  // length; the result is then normalized within rounding. A positive
+  // angle about +z turns +x toward +y (bw/math/frame/basis.hpp).
   [[nodiscard]] static Quaternion4 from_axis_angle(const Vector3<T>& axis, T radians);
   // Explicit float/double const identity specializations.
   static const Quaternion4 identity;

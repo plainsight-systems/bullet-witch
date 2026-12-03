@@ -56,12 +56,6 @@
 //   first later draw that overlaps one; an empty range overlaps nothing.
 //   A track binding whose draw has no material is TrackBindingDrawInvalid,
 //   as one whose draw is out of range.
-//   The cloth id (rule 8) is read like the skeleton id: empty is "no
-//   garment" whatever its offset; a present one whose slice leaves the
-//   string table, or that does not validate, is ClothIdInvalid. It and the
-//   cloth binding sections (rule 15) run last, in that order; a binding
-//   section that is not 16-aligned or runs past the payload is
-//   ClothBindingOutOfBounds for that group.
 namespace bw::geometry {
 
 namespace {
@@ -467,36 +461,6 @@ MeshAssetFailure check_track_bindings(std::span<const std::byte> payload,
   return {};
 }
 
-// Rule 8's cloth id: empty, or within the string table and a valid asset
-// id.
-bool cloth_id_valid(std::span<const std::byte> payload, const MeshPayloadHeader& h) noexcept {
-  if (h.cloth_id_length == 0U) {
-    return true;
-  }
-  return within(h.cloth_id_offset, h.cloth_id_length, h.string_bytes) &&
-         content::validate_asset_id(payload.subspan(
-             static_cast<std::size_t>(h.strings_offset) + h.cloth_id_offset, h.cloth_id_length)) ==
-             content::AssetIdError::None;
-}
-
-// Rule 15, over every group.
-MeshAssetFailure check_cloth_bindings(std::span<const std::byte> payload,
-                                      const MeshPayloadHeader& h) noexcept {
-  for (std::uint32_t g = 0; g < h.group_count; ++g) {
-    const MeshGroupRecord group = read_group(payload, h, g);
-    if (group.cloth_binding_offset == kNoClothBinding) {
-      continue;
-    }
-    const std::uint64_t bytes =
-        static_cast<std::uint64_t>(group.vertex_count) * sizeof(MeshClothBindingRecord);
-    if (!aligned(group.cloth_binding_offset) ||
-        !within(group.cloth_binding_offset, bytes, payload.size())) {
-      return {MeshAssetError::ClothBindingOutOfBounds, g, VertexStreamError::None};
-    }
-  }
-  return {};
-}
-
 } // namespace
 
 MeshTrackBindingRecord MeshAssetView::track_binding(std::uint32_t index) const noexcept {
@@ -550,16 +514,6 @@ std::string_view MeshAssetView::skeleton_id() const noexcept {
   return string_at(payload_, header_, header_.skeleton_id_offset, header_.skeleton_id_length);
 }
 
-std::string_view MeshAssetView::cloth_id() const noexcept {
-  return string_at(payload_, header_, header_.cloth_id_offset, header_.cloth_id_length);
-}
-
-MeshClothBindingRecord MeshAssetView::cloth_binding(const MeshGroupRecord& group,
-                                                    std::uint32_t vertex) const noexcept {
-  return read_record<MeshClothBindingRecord>(
-      payload_, element_offset(group.cloth_binding_offset, vertex, sizeof(MeshClothBindingRecord)));
-}
-
 MeshAssetFailure decode_mesh_asset(std::span<const std::byte> payload,
                                    MeshAssetView& view) noexcept {
   using E = MeshAssetError;
@@ -607,12 +561,6 @@ MeshAssetFailure decode_mesh_asset(std::span<const std::byte> payload,
     return f;
   }
   if (const MeshAssetFailure f = check_track_bindings(payload, h); f.error != E::None) {
-    return f;
-  }
-  if (!cloth_id_valid(payload, h)) {
-    return {E::ClothIdInvalid, 0, VertexStreamError::None};
-  }
-  if (const MeshAssetFailure f = check_cloth_bindings(payload, h); f.error != E::None) {
     return f;
   }
   view.payload_ = payload;

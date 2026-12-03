@@ -5,9 +5,9 @@ The shader toolchain's dependencies (docs/architecture/shaders.md,
 backend's solver library (docs/architecture/physics.md, "Dependencies"). Upstream source
 enters as git submodules pinned to a tag; the Metal Shader Converter runtime
 shim is a vendored copy because it ships in an installer, not a repository.
-The content converter's block encoders and PNG decoder enter as vendored
-copies of named files at a commit, unmodified, compiled only into the
-converter. Nothing here is modified.
+The content converter's block encoders, PNG decoder and its glTF and JSON
+parsers enter as vendored copies of named files at a commit, unmodified,
+compiled only into the converter. Nothing here is modified.
 
 | Name | Upstream | Tag | Commit | License | Enters the tree as |
 |---|---|---|---|---|---|
@@ -21,6 +21,8 @@ converter. Nothing here is modified.
 | Metal Shader Converter runtime shim | Metal Shader Converter installer, `include/metal_irconverter_runtime/` | converter 4.0.3 | none (installer) | Apache 2.0, `metal_irconverter_runtime/LICENSE.txt` | vendored copy `third_party/metal_irconverter_runtime/`: `metal_irconverter_runtime.h`, `ir_tessellator_tables.h`, `ir_raytracing.h`, `LICENSE.txt` |
 | bc7enc_rdo | https://github.com/richgel999/bc7enc_rdo | none | `b9438627eef73a1157e84201b6fa6eb2ffd6d9f0` | MIT or Unlicense (public domain), at the user's choice, `bc7enc_rdo/LICENSE` | vendored copy `third_party/bc7enc_rdo/`: `rgbcx.h`, `rgbcx.cpp`, `rgbcx_table4.h`, `rgbcx_table4_small.h`, `bc7enc.h`, `bc7enc.cpp`, `bc7decomp.h`, `bc7decomp.cpp`, `LICENSE`; compiled as `bw_bc7enc` |
 | LodePNG | https://github.com/lvandeve/lodepng | none | `7b2893e35891c0c85bee5595caafaf3c2044b409` | zlib, `lodepng/LICENSE` | vendored copy `third_party/lodepng/`: `lodepng.h`, `lodepng.cpp`, `LICENSE`; compiled as `bw_lodepng` |
+| cgltf | https://github.com/jkuhlmann/cgltf | `v1.15` | `360db1a95480fe102ae9c69b27c5d101167ff5ba` | MIT, `cgltf/LICENSE` | vendored copy `third_party/cgltf/`: `cgltf.h`, `LICENSE`; its implementation compiled as `bw_cgltf` from a translation unit generated in the binary directory |
+| yyjson | https://github.com/ibireme/yyjson | `0.13.0` | `6447536015f3d600f3d65323b10976103b337ca7` | MIT, `yyjson/LICENSE` | vendored copy `third_party/yyjson/`: `yyjson.h`, `yyjson.c` (upstream `src/`), `LICENSE`; compiled as `bw_yyjson`, reader only |
 | Jolt Physics | https://github.com/jrouwe/JoltPhysics | `v5.7.0` | `cf16769bb0ede9c45d57d06068ff0689e9702f5c` | MIT, `LICENSE` | submodule `third_party/jolt`, shallow; its own source list compiled as the target `Jolt`, linked only by the physics backend |
 
 SPIRV-Reflect's nested `third_party/googletest` stays uninitialized. DXC's

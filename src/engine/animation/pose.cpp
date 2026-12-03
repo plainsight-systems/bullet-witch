@@ -4,6 +4,7 @@
 #include "bw/animation/skeleton_asset.hpp"
 #include "transform_math.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -26,8 +27,13 @@ math::Rows local_rows(const LocalTransform& t) noexcept {
   return math::rows_of(t.rotation, t.translation, t.scale);
 }
 
-bool scale_zero(const LocalTransform& t) noexcept {
-  return t.scale[0] == 0.0F || t.scale[1] == 0.0F || t.scale[2] == 0.0F;
+bool finite_rows(const math::Rows& rows) noexcept {
+  for (const float v : rows) {
+    if (!std::isfinite(v)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 std::span<float, kTransformFloats> rows_at(std::span<float> floats, std::size_t bone) noexcept {
@@ -47,44 +53,32 @@ void store(const math::Rows& rows, std::span<float, kTransformFloats> out) noexc
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalMesh.cpp:2547-2590
 SkeletonFailure make_skeleton(const SkeletonAssetView& asset, Skeleton& out) {
   out = Skeleton{};
-  const BindBlock bind = asset.bind_block();
-  if (bind != BindBlock::A && bind != BindBlock::B) {
-    return {SkeletonError::BindBlockUnknown, 0};
-  }
   const std::uint32_t count = asset.bone_count();
   Skeleton built;
   built.names.reserve(count);
   built.parents.reserve(count);
   built.rest.reserve(count);
   built.inverse_bind.assign(std::size_t{count} * kTransformFloats, 0.0F);
-  // Each bone's bind transform in model space: block B as stored, or block
-  // A composed down from the root, parents first.
+  // Each bone's bind transform in model space: the inverse of the stored
+  // inverse bind.
   built.bind.assign(std::size_t{count} * kTransformFloats, 0.0F);
   for (std::uint32_t b = 0; b < count; ++b) {
     const BoneRecord record = asset.bone(b);
     built.names.emplace_back(asset.name(b));
     built.parents.push_back(record.parent);
-    built.rest.push_back(record.a);
-    const LocalTransform& block = bind == BindBlock::B ? record.b : record.a;
-    if (scale_zero(block)) {
-      return {SkeletonError::BindNotInvertible, b};
-    }
-    math::Rows bind_rows = local_rows(block);
-    if (bind == BindBlock::A && record.parent != kNoParent) {
-      bind_rows = math::compose(
-          rows_at(std::span<const float>(built.bind), static_cast<std::size_t>(record.parent)),
-          bind_rows);
-    }
-    store(bind_rows, rows_at(std::span<float>(built.bind), b));
+    built.rest.push_back(record.local_rest);
     math::Rows inverse{};
-    if (!math::invert(bind_rows, inverse)) {
-      return {SkeletonError::BindNotInvertible, b};
+    for (std::size_t i = 0; i < kTransformFloats; ++i) {
+      inverse[i] = record.inverse_bind[i];
     }
     store(inverse, rows_at(std::span<float>(built.inverse_bind), b));
+    math::Rows bind_rows{};
+    if (!math::invert(inverse, bind_rows) || !finite_rows(bind_rows)) {
+      return {SkeletonError::BindNotInvertible, b};
+    }
+    store(bind_rows, rows_at(std::span<float>(built.bind), b));
   }
   built.control_points.resize(asset.control_point_count());
   for (std::uint32_t c = 0; c < asset.control_point_count(); ++c) {

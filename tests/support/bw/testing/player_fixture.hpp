@@ -8,13 +8,10 @@
 // Every value is chosen so that a time or a weight can be read off the
 // pose:
 //   skeleton  bone 0 the root, bone 1 under it, bone 2 under bone 1; bones
-//             3 to 7 under bone 0, at the rest places of the controls'
-//             chains, rest and bind alike: 3 (0.2, s, 0) and 4 (-0.2, s,
-//             0) with s = sqrt(0.96), 5 (0, 0, 2), 6 (0, -2, 0), 7 (1, 0,
-//             0). Bone 2 rests at (0, 0, 1) under bone 1 and is bound at
-//             the origin turned as control point 0's frame, so the node
-//             that drives it rests 1 below that frame's position with no
-//             turn of its own.
+//             3 to 7 under bone 0, rest and bind alike: 3 (0.2, s, 0) and 4
+//             (-0.2, s, 0) with s = sqrt(0.96), 5 (0, 0, 2), 6 (0, -2, 0),
+//             7 (1, 0, 0). Bone 2 rests at (0, 0, 1) under bone 1 and is
+//             bound at the origin turned as control point 0's frame.
 //             control point 0 carried by bone 1 from (0, 1, 0), its frame's
 //             Z +y and X +z; control point 1 carried by bone 0, the
 //             identity frame at the origin.
@@ -41,21 +38,7 @@
 //   controls  the rig with the controls (controls.hpp):
 //     aim `aim`  end bone 2, axis +z, bone 0 a share of 0.25 and bone 1
 //                0.75, blend 0.5 s, no clamp;
-//     chain 0    interval kChainStep, 4 steps, gravity (3, 0, 0), no cone,
-//                world damping (0.5, 0.25, 0.75) times 0.5 * noise + 0.5,
-//                no idle wind, damping 0.25; root 0 at control point 0;
-//                node 1 rests at bone 2's bind place, 1 below the root
-//                (rest offset (0, 0, -1) in the root's frame), no pull, a
-//                wind scale of 0.5, and drives bone 2;
-//     chain 1    the same interval, no gravity, wind or pull, a 60 degree
-//                cone; root 0 at control point 1; nodes 1 to 5 under node
-//                0: at bones 3 and 4, linked with a rest length of 0.4
-//                and compliance kChainStep^2; at bone 5, testing a capsule
-//                on bone 0 at (0, 0, 2) along x, half length 0.5, radius
-//                0.5; at bone 6, testing a floor 1 below the character;
-//                and halfway between node 0 and node 3, at (0, 0, 1);
-//     chain 2    the same interval, no cone; root 0 at control point 1;
-//                node 1 at bone 7, (1, 0, 0), with a pull of 0.5.
+//     roots      root 0 at control point 0, root 1 at control point 1.
 // A local translation is read from the model-space transforms the
 // publication holds: rotations are identity, so bone k's local x is its
 // model x less its parent's, for bones 0 to 2.
@@ -67,6 +50,7 @@
 #include "bw/animation/rig_asset.hpp"
 #include "bw/animation/skeleton_asset.hpp"
 #include "bw/content_converter/asset_data.hpp"
+#include "bw/testing/bind_fixture.hpp"
 #include "bw/testing/harness.hpp"
 
 #include <array>
@@ -75,7 +59,6 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
-#include <numbers>
 #include <span>
 #include <string>
 #include <vector>
@@ -90,7 +73,6 @@ inline constexpr float kStep = 1.0F / kRate;
 inline constexpr std::uint32_t kBase = 0;
 inline constexpr std::uint32_t kUpper = 1;
 inline constexpr std::uint32_t kAdditive = 2;
-inline constexpr float kChainStep = 0.0625F;
 // The layers of the groups rig.
 inline constexpr std::uint32_t kGa = 1;
 inline constexpr std::uint32_t kGb = 2;
@@ -192,10 +174,9 @@ inline cc::SkeletonAssetData skeleton(const std::vector<std::int32_t>& parents,
                                       const std::vector<anim::BoneTransformRecord>& rest,
                                       const std::vector<anim::BoneTransformRecord>& bind) {
   cc::SkeletonAssetData s{};
-  s.bind_block = anim::BindBlock::B;
   for (std::size_t b = 0; b < parents.size(); ++b) {
-    s.bones.push_back({"bone" + std::to_string(b), static_cast<std::uint32_t>(b), parents[b], 0, 0,
-                       rest[b], bind[b]});
+    s.bones.push_back(
+        {"bone" + std::to_string(b), parents[b], rest[b], bw::testing::inverse_bind_of(bind[b])});
   }
   return s;
 }
@@ -222,69 +203,10 @@ inline cc::RigData groups_rig() {
   return r;
 }
 
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-inline anim::RigChainRecord chain(std::uint32_t first_node, std::uint32_t nodes,
-                                  std::uint32_t first_root) {
-  // NOLINTEND(bugprone-easily-swappable-parameters)
-  anim::RigChainRecord c{};
-  c.first_node = first_node;
-  c.node_count = nodes;
-  c.first_root = first_root;
-  c.root_count = 1;
-  c.step_seconds = kChainStep;
-  c.max_steps = 4;
-  c.cone_radians = std::numbers::pi_v<float>;
-  c.damping = 0.25F;
-  c.gust_scale = 1.0F;
-  return c;
-}
-
-inline cc::RigNodeData at_root() { return {anim::kNoRigIndex, anim::NodePlace::Root, 0, 0, {}, 0}; }
-
-inline cc::RigNodeData at_bone(const char* bone, std::uint32_t mask = 0) {
-  return {0, anim::NodePlace::Bone, 0, 0, bone, mask};
-}
-
 inline cc::RigData controls_rig() {
   cc::RigData r = rig();
   r.aims = {{"aim", "bone2", {0.0F, 0.0F, 1.0F}, 0.5F, 0.0F, {{"bone0", 0.25F}, {"bone1", 0.75F}}}};
-  anim::RigChainRecord free = chain(0, 2, 0);
-  free.gravity = {3.0F, 0.0F, 0.0F};
-  free.world_damping = {0.5F, 0.25F, 0.75F};
-  free.world_damping_noise_slope = 0.5F;
-  free.world_damping_noise_offset = 0.5F;
-  free.wind_per_length = 0.5F;
-  anim::RigChainRecord full = chain(2, 6, 1);
-  full.cone_radians = std::numbers::pi_v<float> / 3.0F;
-  full.first_link = 0;
-  full.link_count = 1;
-  full.first_collider = 0;
-  full.collider_count = 2;
-  // F = link_per_length * h / 0.4 = 2 / 3, so the compliance h^2 (2 / F - 2)
-  // is h^2.
-  full.link_per_length = (2.0F / 3.0F) * 0.4F / kChainStep;
-  anim::RigChainRecord pull = chain(8, 2, 2);
-  pull.first_link = 1;
-  pull.first_collider = 2;
-  pull.stiffness_per_length = 0.5F / kChainStep;
-  r.chains = {free, full, pull};
-  r.nodes = {at_root(),           at_bone("bone2"),
-             at_root(),           at_bone("bone3"),
-             at_bone("bone4"),    at_bone("bone5", 1),
-             at_bone("bone6", 2), {0, anim::NodePlace::Mid, 0, 3, {}, 0},
-             at_root(),           at_bone("bone7")};
-  r.links = {{1, 2}};
-  r.colliders = {
-      {"bone0",
-       {static_cast<std::uint32_t>(anim::ColliderKind::Capsule),
-        {},
-        {0, 0, 2},
-        {1, 0, 0},
-        0.5F,
-        0.5F,
-        0.0F}},
-      {{}, {static_cast<std::uint32_t>(anim::ColliderKind::Floor), {}, {}, {}, 0, 0, -1}}};
-  r.roots = {{0}, {1}, {1}};
+  r.roots = {{0}, {1}};
   return r;
 }
 

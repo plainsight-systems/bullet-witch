@@ -89,6 +89,10 @@ void derivation_table() {
       Row{bw::content::asset_id_from_container_record("Data\\Sprite\\Title.CPR", "Title_3.PNG"),
           "data.sprite.title.title_3", E::None,
           "backslashes, upper-case path, extension and short name fold"},
+      Row{bw::content::asset_id_from_container_record(
+              "data/data/stable/graphics/bg/01/terrain/st01_a/hit/cpe_hit.cpr", "collision"),
+          "data.data.stable.graphics.bg.01.terrain.st01_a.hit.cpe_hit.collision", E::None,
+          "a stage collision by its container, not model.st01_a.collision"},
       Row{bw::content::asset_id_from_container_record("data/effect/fx", "spark"),
           "data.effect.fx.spark", E::None, "no .cpr to drop; a short name without '.' is whole"},
       Row{bw::content::asset_id_from_container_record("data/effect/fx.cpr", "a.b.png"),

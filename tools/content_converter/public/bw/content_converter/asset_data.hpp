@@ -4,8 +4,6 @@
 #include "bw/animation/clip_set_asset.hpp"
 #include "bw/animation/rig_asset.hpp"
 #include "bw/animation/skeleton_asset.hpp"
-#include "bw/cloth/bodies_asset.hpp"
-#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
@@ -24,8 +22,8 @@
 // converter builds, and the encoders that write each into the payload
 // layout its consuming system's header declares (mesh_asset.hpp,
 // morph_targets_asset.hpp, skeleton_asset.hpp, texture_asset.hpp,
-// material_asset.hpp, clip_asset.hpp, clip_set_asset.hpp, rig_asset.hpp, cloth_asset.hpp,
-// bodies_asset.hpp) and into the cooked frame
+// material_asset.hpp, clip_asset.hpp, clip_set_asset.hpp, rig_asset.hpp) and into the cooked
+// frame
 // (cooked_asset.hpp). The runtime never encodes, so the encoders live in the tool; the layouts live
 // with the readers, so there is one definition of each (docs/architecture/content.md, "Boundaries":
 // the converter shares the format and id code with the runtime and nothing else).
@@ -56,9 +54,6 @@ struct MeshGroupData {
   std::uint32_t first_draw{};
   std::uint32_t draw_count{};
   std::uint32_t morph_set{geometry::kNoMorphSet};
-  // Empty, or one record a vertex (mesh_asset.hpp, rule 15); the encoder
-  // writes the section and the offset.
-  std::vector<geometry::MeshClothBindingRecord> cloth_binding{};
 };
 
 struct MeshTrackBindingData {
@@ -82,8 +77,6 @@ struct MeshAssetData {
   std::array<float, 3> center{};
   float radius{};
   std::string skeleton_id{};
-  // mesh_asset.hpp, rule 8; empty for a model with no garment.
-  std::string cloth_id{};
 };
 
 struct MorphTargetData {
@@ -98,14 +91,13 @@ struct MorphTargetsData {
   std::vector<MorphTargetData> targets{};
 };
 
+// One bone: its name, parent, local rest transform and inverse bind
+// matrix (skeleton_asset.hpp, BoneRecord).
 struct BoneData {
   std::string name{};
-  std::uint32_t id{};
   std::int32_t parent{};
-  std::uint32_t field_12{};
-  std::int32_t field_20{};
-  animation::BoneTransformRecord a{};
-  animation::BoneTransformRecord b{};
+  animation::BoneTransformRecord local_rest{};
+  std::array<float, animation::kInverseBindFloats> inverse_bind{};
 };
 struct ControlPointAssetData {
   bool present{};
@@ -114,13 +106,13 @@ struct ControlPointAssetData {
   std::vector<float> weights{};
 };
 struct SkeletonAssetData {
-  animation::BindBlock bind_block{animation::BindBlock::Unknown};
   std::vector<BoneData> bones{};
-  // The model's control points, by index, and the rig it is played with
-  // (skeleton_asset.hpp, rules 6 and 7); none and empty for a model with
-  // neither.
+  // The model's control points, by index, the rig it is played with and
+  // its secondary motion rig (skeleton_asset.hpp, rules 6 to 8); none and
+  // empty for a model with none.
   std::vector<ControlPointAssetData> control_points{};
   std::string rig_id{};
+  std::string secondary_id{};
 };
 
 // One channel of a clip: its constant, or keys with their times in frames
@@ -148,7 +140,9 @@ struct ClipAssetData {
   float end{};
   float rate{};
   animation::ClipInterpolation interpolation{animation::ClipInterpolation::Linear};
-  bool loops{};
+  // No value when whether the clip loops is not known (clip_asset.hpp,
+  // rule 2).
+  std::optional<bool> loops{};
   std::optional<float> blend_in_seconds{};
   std::optional<float> blend_out_seconds{};
   std::vector<ClipTrackData> tracks{};
@@ -181,22 +175,6 @@ struct RigMaskEntryData {
   std::string bone{};
   float value{};
 };
-struct RigNodeData {
-  std::int32_t parent{animation::kNoRigIndex};
-  animation::NodePlace place{animation::NodePlace::Bone};
-  std::uint32_t a{};
-  std::uint32_t b{};
-  // Empty for a node that names no bone.
-  std::string bone{};
-  std::uint32_t collider_mask{};
-};
-struct RigColliderData {
-  // Empty for a floor.
-  std::string bone{};
-  // kind, center, axis, half_length, radius and offset are read; `bone`
-  // is the encoder's to fill.
-  animation::RigColliderRecord record{};
-};
 struct RigAimTurnData {
   std::string bone{};
   float share{};
@@ -209,33 +187,25 @@ struct RigAimData {
   float clamp_radians{};
   std::vector<RigAimTurnData> turns{};
 };
+// A face slot (rig_asset.hpp, rule 7): its clip's name, empty for none,
+// and the layer it plays on, kNoFaceLayer for none.
+struct RigFaceSlotData {
+  std::string clip{};
+  std::uint32_t layer{animation::kNoFaceLayer};
+};
 struct RigData {
   std::vector<RigLayerData> layers{};
   // One list of entries per mask, in the description's order.
   std::vector<std::vector<RigMaskEntryData>> masks{};
-  // Ranges and parameters are read; the tables below are in chain order.
-  std::vector<animation::RigChainRecord> chains{};
-  std::vector<RigNodeData> nodes{};
-  std::vector<animation::RigLinkRecord> links{};
-  std::vector<RigColliderData> colliders{};
   std::vector<animation::RigRootRecord> roots{};
   std::vector<RigAimData> aims{};
   // The groups' names, in the description's order.
   std::vector<std::string> groups{};
-};
-// The tables of cloth_asset.hpp; tethers holds one record a particle.
-struct ClothAssetData {
-  cloth::ClothConstantsRecord constants{};
-  std::vector<cloth::ClothParticleRecord> particles{};
-  std::vector<cloth::ClothTriangleRecord> triangles{};
-  std::vector<cloth::ClothTetherRecord> tethers{};
-  std::string bodies_id{};
-};
-// The tables of bodies_asset.hpp: the bodies and the collider.
-struct BodiesAssetData {
-  std::vector<cloth::BodyRecord> bodies{};
-  std::vector<cloth::ColliderVertexRecord> collider_vertices{};
-  std::vector<cloth::ColliderTriangleRecord> collider_triangles{};
+  // Slot k is face expression k.
+  std::vector<RigFaceSlotData> face_slots{};
+  // rig_asset.hpp, rule 8; none for a rig with no pitch limits.
+  std::optional<std::array<float, 4>> pitch_limits_degrees{};
+  float pitch_no_clamp_degrees{};
 };
 struct SubresourceData {
   std::uint32_t row_pitch{};
@@ -305,10 +275,6 @@ struct EncodeFailure {
 [[nodiscard]] std::vector<std::byte> encode_clip_set_asset(const ClipSetData& data,
                                                            EncodeFailure& failure);
 [[nodiscard]] std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& failure);
-[[nodiscard]] std::vector<std::byte> encode_cloth_asset(const ClothAssetData& data,
-                                                        EncodeFailure& failure);
-[[nodiscard]] std::vector<std::byte> encode_bodies_asset(const BodiesAssetData& data,
-                                                         EncodeFailure& failure);
 
 // The whole file: cooked header, id, padding, payload. An AssetId is
 // validated at construction, so the frame always encodes for a non-empty

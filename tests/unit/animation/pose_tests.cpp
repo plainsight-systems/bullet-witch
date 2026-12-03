@@ -6,6 +6,7 @@
 #include "bw/animation/skeleton_asset.hpp"
 #include "bw/testing/harness.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -48,39 +49,24 @@ bool near3(const std::array<float, 3>& a, const std::array<float, 3>& b) {
   return near(a[0], b[0]) && near(a[1], b[1]) && near(a[2], b[2]);
 }
 
-// A transform as pose.hpp's three rows of four.
-Rows rows_of(const anim::LocalTransform& t) {
-  const auto [x, y, z, w] = t.rotation;
-  const std::array<float, 9> r{
-      1 - 2 * (y * y + z * z), 2 * (x * y - w * z),     2 * (x * z + w * y),
-      2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
-      2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y)};
-  Rows out{};
-  for (std::size_t row = 0; row < 3; ++row) {
-    for (std::size_t c = 0; c < 3; ++c) {
-      out[row * 4 + c] = r[row * 3 + c] * t.scale[c];
-    }
-    out[row * 4 + 3] = t.translation[row];
-  }
-  return out;
-}
-
 anim::LocalTransform transform(Quat rotation, std::array<float, 3> translation) {
   return {rotation, translation, {1.0F, 1.0F, 1.0F}};
 }
 
-// Bones 0 <- 1 <- 2. Block A: bone 0 turned 90 degrees about z at (0, 1,
-// 0), bone 1 at (2, 0, 0) from it, bone 2 turned 90 degrees about x at (0,
-// 0, 3) from bone 1. Block B: the model-space transforms of a different
-// pose, so the two readings of a bind differ.
+// Bones 0 <- 1 <- 2. Local rest: bone 0 turned 90 degrees about z at (0,
+// 1, 0), bone 1 at (2, 0, 0) from it, bone 2 turned 90 degrees about x at
+// (0, 0, 3) from bone 1. Inverse binds: affine matrices of a different
+// pose, bone 1's with a shear no rotation, translation and scale can give,
+// so a make_skeleton that rebuilt them from the rest, or through a
+// decomposition, would differ.
 std::array<anim::BoneRecord, 3> bones() {
   std::array<anim::BoneRecord, 3> b{};
-  b[0].a = transform(about(2, 90.0F), {0.0F, 1.0F, 0.0F});
-  b[1].a = transform({0.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F});
-  b[2].a = transform(about(0, 90.0F), {0.0F, 0.0F, 3.0F});
-  b[0].b = transform(about(1, 30.0F), {1.0F, 0.0F, 0.0F});
-  b[1].b = transform(about(1, 60.0F), {1.0F, 2.0F, 0.0F});
-  b[2].b = transform(about(0, 45.0F), {1.0F, 2.0F, 4.0F});
+  b[0].local_rest = transform(about(2, 90.0F), {0.0F, 1.0F, 0.0F});
+  b[1].local_rest = transform({0.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F});
+  b[2].local_rest = transform(about(0, 90.0F), {0.0F, 0.0F, 3.0F});
+  b[0].inverse_bind = {0.0F, 1.0F, 0.0F, -1.0F, -1.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 1.0F, 0.0F};
+  b[1].inverse_bind = {1.0F, 0.25F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, -2.0F, 0.0F, 0.0F, 1.0F, 0.0F};
+  b[2].inverse_bind = {2.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, -1.0F, 3.0F, 0.0F, 1.0F, 0.0F, -4.0F};
   for (std::uint32_t k = 0; k < 3; ++k) {
     b[k].parent = static_cast<std::int32_t>(k) - 1;
     b[k].name_offset = k;
@@ -89,13 +75,12 @@ std::array<anim::BoneRecord, 3> bones() {
   return b;
 }
 
-Bytes lay_out(const std::array<anim::BoneRecord, 3>& records, anim::BindBlock bind) {
+Bytes lay_out(const std::array<anim::BoneRecord, 3>& records) {
   anim::SkeletonPayloadHeader header{};
   header.bone_count = 3;
-  header.bind_block = static_cast<std::uint32_t>(bind);
   header.string_bytes = 3;
-  header.bones_offset = 32;
-  // The bones end at byte 344; the strings start at the next multiple of 16.
+  header.bones_offset = 48;
+  // The bones end at byte 348; the strings start at the next multiple of 16.
   header.strings_offset = 352;
   Bytes bytes(header.strings_offset + 16U);
   std::memcpy(bytes.data(), &header, sizeof(header));
@@ -121,43 +106,42 @@ bool identity(std::span<const float> floats) {
   return true;
 }
 
-// (pose.hpp, contracts 1 and 6): the rest is block A; the bind is block B
-// read as model space, or block A composed down when A is the bind; local
-// to model composes parents first; skinning at the bind is identity.
+// (pose.hpp, contracts 1 and 6): the rest is the local rest as stored; the
+// inverse bind is the stored matrix, shear included, and the bind its
+// inverse; local to model composes parents first; skinning at the bind is
+// identity.
 void skeleton_and_spaces() {
   const std::array<anim::BoneRecord, 3> records = bones();
-  anim::Skeleton by_b;
-  require(skeleton_of(lay_out(records, anim::BindBlock::B), by_b).ok(), "make_skeleton, bind B");
-  require(by_b.rest[2].translation == records[2].a.translation, "the rest is block A as stored");
-  std::vector<float> model(std::size_t{3} * anim::kTransformFloats);
-  std::vector<float> skinning(model.size());
+  anim::Skeleton skeleton;
+  require(skeleton_of(lay_out(records), skeleton).ok(), "make_skeleton");
+  require(skeleton.rest[2].translation == records[2].local_rest.translation &&
+              skeleton.rest[0].rotation == records[0].local_rest.rotation,
+          "the rest is the local rest as stored");
   for (std::size_t k = 0; k < 3; ++k) {
-    const Rows rows = rows_of(records[k].b);
-    std::copy(rows.begin(), rows.end(), model.begin() + static_cast<std::ptrdiff_t>(k * 12));
+    require(std::equal(records[k].inverse_bind.begin(), records[k].inverse_bind.end(),
+                       skeleton.inverse_bind.begin() + static_cast<std::ptrdiff_t>(k * 12)),
+            "the inverse bind is the stored matrix, shear included");
   }
-  anim::skinning_transforms(by_b, model, skinning);
-  require(identity(skinning), "skinning at block B's model-space transforms is identity");
+  std::vector<float> skinning(std::size_t{3} * anim::kTransformFloats);
+  anim::skinning_transforms(skeleton, skeleton.bind, skinning);
+  require(identity(skinning), "skinning at the bind, the inverse bind's inverse, is identity");
 
-  anim::Skeleton by_a;
-  require(skeleton_of(lay_out(records, anim::BindBlock::A), by_a).ok(), "make_skeleton, bind A");
-  anim::local_to_model(by_a, by_a.rest, model);
+  std::vector<float> model(std::size_t{3} * anim::kTransformFloats);
+  anim::local_to_model(skeleton, skeleton.rest, model);
   // Bone 2: (0, 1, 0) + rot_z(90) * ((2, 0, 0) + (0, 0, 3)) = (0, 3, 3).
   require(near(model[24 + 3], 0.0F) && near(model[24 + 7], 3.0F) && near(model[24 + 11], 3.0F),
           "a child's model transform is its local transform under its parent's");
-  anim::skinning_transforms(by_a, model, skinning);
-  require(identity(skinning), "skinning at the rest is identity when block A is the bind");
 
-  // One row per SkeletonError.
-  std::array<anim::BoneRecord, 3> flat = records;
-  flat[1].b.scale = {1.0F, 0.0F, 1.0F};
+  // The one SkeletonError: an inverse bind the record rule admits whose
+  // inverse is not finite in float.
+  std::array<anim::BoneRecord, 3> tiny = records;
+  tiny[1].inverse_bind = {1e-20F, 0.0F, 0.0F, 0.0F, 0.0F,   1e-20F,
+                          0.0F,   0.0F, 0.0F, 0.0F, 1e-20F, 0.0F};
   anim::Skeleton refused;
-  const anim::SkeletonFailure singular = skeleton_of(lay_out(flat, anim::BindBlock::B), refused);
+  const anim::SkeletonFailure singular = skeleton_of(lay_out(tiny), refused);
   require(singular.error == anim::SkeletonError::BindNotInvertible && singular.index == 1U &&
               refused.bone_count() == 0U,
-          "a bind with a zero scale is BindNotInvertible at its bone");
-  require(skeleton_of(lay_out(records, anim::BindBlock::Unknown), refused).error ==
-              anim::SkeletonError::BindBlockUnknown,
-          "an unknown bind block is BindBlockUnknown");
+          "an inverse bind with no finite inverse is BindNotInvertible at its bone");
 }
 
 // (pose.hpp, contracts 3 to 5) on one bone.

@@ -3,9 +3,9 @@
 # tests/CMakeLists.txt). material_buffer_tests needs the device only;
 # model_draw_tests also reads the build's forward lit artifacts and writes
 # its synthetic converted layers under this directory's binary directory.
-# pw0_draws_with_materials and pw0_scene_steps_cloth read the PW0 cache of
-# the fixture pw0_cache (integration/tools/content_converter); without
-# BW_GAME_DATA they are registered DISABLED.
+# pw0_draws_with_materials reads PW0 from the cache of the fixture pw0_cache
+# (integration/tools/content_converter); without BW_CHARACTER_EXPORTS or
+# BW_GAME_DATA it is registered DISABLED.
 add_executable(rendering_material_buffer_tests material_buffer_tests.cpp)
 target_link_libraries(rendering_material_buffer_tests PRIVATE bw_test_harness bw_material_buffer)
 foreach(scenario IN ITEMS material_buffer_ranges material_upload)
@@ -21,19 +21,20 @@ target_link_libraries(rendering_model_draw_tests PRIVATE bw_test_harness bw_mode
   bw_content_converter bw_postprocess)
 add_dependencies(rendering_model_draw_tests shader_artifacts)
 set(model_draw_shaders "${CMAKE_BINARY_DIR}/shaders/metal")
-foreach(scenario IN ITEMS forward_lit_pixels failures_named)
+foreach(scenario IN ITEMS forward_lit_pixels failures_named environment_cube_direction_hdr
+    precomputed_diffuse_light)
   add_test(NAME integration.rendering.model_draw.${scenario}
     COMMAND rendering_model_draw_tests ${scenario} "${model_draw_shaders}"
       "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(integration.rendering.model_draw.${scenario} PROPERTIES TIMEOUT 10)
 endforeach()
-foreach(scenario IN ITEMS pw0_draws_with_materials pw0_scene_steps_cloth)
+foreach(scenario IN ITEMS pw0_draws_with_materials)
   add_test(NAME integration.rendering.model_draw.${scenario}
     COMMAND rendering_model_draw_tests ${scenario} "${model_draw_shaders}"
       "${CMAKE_CURRENT_BINARY_DIR}" "${BW_PW0_TEST_CACHE}")
   set_tests_properties(integration.rendering.model_draw.${scenario}
     PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED pw0_cache)
-  if(BW_GAME_DATA STREQUAL "")
+  if(BW_CHARACTER_EXPORTS STREQUAL "" OR BW_GAME_DATA STREQUAL "")
     set_tests_properties(integration.rendering.model_draw.${scenario} PROPERTIES DISABLED TRUE)
   endif()
 endforeach()
@@ -81,7 +82,7 @@ add_executable(rendering_geometry_feed_tests geometry/feed_copy_tests.cpp)
 target_link_libraries(rendering_geometry_feed_tests PRIVATE bw_test_harness bw_geometry_feed
   bw_content_converter)
 add_dependencies(rendering_geometry_feed_tests shader_artifacts)
-foreach(scenario IN ITEMS skinning_copy shapes_and_boxes cloth_blend)
+foreach(scenario IN ITEMS skinning_copy shapes_and_boxes)
   add_test(NAME integration.rendering.geometry.feed_copy.${scenario}
     COMMAND rendering_geometry_feed_tests ${scenario} "${CMAKE_BINARY_DIR}/shaders/metal")
   set_tests_properties(integration.rendering.geometry.feed_copy.${scenario} PROPERTIES TIMEOUT 10)

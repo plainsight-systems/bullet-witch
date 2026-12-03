@@ -17,25 +17,24 @@
 
 // Responsibility: one character's animation (docs/architecture/
 // animation.md, invariants 1 to 3, 6 to 21 and "An update"): the sources
-// it can play, its layers, their groups and their fades, its aims and
-// chains, the three phases of an update, the root motion advance takes
+// it can play, its layers, their groups and their fades, its aims, the
+// three phases of an update, the root motion advance takes
 // and what is published at the fence. A player is a mechanism: it plays
 // what requests name and holds no rule about which source follows which;
 // an animation controller's requests and an ability's are the same calls,
 // and the player does not know which caller made one. It reads no clock:
 // time enters through advance's step alone, so the same requests, points,
-// gusts, transforms and steps in the same order give the same play ids,
+// transforms and steps in the same order give the same play ids,
 // root motion and publication, float for float.
 //
 // Contract.
 //   1. create_player(skeleton, rig, out) makes a player for a character of
-//      that skeleton with the layer stack, groups, aims and chains of a rig bound
+//      that skeleton with the layer stack, groups and aims of a rig bound
 //      to it (bound_rig.hpp, bind_rig). The rig was bound to another
 //      skeleton when its bone_count differs (RigSkeletonMismatch); an aim whose listed bones are
 //      not ancestors of its end bone, each an ancestor of the next, is AimNotAChain, index the aim.
 //      The skeleton, the rig and every clip and set added are observed and outlive the player. A
-//      new player's layers hold no source, its aims have no point and weight 0, and its chains are
-//      to restart.
+//      new player's layers hold no source and its aims have no point and weight 0.
 //   2. Sources. add_clip(clip, id) gives a clip an id. A clip with bone
 //      tracks is played by bone position, so it is a clip of this
 //      skeleton only when its bone count and the bone names hash it
@@ -283,11 +282,7 @@
 //         kWeightThreshold or that holds no source is skipped;
 //      d. the aims, in the rig's order, each by apply_aim at its weight
 //         with its point in model space, a world point brought in by the
-//         inverse of character_to_world; then the chains, in the rig's
-//         order, each by root_frame, evaluate_chain with the step of the
-//         advance before, and write_chain_pose. The chains run after the
-//         aims so their roots and colliders follow the bones the aims
-//         turned;
+//         inverse of character_to_world;
 //      e. local_to_model and skinning_transforms.
 //      Evaluation reads the advanced state and immutable skeleton, rig,
 //      clip and set data and writes this player's own pose and control
@@ -317,12 +312,58 @@
 //   7. layer_report(layer) is layers.hpp's report of that layer after the
 //      last advance, valid until the next advance, so a caller may read it
 //      after the events published at the fence. Precondition: layer is
-//      below the rig's layer count.
+//      below the rig's layer count. live_source_count(layer) and
+//      live_source(layer, k), k below the count, are the sources the layer
+//      holds after the last advance (layers.hpp, contract 8), with the
+//      same validity and precondition.
 //   8. set_aim(aim, point) gives an aim a point, in world or model space,
-//      or none; aim_weight(aim) is its weight. gust(chain, direction,
-//      strength, seconds) starts a gust on a chain, replacing one that
-//      blows. restart_chains() makes every chain restart at the next
-//      evaluate: whoever teleports the character calls it.
+//      or none; aim_weight(aim) is its weight.
+//   9. Face events. set_face_sources(by_slot) gives each face slot of the
+//      rig (bound_rig.hpp, rule 5) the clip source of its clip, none for a
+//      slot with no clip or whose clip the model lacks; FaceSourcesInvalid
+//      when the count is not the rig's, a slot with no clip is given one,
+//      or a source is not a clip this player holds. Then each advance,
+//      after its events are collected, reads every Fac event's first word
+//      v: expression e = v / 10^7 - 1, weight (v mod 10^7) / 10^4 per
+//      cent, duration d = v mod 10^4 frames. For slot e with a source and
+//      d above 0, the expression on the slot's layer is retired first: it
+//      keeps its curve position and its weight and plays on at rate 1 (a
+//      RateRequest), and a fade of its own runs over the new command's d,
+//      counted in the retiring expression's frames (d over its clip's rate
+//      in seconds; the slot clip's rate when the layer holds no clip). Then
+//      a weight of 0 stops the slot's layer over that time, linearly; any
+//      other weight plays the slot's clip on its layer from its start at
+//      the requested weight at once (blend 0, no fade in), holding its end,
+//      its curve advancing at the clip's rate F over d (rate 1 / d), with
+//      an outgoing blend time of that retirement time (layers.hpp, contract
+//      2): the retired expression fades out on its own beside the new one,
+//      and the published weight is the curve times that fade. An event
+//      naming a slot with no source, an expression beyond the slots, or d
+//      of 0 changes nothing. The requests take effect at the next advance.
+//      Source: recovered face controller,
+//      research/recovered-b8ec8c2/src/game/actors/animation/facial_animation.cpp:25-38, 56-101,
+//      145-163 Omitted: a weight between 0 and 100 per cent; every FAC record of the game's clips
+//      holds 0 or 100, and a play here is at full weight. Omitted: the bank's four controllers and
+//      their newest-first order; a layer holds the current expression and those leaving on their
+//      own, which is what the four controllers hold for the game's records.
+//      Omitted: retiring a bank for an event whose slot has no clip, and
+//      restarting the fade of an expression already retiring; the bound
+//      rig names no layer for an empty slot, and no FAC record of the
+//      game's clips retires an expression that is already retiring.
+//      Omitted: d of 0, which the source plays at its end at once; no FAC
+//      record of the game's PW clips holds it.
+//  10. apply_secondary(bones, model) is the secondary motion's write into
+//      the last evaluate's pose (bw/animation/secondary_motion.hpp): each
+//      named bone takes the model-space transform given for it
+//      (kTransformFloats floats a bone, in the order named); every bone
+//      below one of them that is not named takes its local pose of that
+//      evaluate under its parent's new model transform, parents first;
+//      every other bone keeps its model transform. The skinning transforms
+//      are then made again from the model transforms, and publication (6)
+//      states the result, the one palette of the tick, with pose_changed
+//      set. Preconditions: an evaluate since the last advance; each bone
+//      below the skeleton's count and named once; model holds
+//      kTransformFloats floats a named bone.
 //
 // Core guidelines read: I.1, E.27, C.21 (move only), R.3 (the skeleton,
 // rig, clips and sets are observers), CP.3 (evaluate writes its own
@@ -340,6 +381,7 @@ enum class PlayerError : std::uint8_t {
   AimNotAChain,
   ClipSkeletonMismatch,
   SetClipsInvalid,
+  FaceSourcesInvalid,
 };
 
 struct PlayerFailure {
@@ -391,17 +433,19 @@ public:
   [[nodiscard]] RequestError request(const CoordinateRequest& coordinate);
   [[nodiscard]] RequestError request(const StopRequest& stop);
   [[nodiscard]] RequestError set_aim(std::uint32_t aim, const std::optional<AimPoint>& point);
-  [[nodiscard]] RequestError gust(std::uint32_t chain, std::span<const float, 3> direction,
-                                  float strength, float seconds);
-  void restart_chains() noexcept;
+  [[nodiscard]] PlayerError set_face_sources(std::span<const std::optional<SourceId>> by_slot);
 
   void advance(float step);
   void evaluate(std::span<const float, kTransformFloats> character_to_world);
 
+  // Contract 10.
+  void apply_secondary(std::span<const std::uint32_t> bones, std::span<const float> model);
   // Contract 4: the root motion of the last advance.
   [[nodiscard]] LocalTransform root_motion() const noexcept;
   [[nodiscard]] Publication publication() const noexcept;
   [[nodiscard]] LayerReport layer_report(std::uint32_t layer) const noexcept;
+  [[nodiscard]] std::uint32_t live_source_count(std::uint32_t layer) const noexcept;
+  [[nodiscard]] LiveSource live_source(std::uint32_t layer, std::uint32_t k) const noexcept;
   // Contract 3f: the play events the last advance raised.
   [[nodiscard]] std::span<const PlayEvent> play_events() const noexcept;
   // Precondition: aim is below the rig's aim count.
@@ -409,6 +453,8 @@ public:
 
 private:
   friend PlayerFailure create_player(const Skeleton&, const BoundRigView&, Player&);
+  // Contract 9, at the end of advance.
+  void dispatch_face_events();
   struct State;
   std::unique_ptr<State> state_;
 };

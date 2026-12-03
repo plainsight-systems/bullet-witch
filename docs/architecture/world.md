@@ -47,9 +47,13 @@ flowchart LR
 
 1. The world owns the transform and the lifetime of every object. Nothing
    else writes a transform, and a consumer reads transforms only from the
-   world's publication. When simulation ends, [physics](physics.md) hands
+   world's publication. A teleport, asked of the world between frames,
+   puts an object at its place at once, with nothing swept. When
+   simulation ends, [physics](physics.md) hands
    the world the bodies and pieces it moved, and the world writes their
-   transforms. An object in pieces has a transform for each piece.
+   transforms. A movement part returns its object's transform when the
+   world runs it, and the world writes it. An object in pieces has a
+   transform for each piece.
 2. The step comes from outside. The runtime loop makes it, measured from
    its clock or fixed when a fixed step is set, and hands it to the tick.
    The world reads no clock. The same steps with the same inputs in the
@@ -107,6 +111,11 @@ flowchart LR
     passes it to animation as a note per character.
 16. A run with no renderer runs the same tick. Nothing is drawn, so no
     character is noted as drawn.
+17. Every coordinate the world holds or publishes is in one frame: metres
+    on left-handed axes, +x forward, +y right, +z up. An object faces +x
+    at the identity rotation, and a positive turn about +z turns +x toward
+    +y, to the right seen from above. A device's y, a texture's v and clip
+    space's y are not world axes.
 
 ## A tick
 

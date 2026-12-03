@@ -1,5 +1,8 @@
 #include "bw/content_converter/rig_text.hpp"
 
+#include "bw/content_converter/source_bases.hpp"
+#include "bw/math/frame/basis.hpp"
+
 #include "bw/animation/rig_asset.hpp"
 #include "bw/content_converter/asset_data.hpp"
 #include "description_text.hpp"
@@ -47,16 +50,11 @@
 //   end of the text, named at the first `garment`'s line and first word.
 //   A second `cloth_wind` is GarmentInvalid naming its first word.
 //   Cook. The checks of 2a run statement by statement in description
-//   order: layers, then groups, then chains (nodes, then links). A group's
-//   LAYER word that names no layer, or a layer an earlier LAYER word of any
-//   group named, is GroupInvalid at the group's line. A node with no parent
-//   must be placed `at` a root and a node with one must not be; `at ROOT`
-//   names one of the chain's `root` lines; a `bone` node names its bone; a
-//   `mid` node's A and B are other nodes of its chain; a mask bit at or
-//   past the chain's collider lines; a link's two nodes are of its chain:
-//   each is ReferenceInvalid otherwise. A root's control point is written
-//   as stated; whether a model has it is binding's (bound_rig.hpp). The
-//   aim's axis is normalized in single precision after its z is negated.
+//   order: layers, then groups. A group's LAYER word that names no layer,
+//   or a layer an earlier LAYER word of any group named, is GroupInvalid at
+//   the group's line. A root's control point is written as stated; whether
+//   a model has it is binding's (bound_rig.hpp). The aim's axis is
+//   normalized in single precision after its change of basis.
 namespace bw::content_converter {
 
 namespace {
@@ -274,9 +272,8 @@ bool Parser::garment_statement(const description::Statement& s) {
   if (!(g.world_damping_noise_offset >= 0.0F)) {
     return fail(RigTextError::GarmentInvalid, s.line, s.words[5]);
   }
-  // Finite inputs can still sum past the float range; the cloth decoder
-  // refuses such constants (its product is then not finite), so the parse
-  // does too.
+  // Finite inputs can still sum past the float range, where the product
+  // with each axis is not finite, so the parse refuses such constants.
   const float noise_sum = g.world_damping_noise_slope + g.world_damping_noise_offset;
   if (!std::isfinite(noise_sum)) {
     return fail(RigTextError::GarmentInvalid, s.line, s.words[5]);
@@ -522,7 +519,7 @@ bool Parser::chain_statement(const description::Statement& s) {
   }
   if (first == "capsule") {
     RigTextCollider collider;
-    collider.kind = animation::ColliderKind::Capsule;
+    collider.kind = RigColliderKind::Capsule;
     collider.bone = std::string(s.words[1]);
     collider.line = s.line;
     if (!vector(s, 2U, collider.center) || !vector(s, 5U, collider.axis) ||
@@ -534,7 +531,7 @@ bool Parser::chain_statement(const description::Statement& s) {
   }
   if (first == "floor") {
     RigTextCollider collider;
-    collider.kind = animation::ColliderKind::Floor;
+    collider.kind = RigColliderKind::Floor;
     collider.line = s.line;
     if (!number(s, 1U, collider.offset)) {
       return false;
@@ -681,11 +678,11 @@ struct Cook {
   }
 };
 
-// conversion.hpp, "Space": the description's places and directions are
-// the original's; each takes -z here (contract 2d).
-std::array<float, 3> mirrored(std::array<float, 3> v) {
-  v[2] = -v[2];
-  return v;
+// Contract 2d: the description's directions are the original's numbers,
+// changed here by kOriginalBasis (source_bases.hpp).
+std::array<float, 3> engine_direction(const std::array<float, 3>& v) {
+  const math::Vector3f e = math::to_engine_point(kOriginalBasis, math::Vector3f{v[0], v[1], v[2]});
+  return {e.x, e.y, e.z};
 }
 
 float radians(float degrees) { return degrees * (std::numbers::pi_v<float> / 180.0F); }
@@ -735,90 +732,12 @@ bool cook_layers(Cook& k, const RigDescription& description, RigData& out) {
   return true;
 }
 
-bool cook_chain(Cook& k, const RigTextChain& chain, RigData& out) {
-  animation::RigChainRecord record{};
-  record.first_node = static_cast<std::uint32_t>(out.nodes.size());
-  record.node_count = static_cast<std::uint32_t>(chain.nodes.size());
-  record.first_link = static_cast<std::uint32_t>(out.links.size());
-  record.link_count = static_cast<std::uint32_t>(chain.links.size());
-  record.first_collider = static_cast<std::uint32_t>(out.colliders.size());
-  record.collider_count = static_cast<std::uint32_t>(chain.colliders.size());
-  record.first_root = static_cast<std::uint32_t>(out.roots.size());
-  record.root_count = static_cast<std::uint32_t>(chain.roots.size());
-  record.step_seconds = chain.step_seconds;
-  record.max_steps = chain.max_steps;
-  record.gravity = mirrored(chain.gravity);
-  record.cone_radians = radians(chain.cone_degrees);
-  record.idle_wind_direction = mirrored(chain.idle_wind_direction);
-  record.idle_wind_strength = chain.idle_wind_strength;
-  // A factor per axis, not a direction: kept.
-  record.world_damping = chain.world_damping;
-  record.world_damping_noise_slope = chain.world_damping_noise_slope;
-  record.world_damping_noise_offset = chain.world_damping_noise_offset;
-  record.damping = chain.damping;
-  record.stiffness_per_length = chain.stiffness_per_length;
-  record.wind_per_length = chain.wind_per_length;
-  record.link_per_length = chain.link_per_length;
-  record.gust_scale = chain.gust_scale;
-  for (const RigTextCollider& collider : chain.colliders) {
-    RigColliderData data;
-    data.bone = collider.kind == animation::ColliderKind::Capsule ? collider.bone : std::string();
-    data.record.kind = static_cast<std::uint32_t>(collider.kind);
-    data.record.center = mirrored(collider.center);
-    data.record.axis = mirrored(collider.axis);
-    data.record.half_length = collider.half_length;
-    data.record.radius = collider.radius;
-    data.record.offset = collider.offset;
-    out.colliders.push_back(std::move(data));
-  }
-  for (const RigTextRoot& root : chain.roots) {
-    out.roots.push_back({root.control_point});
-  }
-  const std::size_t count = chain.nodes.size();
-  const std::uint64_t colliders = chain.colliders.size() >= 32U
-                                      ? 0xFFFFFFFFULL
-                                      : (std::uint64_t{1} << chain.colliders.size()) - 1U;
-  for (std::size_t n = 0; n < count; ++n) {
-    const RigTextNode& node = chain.nodes[n];
-    const bool has_parent = node.parent != animation::kNoRigIndex;
-    bool valid = has_parent != (node.place == RigNodePlace::Root) && (node.mask & ~colliders) == 0U;
-    if (node.place == RigNodePlace::Root) {
-      valid = valid && node.a < chain.roots.size();
-    } else if (node.place == RigNodePlace::Bone) {
-      valid = valid && !node.bone.empty();
-    } else {
-      valid = valid && node.a < count && node.b < count && node.a != n && node.b != n;
-    }
-    if (!valid) {
-      return k.fail(RigCookError::ReferenceInvalid, node.line);
-    }
-    RigNodeData data;
-    data.parent = node.parent;
-    data.place = node.place == RigNodePlace::Root   ? animation::NodePlace::Root
-                 : node.place == RigNodePlace::Bone ? animation::NodePlace::Bone
-                                                    : animation::NodePlace::Mid;
-    data.a = node.a;
-    data.b = node.place == RigNodePlace::Mid ? node.b : 0U;
-    data.bone = node.bone;
-    data.collider_mask = node.mask;
-    out.nodes.push_back(std::move(data));
-  }
-  for (const RigTextLink& link : chain.links) {
-    if (link.first >= count || link.second >= count) {
-      return k.fail(RigCookError::ReferenceInvalid, link.line);
-    }
-    out.links.push_back({link.first, link.second});
-  }
-  out.chains.push_back(record);
-  return true;
-}
-
 void cook_aims(const RigDescription& description, RigData& out) {
   for (const RigTextAim& aim : description.aims) {
     RigAimData data;
     data.name = aim.name;
     data.end_bone = aim.end_bone;
-    const std::array<float, 3> axis = mirrored(aim.axis);
+    const std::array<float, 3> axis = engine_direction(aim.axis);
     const float length = std::sqrt((axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2]));
     data.axis = length > 0.0F
                     ? std::array<float, 3>{axis[0] / length, axis[1] / length, axis[2] / length}
@@ -853,9 +772,10 @@ RigCookFailure cook_rig(const RigDescription& description, RigData& out) {
   if (!cook_layers(k, description, data)) {
     return k.failure;
   }
+  // Contract 2b: every chain's roots, chains in file order.
   for (const RigTextChain& chain : description.chains) {
-    if (!cook_chain(k, chain, data)) {
-      return k.failure;
+    for (const RigTextRoot& root : chain.roots) {
+      data.roots.push_back({root.control_point});
     }
   }
   cook_aims(description, data);

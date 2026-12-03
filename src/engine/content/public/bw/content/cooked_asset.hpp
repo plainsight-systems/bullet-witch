@@ -57,7 +57,8 @@
 //   validate or `out` is short. It is the inverse of parse for the header
 //   part and is what every writer uses, so there is one layout.
 //   AssetKind values are fixed numbers in the file; a later slice adds a
-//   kind by appending an enumerator and never renumbers.
+//   kind by appending an enumerator and never renumbers. 9 and 10 are
+//   retired and name no kind.
 //
 // Core guidelines read: SL.con.3 (every offset is checked before a read),
 // C.183 (bytes are assembled, never type-punned), E.27 (one named code per
@@ -70,7 +71,30 @@
 namespace bw::content {
 
 inline constexpr std::array<char, 4> kCookedMagic{'B', 'W', 'C', 'K'};
-inline constexpr std::uint32_t kCookedFormatVersion = 10;
+// The version also numbers the coordinate frame a payload's numbers are in:
+// from 13 every coordinate is in the engine's frame (bw/math/frame/basis.hpp),
+// so a cache written in an earlier frame is refused as another version. 14:
+// morph set deltas are single-precision floats
+// (bw/rendering/geometry/morph_targets_asset.hpp). 15: a secondary payload's
+// dynamic bodies carry a contact sphere apart from their mass capsule, and
+// its colliders their source radius (bw/physics/secondary_asset.hpp). 16: a
+// stage payload carries its visibility volumes and material clips
+// (bw/content/stage_asset.hpp), and a lit material carries the environment
+// map switch (bw/rendering/materials/lit_template.hpp). 17: a stage payload
+// carries its stage number, its spawn's kind, its terrain bounds and its
+// gimmicks (bw/content/stage_asset.hpp). 18: a secondary payload's dynamic
+// bodies carry a wind scale and a wind flag in place of the wind exposure
+// scale, and its header a wind seed (bw/physics/secondary_asset.hpp). 19: a
+// secondary payload's header carries its simulation space and the space's
+// motion scales in place of the carry, and its bodies no longitudinal bias.
+// 22: a lit material carries the vertex light switch
+// (bw/rendering/materials/lit_template.hpp), and a stage mesh carries its
+// precomputed diffuse light, where the export stores it, in Color2. 23: a
+// secondary payload's body records grow to 272 bytes and carry each dynamic
+// body's applied acceleration and its frame (bw/physics/secondary_asset.hpp).
+// 24: a stage payload's captures carry their source region and row, and its
+// environment sets their source block (bw/content/stage_asset.hpp).
+inline constexpr std::uint32_t kCookedFormatVersion = 24;
 inline constexpr std::size_t kCookedHeaderBytes = 104;
 inline constexpr std::size_t kCookedPayloadAlignment = 16;
 inline constexpr std::size_t kHashBytes = 32;
@@ -86,12 +110,14 @@ enum class AssetKind : std::uint8_t {
   AnimationClip = 6,
   ClipSet = 7,
   Rig = 8,
-  Cloth = 9,
-  Bodies = 10,
   Collision = 11,
+  // A costume's secondary motion rig (bw/physics/secondary_asset.hpp).
+  Secondary = 12,
+  // A stage variant's package (bw/content/stage_asset.hpp).
+  Stage = 13,
 };
 [[nodiscard]] constexpr bool is_known_kind(std::uint32_t value) noexcept {
-  return value >= 1U && value <= 11U;
+  return (value >= 1U && value <= 8U) || (value >= 11U && value <= 13U);
 }
 [[nodiscard]] constexpr std::string_view kind_name(AssetKind kind) noexcept {
   switch (kind) {
@@ -111,12 +137,12 @@ enum class AssetKind : std::uint8_t {
     return "clip_set";
   case AssetKind::Rig:
     return "rig";
-  case AssetKind::Cloth:
-    return "cloth";
-  case AssetKind::Bodies:
-    return "bodies";
   case AssetKind::Collision:
     return "collision";
+  case AssetKind::Secondary:
+    return "secondary";
+  case AssetKind::Stage:
+    return "stage";
   }
   return "unknown";
 }

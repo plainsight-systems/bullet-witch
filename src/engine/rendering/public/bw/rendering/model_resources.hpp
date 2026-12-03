@@ -2,7 +2,6 @@
 #define BW_RENDERING_MODEL_RESOURCES_HPP
 
 #include "bw/animation/skeleton_asset.hpp"
-#include "bw/cloth/cloth_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/loader.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
@@ -22,7 +21,7 @@
 
 // Responsibility: a model as the renderer holds it: one mesh id loaded
 // through the content loader with everything its draws name, decoded and on
-// the GPU: the mesh's resources, its skeleton, its cloth, its materials and
+// the GPU: the mesh's resources, its skeleton, its materials and
 // the textures those materials name. A host, a test, a viewer and the scene
 // renderer all load a model here; what shades it is not decided here.
 //
@@ -33,14 +32,6 @@
 //   2. When the mesh names a skeleton, it is loaded and decoded;
 //      skeleton_asset is then set and owns what `skeleton` reads. A mesh
 //      that names none leaves skeleton_asset empty.
-//   2b. When the mesh names a cloth (geometry/mesh_asset.hpp, rule 8), it
-//      is loaded as AssetKind::Cloth and decoded (bw/cloth/cloth_asset.hpp;
-//      ClothIdInvalid, ClothLoadFailed, ClothDecodeFailed with the
-//      decoder's error as text); cloth_asset is then set and owns what
-//      `cloth` reads. A mesh that names none leaves cloth_asset empty. The
-//      bodies the cloth names are the scene's to load
-//      (bw/rendering/model_scene.hpp, contract 1f), as the rig the skeleton
-//      names is.
 //   2a. morph_sets holds one entry per morph set the mesh's groups name,
 //      at the set's number n: the asset split_asset_id(mesh_id, Shapes, n),
 //      loaded and decoded, with the group's vertex count
@@ -65,6 +56,19 @@
 //      material or texture that cannot be loaded fails the model.
 //   7. A ModelResources is movable and not copyable; a move keeps every
 //      view valid.
+//   8. Shared textures. load_model given a ModelTextureCache looks each
+//      texture id of 4 up in the cache first and takes the cache's GPU
+//      texture and view when the id is there; a texture loaded and created
+//      is added to the cache as well. Models loaded through one cache hold
+//      one GPU texture per id between them (a stage's meshes share their
+//      textures, docs/architecture/scene.md). The cache outlives none of
+//      the models: each holds its own reference.
+//   9. load_shared_texture(device, loader, id, cache, out) is one texture
+//      of 4 outside any model: the cache's entry for `id` when it holds
+//      one, else the texture loaded, decoded and created as 4 states and
+//      added to the cache; `out` is its index in cache.textures. A
+//      failure is named as 6 (TextureIdInvalid, TextureLoadFailed,
+//      TextureDecodeFailed, TextureCreateFailed) and adds nothing.
 //   The detail text is for a person; its wording is not part of the
 //   contract. The loader and the device must outlive the call; the device
 //   must outlive the resources.
@@ -92,15 +96,17 @@ struct ModelTexture {
   rhi::Ref<rhi::ShaderResourceView> view{};
 };
 
+// Contract 8: the textures models have loaded, by id.
+struct ModelTextureCache {
+  std::vector<ModelTexture> textures{};
+};
+
 struct ModelResources {
   content::AssetHandle mesh_asset{};
   geometry::MeshAssetView mesh_view{};
   geometry::MeshResources mesh{};
   std::optional<content::AssetHandle> skeleton_asset{};
   animation::SkeletonAssetView skeleton{};
-  // Contract 2b.
-  std::optional<content::AssetHandle> cloth_asset{};
-  cloth::ClothAssetView cloth{};
   std::vector<ModelMorphSet> morph_sets{};
   std::vector<ModelMaterial> materials{};
   std::vector<ModelTexture> textures{};
@@ -132,9 +138,6 @@ enum class ModelLoadError : std::uint8_t {
   SkeletonIdInvalid,
   SkeletonLoadFailed,
   SkeletonDecodeFailed,
-  ClothIdInvalid,
-  ClothLoadFailed,
-  ClothDecodeFailed,
   MorphSetIdInvalid,
   MorphSetLoadFailed,
   MorphSetDecodeFailed,
@@ -150,7 +153,7 @@ enum class ModelLoadError : std::uint8_t {
 
 struct ModelLoadFailure {
   ModelLoadError error{ModelLoadError::None};
-  // The mesh, skeleton, cloth, material or texture id concerned.
+  // The mesh, skeleton, material or texture id concerned.
   std::string id{};
   std::string detail{};
   [[nodiscard]] bool ok() const noexcept { return error == ModelLoadError::None; }
@@ -159,7 +162,12 @@ struct ModelLoadFailure {
 [[nodiscard]] ModelLoadFailure load_model(rhi::Device& device, const content::Loader& loader,
                                           const content::AssetId& mesh_id,
                                           std::span<const std::string_view> texture_parameters,
-                                          ModelResources& out);
+                                          ModelResources& out, ModelTextureCache* shared = nullptr);
+
+[[nodiscard]] ModelLoadFailure load_shared_texture(rhi::Device& device,
+                                                   const content::Loader& loader,
+                                                   std::string_view id, ModelTextureCache& cache,
+                                                   std::uint32_t& out);
 
 } // namespace bw::rendering
 

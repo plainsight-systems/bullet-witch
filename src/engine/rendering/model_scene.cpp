@@ -3,14 +3,10 @@
 #include "bw/animation/bound_rig.hpp"
 #include "bw/animation/clip_asset.hpp"
 #include "bw/animation/clip_set_asset.hpp"
-#include "bw/animation/controls.hpp"
 #include "bw/animation/layers.hpp"
 #include "bw/animation/player.hpp"
 #include "bw/animation/pose.hpp"
 #include "bw/animation/rig_asset.hpp"
-#include "bw/cloth/bodies_asset.hpp"
-#include "bw/cloth/cloth_asset.hpp"
-#include "bw/cloth/simulation.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
 #include "bw/content/loader.hpp"
@@ -47,13 +43,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -145,7 +139,7 @@ void build_scene(rhi::Device& device, const std::filesystem::path& shader_direct
   for (std::uint32_t i = 0; i < grid; ++i) {
     for (std::uint32_t j = 0; j < grid; ++j) {
       out.copy_offsets.push_back(math::Matrix4f::translation(
-          math::Vector3f{static_cast<float>(i) * spacing, 0.0F, -static_cast<float>(j) * spacing}));
+          math::Vector3f{static_cast<float>(j) * spacing, static_cast<float>(i) * spacing, 0.0F}));
     }
   }
   for (std::uint32_t c = 0; c < out.copy_offsets.size(); ++c) {
@@ -235,88 +229,7 @@ geometry::FeedCapacity feed_capacity(const ModelScene& scene, std::uint32_t bone
   capacity.boxes = copies * 2U * (mesh.draw_count() + mesh.cluster_count());
   capacity.copy_bytes = copy_bytes * copies;
   capacity.delta_bytes = delta_bytes * copies;
-  capacity.cloth_particles =
-      scene.model.cloth_asset.has_value() ? copies * scene.model.cloth.particle_count() : 0U;
   return capacity;
-}
-
-ModelSceneFailure cloth_failed(std::string step, std::string detail) {
-  ModelSceneFailure failure{};
-  failure.error = ModelSceneError::ClothFailed;
-  failure.detail = std::move(step) + ": " + std::move(detail);
-  return failure;
-}
-
-// Step f's cloth: the bodies the cloth names, every bone it and they name
-// checked against the skeleton, and the cloth's state.
-void build_cloth(const content::Loader& loader, ModelScene& out, ModelSceneFailure& failure) {
-  if (!out.model.cloth_asset.has_value()) {
-    return;
-  }
-  if (!out.has_player) {
-    failure = cloth_failed("the cloth", "the model has no player, so no pose to step it after");
-    return;
-  }
-  const cloth::ClothAssetView& asset = out.model.cloth;
-  const std::string_view bodies_text = asset.bodies_id();
-  const content::AssetIdResult bodies_id = content::make_asset_id(bodies_text);
-  if (!bodies_id.ok()) {
-    failure = cloth_failed("the bodies id " + std::string(bodies_text),
-                           error_text(static_cast<unsigned>(bodies_id.error), 0));
-    return;
-  }
-  const std::string bodies_name(bodies_id.id.view());
-  content::LoadResult loaded = loader.load(bodies_id.id, content::AssetKind::Bodies);
-  if (!loaded.ok()) {
-    failure = cloth_failed("the bodies " + bodies_name, content::load_failure_text(loaded.failure));
-    return;
-  }
-  out.bodies_asset = std::move(loaded.handle);
-  const cloth::BodiesAssetFailure decoded =
-      cloth::decode_bodies_asset(out.bodies_asset->payload(), out.bodies);
-  if (decoded.error != cloth::BodiesAssetError::None) {
-    failure = cloth_failed("the bodies " + bodies_name,
-                           error_text(static_cast<unsigned>(decoded.error), decoded.index));
-    return;
-  }
-  const std::uint32_t bones = out.skeleton.bone_count();
-  for (std::uint32_t i = 0; i < asset.particle_count(); ++i) {
-    const cloth::ClothParticleRecord particle = asset.particle(i);
-    for (std::size_t k = 0; k < particle.bones.size(); ++k) {
-      if (particle.weights[k] > 0.0F && particle.bones[k] >= bones) {
-        failure = cloth_failed("a particle's bone", "bone " + std::to_string(particle.bones[k]) +
-                                                        " at index " + std::to_string(i));
-        return;
-      }
-    }
-  }
-  if (asset.constants().reference_bone >= bones) {
-    failure = cloth_failed("the reference bone",
-                           "bone " + std::to_string(asset.constants().reference_bone));
-    return;
-  }
-  for (std::uint32_t j = 0; j < out.bodies.body_count(); ++j) {
-    if (out.bodies.body(j).bone >= bones) {
-      failure = cloth_failed("a body's bone", "bone " + std::to_string(out.bodies.body(j).bone) +
-                                                  " at index " + std::to_string(j));
-      return;
-    }
-  }
-  for (std::uint32_t v = 0; v < out.bodies.collider_vertex_count(); ++v) {
-    const cloth::ColliderVertexRecord vertex = out.bodies.collider_vertex(v);
-    for (std::size_t k = 0; k < vertex.bones.size(); ++k) {
-      if (vertex.weights[k] > 0.0F && vertex.bones[k] >= bones) {
-        failure =
-            cloth_failed("a collider vertex's bone", "bone " + std::to_string(vertex.bones[k]) +
-                                                         " at index " + std::to_string(v));
-        return;
-      }
-    }
-  }
-  out.cloth_state = cloth::make_cloth_state(asset, out.bodies);
-  out.cloth_particles.assign(std::size_t{asset.particle_count()} * cloth::kParticleOutputFloats,
-                             0.0F);
-  out.has_cloth = true;
 }
 
 // Step f's rig: the one the model's skeleton names, bound to it, and its
@@ -371,15 +284,11 @@ void build_player(const content::Loader& loader, ModelScene& out, ModelSceneFail
 }
 
 // Step f: the skeleton, the feed, the rig the skeleton names, bound to it,
-// and its player, the cloth, and every copy registered in the feed.
+// and its player, and every copy registered in the feed.
 void build_animation(rhi::Device& device, const content::Loader& loader,
                      const content::AssetId& mesh_id, const std::filesystem::path& shader_directory,
                      ModelScene& out, ModelSceneFailure& failure) {
   if (!out.model.skeleton_asset.has_value()) {
-    if (out.model.cloth_asset.has_value()) {
-      failure =
-          cloth_failed("the cloth", "the model has no skeleton, so no player to step it after");
-    }
     return;
   }
   const animation::SkeletonFailure skeleton =
@@ -395,12 +304,8 @@ void build_animation(rhi::Device& device, const content::Loader& loader,
     failure.error = ModelSceneError::FeedFailed;
     return;
   }
-  // The rig and its player, then the cloth, then the registrations
-  // (contract 1f).
+  // The rig and its player, then the registrations (contract 1f).
   build_player(loader, out, failure);
-  if (failure.ok()) {
-    build_cloth(loader, out, failure);
-  }
   if (!failure.ok()) {
     return;
   }
@@ -415,7 +320,6 @@ void build_animation(rhi::Device& device, const content::Loader& loader,
   description.morph_sets = morph_sets;
   description.bone_count = out.skeleton.bone_count();
   description.first_cluster = out.mesh.first_cluster;
-  description.cloth_particle_count = out.has_cloth ? out.model.cloth.particle_count() : 0U;
   description.debug_name = mesh_id.view();
   out.feed_ids.clear();
   for (std::size_t c = 0; c < out.copy_offsets.size(); ++c) {
@@ -575,19 +479,6 @@ ModelSceneFailure declare_feed(ModelScene& scene, rhi::Device& device, graph::Fr
       }
     }
   }
-  // Once the cloth has stepped, the particles of its latest step reach every
-  // copy on every frame declared (contract 2c), so a frame declared again
-  // without a tick between, or one that follows a frame never executed,
-  // still carries them.
-  if (scene.has_cloth && scene.cloth_stepped) {
-    for (const geometry::SkinnedInstanceId id : scene.feed_ids) {
-      const geometry::FeedFailure set = geometry::set_cloth(scene.feed, id, scene.cloth_particles);
-      if (!set.ok()) {
-        return scene_failed("the cloth upload",
-                            "error " + std::to_string(static_cast<unsigned>(set.error)));
-      }
-    }
-  }
   // The bound material parameters take the published tracks and their
   // changed blocks are copied by a command of this frame
   // (materials/material_buffer.hpp, contract 5a).
@@ -740,14 +631,28 @@ ModelSceneFailure declare_model_scene(ModelScene& scene, rhi::Device& device,
                                       const math::Matrix4f& object_to_world, bool camera_cut,
                                       double seconds,
                                       const postprocess::FramePreExposure& pre_exposure) {
+  return declare_model_scene_onto(scene, device, graph, ModelSceneTargets{target, {}, true, true},
+                                  size, view, object_to_world, camera_cut, seconds, pre_exposure);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+ModelSceneFailure declare_model_scene_onto(ModelScene& scene, rhi::Device& device,
+                                           graph::FrameGraph& graph,
+                                           const ModelSceneTargets& targets, rhi::Extent2 size,
+                                           const scene::PerspectiveView& view,
+                                           const math::Matrix4f& object_to_world, bool camera_cut,
+                                           double seconds,
+                                           const postprocess::FramePreExposure& pre_exposure) {
+  const graph::TextureHandle target = targets.color;
   ModelSceneFailure failure{};
   scene.pre_exposure = pre_exposure;
   const float aspect = static_cast<float>(size.width) / static_cast<float>(size.height);
   const math::Matrix4f world_to_clip = scene::world_to_clip(view, aspect);
   const scene::View view_block = scene::make_view(
       world_to_clip, view.eye, static_cast<float>(size.width), static_cast<float>(size.height));
-  const rhi::Status<rhi::ResourceError> updated =
-      update_scene_blocks(device, view_block, scene::fixture_light(), scene.blocks);
+  const rhi::Status<rhi::ResourceError> updated = update_scene_blocks(
+      device, view_block, targets.light != nullptr ? *targets.light : scene::fixture_light(),
+      scene.blocks);
   if (!updated.ok()) {
     failure.error = ModelSceneError::SceneBlocksFailed;
     failure.resource = updated.error();
@@ -825,11 +730,14 @@ ModelSceneFailure declare_model_scene(ModelScene& scene, rhi::Device& device,
   if (!culled.ok()) {
     return scene_failed("the culling dispatch", culled.detail);
   }
-  // Cleared to the far plane (the default clear depth, 1).
-  const graph::TextureHandle depth = graph.create_texture(
-      graph::FrameTextureDescription{size, kModelDepthFormat, {}, "model scene depth"});
+  // Cleared to the far plane (the default clear depth, 1), or the
+  // caller's.
+  const graph::TextureHandle depth = targets.depth.valid()
+                                         ? targets.depth
+                                         : graph.create_texture(graph::FrameTextureDescription{
+                                               size, kModelDepthFormat, {}, "model scene depth"});
   scene::DepthDrawInputs draw{depth,
-                              graph::Contents::Clear,
+                              targets.clear_depth ? graph::Contents::Clear : graph::Contents::Keep,
                               &scene.culling_frame,
                               scene::DrawPhase::PhaseOne,
                               &scene.instance_buffer,
@@ -848,7 +756,8 @@ ModelSceneFailure declare_model_scene(ModelScene& scene, rhi::Device& device,
   scene::declare_depth_hierarchy_build(scene.hierarchy, graph, hierarchy, depth,
                                        scene::DepthHierarchyBuild::Second);
   const std::array<graph::TextureUse, 3> uses{
-      graph::TextureUse{target, graph::Access::Attachment, graph::Contents::Clear, 0},
+      graph::TextureUse{target, graph::Access::Attachment,
+                        targets.clear_color ? graph::Contents::Clear : graph::Contents::Keep, 0},
       graph::TextureUse{depth, graph::Access::DepthTest, graph::Contents::Keep, 0},
       graph::TextureUse{pre_exposure.factor, graph::Access::Sampled, graph::Contents::Keep, 0}};
   // Both forward stages read the instance records; with a feed the vertex
@@ -957,6 +866,75 @@ ModelSceneFailure model_scene_source(ModelScene& scene, const content::Loader& l
   return {};
 }
 
+ModelSceneFailure model_scene_face_sources(ModelScene& scene, const content::Loader& loader,
+                                           std::string_view prefix) {
+  if (!scene.has_player) {
+    ModelSceneFailure failure{};
+    failure.error = ModelSceneError::NoPlayer;
+    return failure;
+  }
+  const animation::BoundRigView& rig = scene.bound_rig.view;
+  std::vector<std::optional<animation::SourceId>> sources(rig.face_slot_count());
+  for (std::uint32_t s = 0; s < rig.face_slot_count(); ++s) {
+    const std::string_view clip = rig.face_slot_clip(s);
+    if (clip.empty()) {
+      continue;
+    }
+    const content::AssetIdResult id =
+        content::make_asset_id(std::string(prefix) + "." + std::string(clip));
+    if (!id.ok()) {
+      ModelSceneFailure failure{};
+      failure.error = ModelSceneError::SourceFailed;
+      failure.detail = std::string(prefix) + "." + std::string(clip) + ": names no asset id";
+      return failure;
+    }
+    // A slot whose clip the layers do not hold has no source.
+    if (loader.load(id.id, content::AssetKind::AnimationClip).failure.error ==
+        content::LoadError::Missing) {
+      continue;
+    }
+    animation::SourceId source{};
+    const ModelSceneFailure given = model_scene_source(scene, loader, id.id, source);
+    if (!given.ok()) {
+      return given;
+    }
+    sources[s] = source;
+  }
+  const animation::PlayerError set = scene.player.set_face_sources(sources);
+  if (set != animation::PlayerError::None) {
+    ModelSceneFailure failure{};
+    failure.error = ModelSceneError::SourceFailed;
+    failure.detail = std::string(prefix) + ": the player refused the face sources: error " +
+                     std::to_string(static_cast<unsigned>(set));
+    return failure;
+  }
+  return {};
+}
+
+// Contract 1h. The player is made again before the sources go, so no
+// player ever observes a released source.
+ModelSceneFailure restart_model_animation(ModelScene& scene) {
+  if (!scene.has_player) {
+    ModelSceneFailure failure{};
+    failure.error = ModelSceneError::NoPlayer;
+    return failure;
+  }
+  const animation::PlayerFailure player =
+      animation::create_player(scene.skeleton, scene.bound_rig.view, scene.player);
+  if (!player.ok()) {
+    return animation_failed("the player",
+                            error_text(static_cast<unsigned>(player.error), player.index));
+  }
+  scene.sources.clear();
+  for (std::uint32_t n = 0; n < geometry::kVisibilityNumbers; ++n) {
+    const bool shown = n < kPlacedHiddenFirst || n > kPlacedHiddenLast;
+    if (ModelSceneFailure set = show_model_draws(scene, n, shown); !set.ok()) {
+      return set;
+    }
+  }
+  return {};
+}
+
 // Contract 1c, the advance half: the root motion of this advance is then
 // scene.player.root_motion(), for movement to read before the evaluate half.
 // Source: Unreal Engine, f45729c0b6f0,
@@ -966,12 +944,9 @@ void advance_model_scene(ModelScene& scene, float step) {
     return;
   }
   scene.player.advance(step);
-  scene.advanced_step = step;
 }
 
-// Contract 1c, the evaluate half. Precondition: it follows one advance half
-// and no other evaluate half follows that one, so the cloth and the gust
-// move once by each advance's step. The character's transform is passed as
+// Contract 1c, the evaluate half. The character's transform is passed as
 // three rows of four (animation/pose.hpp): row r is column r of the
 // row-vector matrix.
 // Source: Unreal Engine, f45729c0b6f0,
@@ -982,7 +957,6 @@ void evaluate_model_scene(ModelScene& scene, const math::Matrix4f& object_to_wor
   if (!scene.has_player) {
     return;
   }
-  const float step = scene.advanced_step;
   std::array<float, animation::kTransformFloats> rows{};
   for (std::size_t r = 0; r < 3; ++r) {
     for (std::size_t c = 0; c < 4; ++c) {
@@ -1010,97 +984,11 @@ void evaluate_model_scene(ModelScene& scene, const math::Matrix4f& object_to_wor
     // entered. The result is discarded for that reason.
     static_cast<void>(show_model_draws(scene, static_cast<std::uint32_t>(number), shown));
   }
-  // Contract 1c: the cloth after the pose, with the gust's wind of 1d.
-  if (!scene.has_cloth || !(step > 0.0F)) {
-    return;
-  }
-  cloth::ClothStepInput input{};
-  ModelScene::Gust& gust = scene.gust;
-  if (gust.left > 0.0F) {
-    const float rise = 0.5F * (1.0F - std::cos(2.0F * std::numbers::pi_v<float> *
-                                               (gust.seconds - gust.left) / gust.seconds));
-    for (std::size_t a = 0; a < 3; ++a) {
-      input.wind[a] = gust.strength * rise * gust.direction[a];
-    }
-    gust.left = std::max(0.0F, gust.left - step);
-  }
-  const animation::Publication published = scene.player.publication();
-  input.dt = step;
-  input.skinning = published.skinning;
-  input.bone_model = published.model;
-  input.model_to_world = rows;
-  input.noise = animation::chain_noise(scene.cloth_clock);
-  input.reset = scene.cloth_reset;
-  cloth::step(scene.cloth_state, scene.model.cloth, scene.bodies, input, scene.cloth_particles);
-  scene.cloth_clock += step;
-  scene.cloth_reset = false;
-  scene.cloth_stepped = true;
 }
 
 void tick_model_scene(ModelScene& scene, float step, const math::Matrix4f& object_to_world) {
   advance_model_scene(scene, step);
   evaluate_model_scene(scene, object_to_world);
-}
-
-// Contract 1d. The gust's direction is held normalized; a direction of
-// length 0 gives no wind.
-ModelSceneFailure gust_model_scene(ModelScene& scene, const std::array<float, 3>& direction,
-                                   float strength, float seconds) {
-  if (!scene.has_player) {
-    ModelSceneFailure failure{};
-    failure.error = ModelSceneError::NoPlayer;
-    return failure;
-  }
-  // Refused before any chain takes it, whatever the rig's chains.
-  const char* refused = nullptr;
-  if (!std::isfinite(direction[0]) || !std::isfinite(direction[1]) ||
-      !std::isfinite(direction[2])) {
-    refused = "the direction is not finite";
-  } else if (!std::isfinite(strength)) {
-    refused = "the strength is not finite";
-  } else if (strength < 0.0F) {
-    refused = "the strength is below 0";
-  } else if (!std::isfinite(seconds)) {
-    refused = "the seconds are not finite";
-  } else if (!(seconds > 0.0F)) {
-    refused = "the seconds are not above 0";
-  }
-  if (refused != nullptr) {
-    ModelSceneFailure failure{};
-    failure.error = ModelSceneError::GustRefused;
-    failure.detail = refused;
-    return failure;
-  }
-  for (std::uint32_t chain = 0; chain < scene.bound_rig.view.chain_count(); ++chain) {
-    const animation::RequestError error =
-        scene.player.gust(chain, std::span<const float, 3>(direction), strength, seconds);
-    if (error != animation::RequestError::None) {
-      ModelSceneFailure failure{};
-      failure.error = ModelSceneError::GustRefused;
-      failure.detail = "chain " + std::to_string(chain) + ": error " +
-                       std::to_string(static_cast<unsigned>(error));
-      return failure;
-    }
-  }
-  const float length = std::sqrt((direction[0] * direction[0]) + (direction[1] * direction[1]) +
-                                 (direction[2] * direction[2]));
-  ModelScene::Gust& gust = scene.gust;
-  gust.direction = {};
-  if (length > 0.0F) {
-    gust.direction = {direction[0] / length, direction[1] / length, direction[2] / length};
-  }
-  gust.strength = strength;
-  gust.seconds = seconds;
-  gust.left = seconds;
-  return {};
-}
-
-void restart_model_scene(ModelScene& scene) noexcept {
-  if (!scene.has_player) {
-    return;
-  }
-  scene.player.restart_chains();
-  scene.cloth_reset = true;
 }
 
 // Contract 1g. A hidden draw's instance leaves the set and its id becomes
@@ -1214,12 +1102,6 @@ std::string model_scene_failure_text(const ModelSceneFailure& failure, std::stri
   case ModelSceneError::NumberInvalid:
     text << "the model " << asset << " has no " << failure.detail << ": a number is below "
          << geometry::kVisibilityNumbers;
-    break;
-  case ModelSceneError::ClothFailed:
-    text << "the cloth of " << asset << " failed: " << failure.detail;
-    break;
-  case ModelSceneError::GustRefused:
-    text << "the gust on " << asset << " was refused: " << failure.detail;
     break;
   }
   return text.str();

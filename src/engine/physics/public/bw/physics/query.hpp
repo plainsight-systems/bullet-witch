@@ -16,7 +16,7 @@
 // Contract.
 //   1. A query shape is a sphere of a radius, a box of half extents along
 //      its own x, y and z, or a capsule of a radius and a half height
-//      along its own y, the half height being half the capsule's whole
+//      along its own z, the half height being half the capsule's whole
 //      length, caps included. Every extent is above 0 and a capsule's
 //      half height is at least its radius.
 //   2. An ask names what the query wants in one of three ways: a channel
@@ -50,7 +50,7 @@ inline constexpr ProfileId kNoProfile{};
 
 // There is no line shape and no shape near zero turned into a line: a
 // caller that wants a line asks a trace, and a shape's extents are above
-// 0. The capsule stands along y, the engine's up.
+// 0. The capsule stands along z, the engine's up (bw/math/frame/basis.hpp).
 enum class ShapeKind : std::uint8_t { Sphere, Box, Capsule };
 
 struct QueryShape {

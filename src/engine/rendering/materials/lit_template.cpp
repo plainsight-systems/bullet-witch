@@ -21,7 +21,7 @@
 // storage duration. Its defaults are the bytes of a value-initialized
 // LitMaterial copied member by member, so the bytes outside every member
 // (Float3's fourth word) are zero, as material.hpp, rule 3, requires of a
-// block. Its permutation function maps the five switch values, in
+// block. Its permutation function maps the seven switch values, in
 // kSwitches order, and the blend mode onto lit_domain, the masked dimension
 // set exactly when the blend mode is Masked, and gives no value when
 // lit_switches_admitted rejects them.
@@ -31,15 +31,17 @@
 namespace bw::materials {
 namespace {
 
-constexpr std::array<std::string_view, 5> kSwitches{kBaseColorMapSwitch, kNormalMapSwitch,
-                                                    kOcclusionReflectanceMapSwitch,
-                                                    kBaseColor1MapSwitch, kVertexColorSwitch};
+constexpr std::array<std::string_view, 7> kSwitches{
+    kBaseColorMapSwitch,  kNormalMapSwitch,   kOcclusionReflectanceMapSwitch,
+    kBaseColor1MapSwitch, kVertexColorSwitch, kEnvironmentMapSwitch,
+    kVertexLightSwitch};
 // Each texture with the index in kSwitches of the switch that samples it.
-constexpr std::array<MaterialTextureParameter, 4> kTextures{{
+constexpr std::array<MaterialTextureParameter, 5> kTextures{{
     {kBaseColorTexture, 0},
     {kNormalTexture, 1},
     {kOcclusionReflectanceTexture, 2},
     {kBaseColor1Texture, 3},
+    {kEnvironmentTexture, 5},
 }};
 constexpr std::string_view kSamplerMember = "sampler";
 constexpr std::uint32_t kLitBlendModes =
@@ -72,7 +74,9 @@ std::optional<shaders::PermutationId> lit_permutation(std::span<const bool> valu
                              .occlusion_reflectance_map = values[2],
                              .masked = blend == BlendMode::Masked,
                              .base_color_1_map = values[3],
-                             .vertex_color = values[4]};
+                             .vertex_color = values[4],
+                             .environment_map = values[5],
+                             .vertex_light = values[6]};
   if (!lit_switches_admitted(switches)) {
     return std::nullopt;
   }

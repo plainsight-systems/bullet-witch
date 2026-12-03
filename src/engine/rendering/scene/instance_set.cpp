@@ -44,7 +44,8 @@ namespace {
 
 constexpr std::uint8_t kChanged = 1U << 0U;
 constexpr std::uint8_t kMoved = 1U << 1U;
-constexpr std::uint32_t kPublishedFlags = kInstanceCarriesBakedLight | kInstanceCastsShadow;
+constexpr std::uint32_t kPublishedFlags =
+    kInstanceCarriesBakedLight | kInstanceCastsShadow | kInstanceBackground;
 
 struct CenterExtent {
   shaders::Float3 center;

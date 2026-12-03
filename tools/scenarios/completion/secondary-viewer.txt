@@ -1,0 +1,61 @@
+# Secondary motion in the character viewer (script.hpp, contract 8): the
+# character moves, turns, stops, takes a gust, is teleported, is reset in
+# place and changes costume, with the costumes' secondary rigs simulated.
+# Run with two costumes of a cooked secondary cache, the first drawn first:
+#   character_viewer --cache <cooked secondary cache>
+#     --asset model.pwA.mesh --asset model.pwB.mesh
+#     --fixed-step 0.016666666666666667 --script <this file>
+# from the capture directory, where the dumps land. The final-surface
+# probes of every dump take two runs of this script with the same assets
+# (viewer_options.hpp, development builds): the baseline with
+#   --trace base.json --secondary off --surface BASE
+# then the simulated run with
+#   --trace trace.json --surface-baseline BASE
+# whose trace's `surfaces` hold, per dump, the region displacement, new
+# penetrations, crossings, leg crossings and open seams against the
+# animated pose. Every step but the
+# first play needs a rig: on a costume whose skeleton names none the first
+# gust, teleport or reset ends the run with exit 1.
+#
+# Stand, then start walking forward at 1.5 m/s.
+play base model.pw0.motion.compress.pw0_stand_l loop
+tick 59
+dump secondary-stand.png
+play base model.pw0.motion.compress.pw0_walk_l loop blend 0.2
+advance 1.5
+tick 29
+dump secondary-start.png
+# A 90 degree turn to her right over half a second while walking.
+turn 90 0.5
+tick 29
+dump secondary-turn90.png
+tick 29
+# A 180 degree turn over a second while walking.
+turn 180 1
+tick 59
+dump secondary-turn180.png
+# Stop: back to standing, the character still.
+advance 0
+play base model.pw0.motion.compress.pw0_stand_l loop blend 0.2
+tick 29
+dump secondary-stop.png
+# A gust from her front at the game's stronger gust strength.
+gust -1 0 0 60
+tick 59
+dump secondary-gust.png
+# A teleport 2 m back and facing the other way: the rig at rest there.
+teleport -2 0 0 180
+dump secondary-teleport.png
+tick 29
+dump secondary-after-teleport.png
+# A reset where she stands.
+reset
+dump secondary-reset.png
+# Costume replacement: the first costume's rig leaves the scene; the
+# second's is made at rest at its first evaluated pose, the frame after its
+# clip is played (the switch's own frame has played nothing on it).
+key RightBracket
+play base model.pw0.motion.compress.pw0_stand_l loop
+dump secondary-replaced.png
+tick 29
+dump secondary-after-replaced.png

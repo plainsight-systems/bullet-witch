@@ -13,7 +13,11 @@ add_library(bw_animation
   sampling.cpp
   weighted_set.cpp
   controls.cpp
-  player.cpp)
+  player.cpp
+  secondary_motion.cpp)
 # The clip set and skeleton decoders validate their asset ids with the
 # content module's asset id rule (a constexpr header function).
 target_link_libraries(bw_animation PUBLIC bw_animation_headers PRIVATE bw_content_headers)
+# The secondary-motion bridge names the physics scene's drive and the
+# secondary payload (headers only): it steps nothing itself.
+target_link_libraries(bw_animation_headers INTERFACE bw_physics_headers)

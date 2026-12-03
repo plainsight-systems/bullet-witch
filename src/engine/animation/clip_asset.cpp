@@ -138,7 +138,8 @@ ClipAssetFailure check_header(const ClipPayloadHeader& h, std::uint64_t size) no
     return {E::TimingInvalid, 0};
   }
   if (h.interpolation > static_cast<std::uint32_t>(ClipInterpolation::Linear) ||
-      (h.flags & ~(kClipLoops | kClipHasBlendIn | kClipHasBlendOut)) != 0U) {
+      (h.flags & ~(kClipLoops | kClipHasBlendIn | kClipHasBlendOut | kClipLoopKnown)) != 0U ||
+      ((h.flags & kClipLoops) != 0U && (h.flags & kClipLoopKnown) == 0U)) {
     return {E::FieldInvalid, 0};
   }
   const auto blend_valid = [](bool present, float seconds) {

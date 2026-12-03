@@ -14,11 +14,13 @@ set(content_vdf_scenarios
   grammar_table
   errors_named_with_line
   find_child_ignores_case)
+set(content_stage_asset_scenarios
+  decode_rules)
 set(content_install_scenarios
   root_candidates_per_platform
   steam_files_parsed
   signature_table)
-foreach(header IN ITEMS asset_id cooked_asset layers vdf install)
+foreach(header IN ITEMS asset_id cooked_asset layers vdf install stage_asset)
   add_executable(content_${header}_tests ${header}_tests.cpp)
   target_link_libraries(content_${header}_tests PRIVATE bw_test_harness bw_content)
   foreach(scenario IN LISTS content_${header}_scenarios)

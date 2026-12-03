@@ -114,10 +114,10 @@ float wrap_then_clamp(float value, float wrap, const AxisClamp& clamp) noexcept 
   return value;
 }
 
-// Location moved by (x, y, z) along the pose's right, up and forward.
+// Location moved by (x, y, z) along the pose's forward, right and up.
 math::Vector3f move_in_pose(const math::Vector3f& location, float yaw, float pitch,
                             const Offset3& by) noexcept {
-  return location + right(yaw) * by.x + up(yaw, pitch) * by.y + forward(yaw, pitch) * by.z;
+  return location + forward(yaw, pitch) * by.x + right(yaw) * by.y + up(yaw, pitch) * by.z;
 }
 
 // One CollisionPush node on `location` (contract 9): the sweep from `safe`,
@@ -264,11 +264,14 @@ struct Evaluator::State {
     MainEntry entry{};
     entry.rig = rig;
     entry.blend = Blend{};
+    // The first view starts where its owner faces.
+    // Source: Unreal Engine, f45729c0b6f0,
+    // Engine/Source/Runtime/Engine/Private/GameModeBase.cpp:1362-1378 (FinishRestartPlayer: the
+    // control rotation the spring arm follows starts at the start spot's rotation, roll 0).
+    entry.slot = SlotValue{facing_yaw_degrees(context.owner_rotation), 0.0F};
     if (entry_count > 0) {
       const MainEntry& top = entries[entry_count - 1];
-      if (rigs[top.rig].boom != kNoBoom) {
-        entry.slot = top.slot;
-      }
+      entry.slot = rigs[top.rig].boom != kNoBoom ? top.slot : SlotValue{};
       if (request.transition != nullptr) {
         entry.blend = request.transition->blend;
       } else if (const std::optional<Blend> found = find_transition(top.rig, rig);

@@ -116,6 +116,7 @@ The attribute set a template may write, and which shading models read each.
 | Emissive | yes | yes | | yes | |
 | Ambient occlusion | yes | | yes | yes | yes |
 | Specular occlusion, how much of its surroundings the surface reflects | yes | | yes | yes | yes |
+| Environment, the cube the surface reflects in place of the scene's | yes | | yes | yes | |
 | Subsurface profile | | | yes | | yes |
 | Scatter scale | | | yes | | |
 | Hair shift, hair scatter | | | | yes | |
@@ -154,7 +155,10 @@ only and eye is opaque; [character shading](character-shading.md) states what ea
 computes. A template also declares whether it is two-sided, which enters the
 pipeline description's raster state. An eye template requires a mesh with a
 frontal-projection UV set; the converter assigns a lit template of the same
-textures to an eye mesh without one. Clear coat, cloth, water and thin
+textures to an eye mesh without one. A normal texture is read through the
+normal sampler: t.xy = 2 * texel.xy - 1 and t.z = sqrt(saturate(1 -
+dot(t.xy, t.xy))), whatever the texture stores in its other channels, and
+the shading normal built from t is normalized. Clear coat, cloth, water and thin
 translucent are not in the set and are added as a column when a template
 needs one. A screen-effect template is a full-screen template with no
 shading model, declared for one of two slots, before bloom or after tone
@@ -184,6 +188,10 @@ states, so every pipeline is precompiled, including the decal pass's
 inside-the-box state. Vertices are pulled, so no vertex layout enters
 either: a permutation states the vertex attributes it reads, and an instance
 whose mesh lacks one fails by name when it enters the scene.
+
+Many meshes drawn as one scene (a stage) take one material buffer and one
+pipeline per distinct permutation and blend mode over all their materials,
+so each list of the scene is recorded by one pipeline.
 
 ## Parameters at runtime
 

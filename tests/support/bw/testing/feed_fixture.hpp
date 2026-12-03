@@ -5,12 +5,13 @@
 // asset_data.hpp) hold it, for the geometry feed's integration tests. One
 // group of seven vertices in the deformable split (mesh_asset.hpp, rule
 // 12): stream 0 position, normal and tangent; stream 1 texture coordinate
-// set 0, bone slots and bone weights. Draw 0 (vertices 0 to 3) is weighted
-// over bones 0 and 1, one vertex's weights summing to 252; draw 1
+// set 0, bone slots and bone weights (16-bit). Draw 0 (vertices 0 to 3) is
+// weighted over bones 0 and 1, vertex 1's weights fractions no byte over
+// 255 can hold and vertex 2's summing to 64764 of 65535; draw 1
 // (vertices 4 to 6) is bound whole to bone 1 through its clusters. Vertex
 // 1's tangent is not orthogonal to its normal. The group's morph set 0 has
 // two targets, "smile" and "frown", whose position and normal deltas
-// differ by vertex (delta() below), every value exact in half precision.
+// differ by vertex (delta() below), every value exact in single precision.
 
 #include "bw/content_converter/asset_data.hpp"
 #include "bw/rendering/geometry/mesh_asset.hpp"
@@ -28,7 +29,7 @@ namespace bw::testing::feed {
 
 inline constexpr std::uint32_t kVertices = 7;
 inline constexpr std::uint32_t kStride0 = 28;
-inline constexpr std::uint32_t kStride1 = 12;
+inline constexpr std::uint32_t kStride1 = 16;
 inline constexpr std::uint32_t kBones = 2;
 
 struct Vertex {
@@ -36,7 +37,7 @@ struct Vertex {
   std::array<std::int16_t, 4> normal{};
   std::array<std::int16_t, 4> tangent{};
   std::array<std::uint8_t, 4> slots{};
-  std::array<std::uint8_t, 4> weights{};
+  std::array<std::uint16_t, 4> weights{};
 };
 
 inline std::int16_t snorm(float value) {
@@ -49,13 +50,13 @@ inline std::array<Vertex, kVertices> vertices() {
   const std::array<std::int16_t, 4> along_x{snorm(1.0F), 0, 0, snorm(1.0F)};
   const std::array<std::int16_t, 4> along_y{0, snorm(1.0F), 0, snorm(-1.0F)};
   return {{
-      {{0.0F, 0.0F, 0.0F}, up, along_x, {0, 1, 0, 0}, {255, 0, 0, 0}},
-      {{1.0F, 0.0F, 0.0F}, slanted, along_x, {0, 1, 0, 0}, {128, 127, 0, 0}},
-      {{1.0F, 1.0F, 0.0F}, up, along_y, {0, 1, 0, 0}, {100, 152, 0, 0}},
-      {{0.0F, 1.0F, 0.0F}, up, along_x, {0, 1, 0, 0}, {0, 255, 0, 0}},
-      {{0.0F, 0.0F, 1.0F}, up, along_x, {0, 0, 0, 0}, {255, 0, 0, 0}},
-      {{1.0F, 0.0F, 1.0F}, up, along_y, {0, 0, 0, 0}, {255, 0, 0, 0}},
-      {{0.0F, 1.0F, 1.0F}, up, along_x, {0, 0, 0, 0}, {255, 0, 0, 0}},
+      {{0.0F, 0.0F, 0.0F}, up, along_x, {0, 1, 0, 0}, {65535, 0, 0, 0}},
+      {{1.0F, 0.0F, 0.0F}, slanted, along_x, {0, 1, 0, 0}, {13107, 52428, 0, 0}},
+      {{1.0F, 1.0F, 0.0F}, up, along_y, {0, 1, 0, 0}, {25700, 39064, 0, 0}},
+      {{0.0F, 1.0F, 0.0F}, up, along_x, {0, 1, 0, 0}, {0, 65535, 0, 0}},
+      {{0.0F, 0.0F, 1.0F}, up, along_x, {0, 0, 0, 0}, {65535, 0, 0, 0}},
+      {{1.0F, 0.0F, 1.0F}, up, along_y, {0, 0, 0, 0}, {65535, 0, 0, 0}},
+      {{0.0F, 1.0F, 1.0F}, up, along_x, {0, 0, 0, 0}, {65535, 0, 0, 0}},
   }};
 }
 
@@ -68,7 +69,7 @@ inline geometry::VertexStreamLayout layout() {
                    {VertexAttribute::Tangent, VertexElementType::Short4Norm, 0, 20},
                    {VertexAttribute::TexCoord0, VertexElementType::Half2, 1, 0},
                    {VertexAttribute::BoneSlots, VertexElementType::UByte4, 1, 4},
-                   {VertexAttribute::BoneWeights, VertexElementType::UByte4Norm, 1, 8}}};
+                   {VertexAttribute::BoneWeights, VertexElementType::UShort4Norm, 1, 8}}};
   l.streams = {{{kStride0}, {kStride1}}};
   l.attribute_count = 6;
   l.stream_count = 2;
@@ -90,7 +91,7 @@ inline content_converter::MeshAssetData mesh() {
     std::memcpy(zero + 20, v[k].tangent.data(), 8);
     std::byte* one = group.stream1.data() + (k * kStride1);
     std::memcpy(one + 4, v[k].slots.data(), 4);
-    std::memcpy(one + 8, v[k].weights.data(), 4);
+    std::memcpy(one + 8, v[k].weights.data(), 8);
   }
   group.indices = {0, 1, 2, 0, 2, 3, 0, 1, 2};
   group.first_draw = 0;
@@ -129,19 +130,6 @@ inline Delta delta(std::size_t t, std::size_t k) {
   return {{-step, 0.0F, 0.25F}, {0.0F, 0.125F + step, 0.0F}};
 }
 
-// A float the fixture holds, all of them normal numbers exact in half
-// precision, or zero, as a half.
-inline std::uint16_t half_of(float value) {
-  if (value == 0.0F) {
-    return 0;
-  }
-  std::uint32_t bits = 0;
-  std::memcpy(&bits, &value, sizeof(bits));
-  const std::uint32_t sign = (bits >> 16U) & 0x8000U;
-  const std::uint32_t exponent = ((bits >> 23U) & 0xFFU) - 127U + 15U;
-  return static_cast<std::uint16_t>(sign | (exponent << 10U) | ((bits >> 13U) & 0x3FFU));
-}
-
 inline content_converter::MorphTargetsData shapes() {
   content_converter::MorphTargetsData data{};
   data.group = 0;
@@ -152,11 +140,10 @@ inline content_converter::MorphTargetsData shapes() {
     target.deltas.resize(std::size_t{kVertices} * geometry::kMorphDeltaBytes);
     for (std::size_t k = 0; k < kVertices; ++k) {
       const Delta d = delta(t, k);
-      const std::array<std::uint16_t, 8> halves{
-          half_of(d.position[0]), half_of(d.position[1]), half_of(d.position[2]), 0,
-          half_of(d.normal[0]),   half_of(d.normal[1]),   half_of(d.normal[2]),   0};
-      std::memcpy(target.deltas.data() + (k * geometry::kMorphDeltaBytes), halves.data(),
-                  sizeof(halves));
+      const std::array<float, 6> floats{d.position[0], d.position[1], d.position[2],
+                                        d.normal[0],   d.normal[1],   d.normal[2]};
+      std::memcpy(target.deltas.data() + (k * geometry::kMorphDeltaBytes), floats.data(),
+                  sizeof(floats));
     }
     data.targets.push_back(target);
   }

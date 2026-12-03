@@ -11,9 +11,9 @@
 // Responsibility: the morph target payload of a cooked asset and its reader
 // (docs/architecture/content.md, "Identity": `model.pw0.mesh.shapes.<n>`
 // is its own asset). A set of named shapes over one mesh group's vertices:
-// per vertex per target a position delta and a normal delta, each four
-// IEEE half-floats, x y z and a fourth of 1.0 for the position and 0.0 for
-// the normal (docs/architecture/content.md, "Asset kinds", Morph set).
+// per vertex per target a position delta and a normal delta, each three
+// IEEE single-precision floats x y z (docs/architecture/content.md, "Asset
+// kinds", Morph set).
 // Animation's weight tracks weight the targets by name; the geometry
 // feed's shape dispatch reads the deltas in this layout
 // (bw/rendering/geometry/deformation_shaders.hpp, ShapeDispatch).
@@ -26,6 +26,12 @@
 // Omitted: the vertex-instance normal delta attribute of
 // LODUtilities.cpp:2962-2970, 3128-3142; the original stores positions
 // alone, so there is no authored delta to take.
+// Source: Unreal Engine, f45729c0b6f0,
+// Engine/Source/Runtime/Engine/Classes/Animation/MorphTarget.h:16-25 (a
+// delta is a float position change and a float tangent-Z change).
+// Omitted: the delta's source vertex index of MorphTarget.h:24-25; a set
+// here is dense, one delta a vertex in the group's vertex order, so the
+// index is the delta's place.
 //
 // Layout, little-endian, read by copy: MorphTargetsPayloadHeader at 0;
 // target records at targets_offset; the delta block at deltas_offset,
@@ -45,18 +51,18 @@
 //   4. group is the mesh group this set belongs to; the mesh group's
 //      vertex_count equals this vertex_count. The mesh is not available
 //      here, so the consumer that pairs them checks that.
-//   deltas(target) is the target's bytes; the half values are not decoded
+//   deltas(target) is the target's bytes; the floats are not decoded
 //   here.
 //
 // Core guidelines read: SL.con.3, C.183, Con.5 (as mesh_asset.hpp).
-// Performance guidelines read: CDSA.32 (deltas stay in the authored
-// half layout the consumer reads), GDSA.18 (the data is already a
-// block-scaled code; decoding belongs to the consumer).
+// Performance guidelines read: CDSA.32 (deltas stay in the layout the
+// consumer reads), GDSA.18 was read and found not applicable (full-precision
+// floats, no block-scaled code: a model's deltas reach hundreds of metres).
 namespace bw::geometry {
 
 static_assert(std::endian::native == std::endian::little);
 
-inline constexpr std::uint32_t kMorphDeltaBytes = 16;
+inline constexpr std::uint32_t kMorphDeltaBytes = 24;
 
 struct MorphTargetsPayloadHeader {
   std::uint32_t group{};

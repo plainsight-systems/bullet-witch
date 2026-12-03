@@ -19,17 +19,13 @@
 // controls read (layers.hpp, controls.hpp, player.hpp). A rig asset
 // (rig_asset.hpp) names bones and holds what its author stated; binding
 // it to a model's skeleton resolves each name to that skeleton's bone and
-// takes every rest place, length and per-node value from that model's own
-// bind pose and control points. One rig asset therefore serves every
+// takes every root's points from that model's own control points. One rig
+// asset therefore serves every
 // model whose skeleton has the bones it names, and nothing here or in any
 // consumer names a model or a bone.
 // Source: Unreal Engine, f45729c0b6f0,
 // Engine/Source/Runtime/Engine/Private/Animation/BoneReference.cpp:10-37 (a bone in node data is
 // a name, resolved to an index at initialisation against the mesh in use).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_AnimDynamics.cpp:450-463,
-// 831-866, 1016-1019, 1041-1058, 1105-1112 (a chain's bodies and link offsets are made at
-// initialisation from the mesh's bones and pose; the asset stores authored parameters).
 // Omitted: re-binding when the set of required bones changes
 // (AnimNode_SkeletalControlBase.cpp:36-44); a model here has one detail
 // level and its bones do not change.
@@ -38,9 +34,9 @@
 // reads: little-endian, every record trivially copyable with no padding,
 // read by copy: BoundRigHeader at 0; then, at the offsets it names, each
 // a multiple of 16 from the payload start: layer records, mask weights
-// (mask_count * bone_count 32-bit floats, mask-major), chain records, node
-// records, link records, collider records, root records, root influence
-// records, aim records, aim bone records and the string table. A group is
+// (mask_count * bone_count 32-bit floats, mask-major), root records, root
+// influence records, aim records, aim bone records, face slot records and
+// the string table. A group is
 // carried as each layer's group index and the group count: the player
 // needs which layers share a group, and no caller addresses a group by
 // name, so the bound form holds no group name (rig_asset.hpp holds them).
@@ -57,41 +53,27 @@
 //      below group_count, and layer 0's is kNoGroup (LayerInvalid, index
 //      the layer). Every mask weight is finite and from 0 to 1
 //      (MaskInvalid).
-//   3. Chains: each chain's node, link, collider and root ranges lie
-//      within their tables, the chains' ranges of each table are
-//      consecutive in chain order and cover it; step_seconds is above 0
-//      and max_steps at least 1; cone_radians is from 0 to pi
-//      (ChainInvalid, index the chain).
-//   4. Nodes, indexed within their chain: a node's parent is -1 or a node
-//      of the chain before it, so parents precede children
-//      (NodeParentInvalid); a node with no parent names a root of the
-//      chain and no other node does (NodeRootInvalid); bone is -1 or
-//      below bone_count, and no two nodes of the payload name one bone
-//      (NodeBoneInvalid); rest_length is above 0 for a node with a
-//      parent; damping and stiffness are from 0 to 1; wind_scale is at
-//      least 0; collider_mask has no bit at or past the chain's collider
-//      count (NodeFieldInvalid).
-//   5. A link joins two different nodes of its chain; rest_length is
-//      above 0 and compliance at least 0 (LinkInvalid).
-//   6. Colliders: kind is an enumerator of ColliderKind; a capsule names
-//      a bone below bone_count and has a radius above 0 and a half_length
-//      at least 0 with a unit axis; a plane's bone is -1 (ColliderInvalid).
-//   7. Roots: each has 1 to kMaxRootInfluences influences within the
+//   3. Roots: each has 1 to kMaxRootInfluences influences within the
 //      influence table, each a bone below bone_count with a weight above
 //      0 (RootInvalid).
-//   8. Aims: the end bone and every listed bone are below bone_count; the
+//   4. Aims: the end bone and every listed bone are below bone_count; the
 //      axis is a unit vector; the list is not empty and its shares, each
 //      above 0, sum to one within 0.0001; blend_seconds and clamp_radians
 //      are at least 0 (AimInvalid, index the aim). Whether the listed
 //      bones are ancestors of the end bone is the player's check, which
 //      has the skeleton (player.hpp).
+//   5. Face slots and flags as the rig asset's rules 7 and 8: a slot with
+//      no clip has an empty name and layer kNoFaceLayer, one with a clip an
+//      Additive layer below layer_count (FaceSlotInvalid, index the slot);
+//      flags has no bit but kRigHasPitchLimits, and without it the pitch
+//      limits and their bound are 0 (FlagsInvalid). pitch_limits() is the
+//      four limits and the bound when the flag is set.
 //   Every float is finite (FloatNotFinite). Names are for callers that
 //   address a layer or an aim by name; find_layer and find_aim give its
 //   index.
 //
 // Core guidelines read: SL.con.3, C.183, Con.5, Enum.3, E.27. Performance
-// guidelines read: CDSA.26 (nodes stored parents first; one forward loop
-// steps a chain), CDSA.32, CACHE.2.
+// guidelines read: CDSA.32, CACHE.2.
 namespace bw::animation {
 static_assert(std::endian::native == std::endian::little);
 
@@ -99,10 +81,6 @@ struct BoundRigHeader {
   std::uint32_t bone_count{};
   std::uint32_t layer_count{};
   std::uint32_t mask_count{};
-  std::uint32_t chain_count{};
-  std::uint32_t node_count{};
-  std::uint32_t link_count{};
-  std::uint32_t collider_count{};
   std::uint32_t root_count{};
   std::uint32_t root_influence_count{};
   std::uint32_t aim_count{};
@@ -110,16 +88,17 @@ struct BoundRigHeader {
   std::uint32_t string_bytes{};
   std::uint32_t layers_offset{};
   std::uint32_t masks_offset{};
-  std::uint32_t chains_offset{};
-  std::uint32_t nodes_offset{};
-  std::uint32_t links_offset{};
-  std::uint32_t colliders_offset{};
   std::uint32_t roots_offset{};
   std::uint32_t root_influences_offset{};
   std::uint32_t aims_offset{};
   std::uint32_t aim_bones_offset{};
   std::uint32_t strings_offset{};
   std::uint32_t group_count{};
+  std::uint32_t face_slot_count{};
+  std::uint32_t face_slots_offset{};
+  std::uint32_t flags{};
+  float pitch_no_clamp_degrees{};
+  std::array<float, 4> pitch_limits_degrees{};
 };
 static_assert(sizeof(BoundRigHeader) == 96);
 static_assert(std::is_trivially_copyable_v<BoundRigHeader>);
@@ -135,86 +114,6 @@ struct BoundLayerRecord {
   std::uint32_t reserved{};
 };
 static_assert(sizeof(BoundLayerRecord) == 24);
-
-// One chain: a set of nodes stepped together, with its gravity, its wind
-// and what it follows of its roots' movement (controls.hpp).
-struct BoundChainRecord {
-  std::uint32_t first_node{};
-  std::uint32_t node_count{};
-  std::uint32_t first_link{};
-  std::uint32_t link_count{};
-  std::uint32_t first_collider{};
-  std::uint32_t collider_count{};
-  std::uint32_t first_root{};
-  std::uint32_t root_count{};
-  // The fixed interval and the most steps one evaluation takes.
-  float step_seconds{};
-  std::uint32_t max_steps{};
-  // Acceleration, in the character's space, units per second squared.
-  std::array<float, 3> gravity{};
-  // The half angle every node is held within, about its rest direction.
-  float cone_radians{};
-  // The wind with no gust: a direction, not normalized as stored, and a
-  // strength.
-  std::array<float, 3> idle_wind_direction{};
-  float idle_wind_strength{};
-  // How much of a root's movement a node does not follow, per axis, times
-  // (noise_slope * noise + noise_offset) of the step's noise
-  // (controls.hpp, chain_noise).
-  std::array<float, 3> world_damping{};
-  float world_damping_noise_slope{};
-  float world_damping_noise_offset{};
-  // The rig's (rig_asset.hpp, RigChainRecord).
-  float gust_scale{};
-};
-static_assert(sizeof(BoundChainRecord) == 96);
-
-struct BoundNodeRecord {
-  // Indices within the node's chain; kNoRigIndex for none.
-  std::int32_t parent{kNoRigIndex};
-  // The chain's root this node follows, for a node with no parent.
-  std::int32_t root{kNoRigIndex};
-  // The skeleton bone the node gives its transform to.
-  std::int32_t bone{kNoRigIndex};
-  // Bit i enables collider i of the chain.
-  std::uint32_t collider_mask{};
-  // Where the node rests from its parent, in the parent's rest frame, the
-  // length of that offset, and the node's rest frame's rotation in its
-  // parent's rest frame, x y z w.
-  std::array<float, 3> rest_offset{};
-  float rest_length{};
-  std::array<float, 4> rest_rotation{0.0F, 0.0F, 0.0F, 1.0F};
-  // Per step: the share of its motion the node loses, the share of its
-  // distance to its rest place it closes, and what the wind is times for
-  // it.
-  float damping{};
-  float stiffness{};
-  float wind_scale{};
-  std::uint32_t reserved{};
-};
-static_assert(sizeof(BoundNodeRecord) == 64);
-
-struct BoundLinkRecord {
-  // Indices within the chain.
-  std::uint32_t first{};
-  std::uint32_t second{};
-  float rest_length{};
-  float compliance{};
-};
-static_assert(sizeof(BoundLinkRecord) == 16);
-
-struct BoundColliderRecord {
-  std::uint32_t kind{};
-  std::int32_t bone{kNoRigIndex};
-  std::array<float, 3> center{};
-  std::array<float, 3> axis{};
-  float half_length{};
-  float radius{};
-  // Floor: the height above the character's own.
-  float offset{};
-  std::uint32_t reserved{};
-};
-static_assert(sizeof(BoundColliderRecord) == 48);
 
 // A root: three points in the character's bind space, carried by up to
 // three bones at weights, that give a frame (controls.hpp, root_frame).
@@ -254,6 +153,21 @@ struct BoundAimBoneRecord {
 };
 static_assert(sizeof(BoundAimBoneRecord) == 8);
 
+// A face slot (rule 5): the clip of face expression k and its layer.
+struct BoundFaceSlotRecord {
+  std::uint32_t clip_offset{};
+  std::uint32_t clip_length{};
+  std::uint32_t layer{kNoFaceLayer};
+  std::uint32_t reserved{};
+};
+static_assert(sizeof(BoundFaceSlotRecord) == 16);
+
+// Rule 5: the aim pitch limits of the character's controller.
+struct PitchLimits {
+  std::array<float, 4> degrees{};
+  float no_clamp_degrees{};
+};
+
 enum class BoundRigError : std::uint8_t {
   None,
   HeaderTruncated,
@@ -262,21 +176,16 @@ enum class BoundRigError : std::uint8_t {
   BoneCountZero,
   LayerInvalid,
   MaskInvalid,
-  ChainInvalid,
-  NodeParentInvalid,
-  NodeRootInvalid,
-  NodeBoneInvalid,
-  NodeFieldInvalid,
-  LinkInvalid,
-  ColliderInvalid,
   RootInvalid,
   AimInvalid,
   FloatNotFinite,
+  FaceSlotInvalid,
+  FlagsInvalid,
 };
 
 struct BoundRigFailure {
   BoundRigError error{BoundRigError::None};
-  // The layer, mask, chain, node, link, collider, root or aim concerned,
+  // The layer, mask, root or aim concerned,
   // in its table, or 0.
   std::uint32_t index{};
 };
@@ -286,7 +195,6 @@ public:
   BoundRigView() = default;
   [[nodiscard]] const BoundRigHeader& header() const noexcept { return header_; }
   [[nodiscard]] std::uint32_t layer_count() const noexcept { return header_.layer_count; }
-  [[nodiscard]] std::uint32_t chain_count() const noexcept { return header_.chain_count; }
   [[nodiscard]] std::uint32_t aim_count() const noexcept { return header_.aim_count; }
   [[nodiscard]] std::uint32_t group_count() const noexcept { return header_.group_count; }
   // Preconditions: the index is below the matching count of the header.
@@ -294,11 +202,7 @@ public:
   [[nodiscard]] std::string_view layer_name(std::uint32_t index) const noexcept;
   // Weight of `bone` in mask `mask`.
   [[nodiscard]] float mask_weight(std::uint32_t mask, std::uint32_t bone) const noexcept;
-  [[nodiscard]] BoundChainRecord chain(std::uint32_t index) const noexcept;
-  // The next five index their whole tables.
-  [[nodiscard]] BoundNodeRecord node(std::uint32_t index) const noexcept;
-  [[nodiscard]] BoundLinkRecord link(std::uint32_t index) const noexcept;
-  [[nodiscard]] BoundColliderRecord collider(std::uint32_t index) const noexcept;
+  // The next two index their whole tables.
   [[nodiscard]] BoundRootRecord root(std::uint32_t index) const noexcept;
   [[nodiscard]] BoundRootInfluenceRecord root_influence(std::uint32_t index) const noexcept;
   [[nodiscard]] BoundAimRecord aim(std::uint32_t index) const noexcept;
@@ -306,6 +210,11 @@ public:
   [[nodiscard]] BoundAimBoneRecord aim_bone(std::uint32_t index) const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> find_layer(std::string_view name) const noexcept;
   [[nodiscard]] std::optional<std::uint32_t> find_aim(std::string_view name) const noexcept;
+  [[nodiscard]] std::uint32_t face_slot_count() const noexcept { return header_.face_slot_count; }
+  // Preconditions: index below face_slot_count().
+  [[nodiscard]] BoundFaceSlotRecord face_slot(std::uint32_t index) const noexcept;
+  [[nodiscard]] std::string_view face_slot_clip(std::uint32_t index) const noexcept;
+  [[nodiscard]] std::optional<PitchLimits> pitch_limits() const noexcept;
 
 private:
   friend BoundRigFailure decode_bound_rig(std::span<const std::byte>, BoundRigView&) noexcept;
@@ -332,55 +241,34 @@ struct BoundRig {
 // Binding (contract 9).
 //   9. bind_rig(rig, skeleton, out) binds a rig asset to a model's
 //      skeleton, a pure function of the two:
-//      a. every bone name of the rig (a mask entry, a node's bone, a
-//         collider's bone, an aim's end bone and turned bones) resolves
-//         bytewise against the skeleton's names (BoneUnknown, `name` the
-//         bone's, index the record); no two nodes name one bone
-//         (NodeBoneTwice); a root's control point is one the skeleton
-//         holds and marks present (ControlPointInvalid, index the root);
-//      b. rest places are taken in the bind pose, the skeleton's bind
-//         transforms as model space: a root's frame is controls.hpp's
-//         root_frame with every bone at bind; a `Bone` node's frame is
-//         its bone's bind frame; a `Mid` node's place is halfway between
-//         the two nodes' rest places, with its parent's rotation; `Mid`
-//         references resolve in any order that needs no cycle (MidCycle);
-//      c. a node's rest_offset and rest_rotation are its rest place and
-//         frame in its parent's rest frame, rest_length the offset's
-//         length (RestLengthZero when it is 0); a link's rest_length the
-//         distance between its nodes' rest places; a node's damping is
-//         its chain's; its stiffness is stiffness_per_length * step /
-//         (the sum of rest lengths from its chain's root down to it); its
-//         wind scale wind_per_length * its rest length; a link's
-//         compliance is h * h * (2 / F - 2) for F = link_per_length *
-//         step / (its rest length), the fraction one solve corrects at
-//         step h between two nodes of weight 1, one value used by both of
-//         the step's solves (LinkFractionInvalid when F is not above 0 or
-//         is above 1);
-//      d. a mask's weights are its entries applied in order, a later one
+//      a. every bone name of the rig (a mask entry, an aim's end bone and
+//         turned bones) resolves bytewise against the skeleton's names
+//         (BoneUnknown, `name` the bone's, index the record); a root's
+//         control point is one the skeleton holds and marks present
+//         (ControlPointInvalid, index the root);
+//      b. a mask's weights are its entries applied in order, a later one
 //         replacing an earlier one's bones: a `Bone` entry sets one bone;
 //         a `Branch` entry of depth D sets the bone and every bone under
 //         it, a bone d levels under it getting min((d + 1) / D, 1);
-//      e. a root's three points and influences are the control point's,
+//      c. a root's three points and influences are the control point's,
 //         as the skeleton holds them;
-//      f. each layer keeps the rig's group index and the group count is
-//         the rig's.
+//      d. each layer keeps the rig's group index and the group count is
+//         the rig's;
+//      e. the face slots, their layers, the flags and the pitch limits
+//         are the rig's.
 //      The result passes decode_bound_rig; bytes it would refuse fail
 //      here as BoundInvalid with its failure. On a failure `out` is left
 //      empty.
 enum class RigBindError : std::uint8_t {
   None,
   BoneUnknown,
-  NodeBoneTwice,
   ControlPointInvalid,
-  MidCycle,
-  RestLengthZero,
-  LinkFractionInvalid,
   BoundInvalid,
 };
 
 struct RigBindFailure {
   RigBindError error{RigBindError::None};
-  // The mask entry, node, collider, root, link or aim concerned, in its
+  // The mask entry, root or aim concerned, in its
   // table of the rig asset, or 0.
   std::uint32_t index{};
   // BoneUnknown: the name the skeleton lacks.

@@ -1,11 +1,8 @@
 #include "bw/animation/bound_rig.hpp"
 
-#include "bw/animation/controls.hpp"
 #include "bw/animation/pose.hpp"
 #include "bw/animation/rig_asset.hpp"
 #include "payload_bytes.hpp"
-#include "root_frame_math.hpp"
-#include "transform_math.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,38 +29,18 @@
 //   not finite where a rule bounds it is named by that rule first.
 //   The index is the record's position in its whole table.
 //   Layers: a layer that is not Override has the mask kNoMask.
-//   Chains: chain i's ranges start where chain i - 1's end, the first at
-//   0, and the last ends at the table's count, for each of the four
-//   tables.
-//   Nodes: a node with a parent has the root kNoRigIndex; a node with no
-//   parent names a root below the chain's root count that no other node of
-//   the chain names.
 //   A unit vector is one whose length is within 0.0001 of 1, the
-//   tolerance rule 8 gives the shares.
+//   tolerance rule 4 gives the shares.
 //   Aims: an aim's name is a non-empty slice of the string table, unique
 //   among the aims, as a layer's is (AimInvalid), so find_aim and aim_name
 //   read only checked bytes.
 //
 // Readings of contract 9 that bind_rig encodes:
 //   Checks run in this order, each over its whole table: names (mask
-//   entries, nodes, colliders, aims' end bones and turned bones, an aim's
-//   index naming both), NodeBoneTwice (the later node), the roots'
-//   control points, then chain by chain the rest places (MidCycle, the
-//   first unresolved node), the nodes (RestLengthZero) and the links
-//   (LinkFractionInvalid); last the decode of the bytes (BoundInvalid).
-//   A bone's bind frame is its rotation and position in the skeleton's
-//   bind transform (Skeleton::bind); bind transforms carry no scale in the
-//   content, and any scale is left out of the frame. The root frame at
-//   bind is root_frame's own formula (root_frame_math.hpp) with every
-//   skinning transform the identity and the character at the origin.
-//   A node with no parent rests at its root's frame: offset zero, rotation
-//   identity, length 0, stiffness 0 and wind scale 0; its damping is its
-//   chain's, as every node's is. A Mid node is placed once its two nodes
-//   and its parent are; nodes that never are form a cycle.
-//   The bound tables keep the rig's order: node, link, collider and root
-//   i of the rig is record i of the bound form, and each chain keeps its
-//   ranges. A root's influences are written in root order. Arithmetic is
-//   in single precision.
+//   entries, aims' end bones and turned bones, an aim's index naming
+//   both), then the roots' control points; last the decode of the bytes
+//   (BoundInvalid). Root i of the rig is record i of the bound form, and a
+//   root's influences are written in root order.
 namespace bw::animation {
 
 namespace {
@@ -87,19 +63,6 @@ struct Tables {
     return read<float>(bytes, h.masks_offset +
                                   ((std::uint64_t{mask} * h.bone_count) + bone) * sizeof(float));
   }
-  [[nodiscard]] BoundChainRecord chain(std::uint32_t i) const noexcept {
-    return read<BoundChainRecord>(bytes, element(h.chains_offset, i, sizeof(BoundChainRecord)));
-  }
-  [[nodiscard]] BoundNodeRecord node(std::uint32_t i) const noexcept {
-    return read<BoundNodeRecord>(bytes, element(h.nodes_offset, i, sizeof(BoundNodeRecord)));
-  }
-  [[nodiscard]] BoundLinkRecord link(std::uint32_t i) const noexcept {
-    return read<BoundLinkRecord>(bytes, element(h.links_offset, i, sizeof(BoundLinkRecord)));
-  }
-  [[nodiscard]] BoundColliderRecord collider(std::uint32_t i) const noexcept {
-    return read<BoundColliderRecord>(bytes,
-                                     element(h.colliders_offset, i, sizeof(BoundColliderRecord)));
-  }
   [[nodiscard]] BoundRootRecord root(std::uint32_t i) const noexcept {
     return read<BoundRootRecord>(bytes, element(h.roots_offset, i, sizeof(BoundRootRecord)));
   }
@@ -113,6 +76,10 @@ struct Tables {
   [[nodiscard]] BoundAimBoneRecord aim_bone(std::uint32_t i) const noexcept {
     return read<BoundAimBoneRecord>(bytes,
                                     element(h.aim_bones_offset, i, sizeof(BoundAimBoneRecord)));
+  }
+  [[nodiscard]] BoundFaceSlotRecord face_slot(std::uint32_t i) const noexcept {
+    return read<BoundFaceSlotRecord>(bytes,
+                                     element(h.face_slots_offset, i, sizeof(BoundFaceSlotRecord)));
   }
   [[nodiscard]] std::string_view text(payload::Slice slice) const noexcept {
     return payload::text(bytes, h.strings_offset, slice);
@@ -140,18 +107,15 @@ template <std::size_t N> bool finite(const std::array<float, N>& values) noexcep
 
 BoundRigFailure check_sections(const BoundRigHeader& h, std::uint64_t size) noexcept {
   using E = BoundRigError;
-  const std::array<std::pair<std::uint32_t, std::uint64_t>, 11> sections{{
+  const std::array<std::pair<std::uint32_t, std::uint64_t>, 8> sections{{
       {h.layers_offset, std::uint64_t{h.layer_count} * sizeof(BoundLayerRecord)},
       {h.masks_offset, std::uint64_t{h.mask_count} * h.bone_count * sizeof(float)},
-      {h.chains_offset, std::uint64_t{h.chain_count} * sizeof(BoundChainRecord)},
-      {h.nodes_offset, std::uint64_t{h.node_count} * sizeof(BoundNodeRecord)},
-      {h.links_offset, std::uint64_t{h.link_count} * sizeof(BoundLinkRecord)},
-      {h.colliders_offset, std::uint64_t{h.collider_count} * sizeof(BoundColliderRecord)},
       {h.roots_offset, std::uint64_t{h.root_count} * sizeof(BoundRootRecord)},
       {h.root_influences_offset,
        std::uint64_t{h.root_influence_count} * sizeof(BoundRootInfluenceRecord)},
       {h.aims_offset, std::uint64_t{h.aim_count} * sizeof(BoundAimRecord)},
       {h.aim_bones_offset, std::uint64_t{h.aim_bone_count} * sizeof(BoundAimBoneRecord)},
+      {h.face_slots_offset, std::uint64_t{h.face_slot_count} * sizeof(BoundFaceSlotRecord)},
       {h.strings_offset, h.string_bytes},
   }};
   for (const auto& section : sections) {
@@ -205,125 +169,9 @@ BoundRigFailure check_layers(const Tables& t) noexcept {
   return {};
 }
 
-BoundRigFailure check_chains(const Tables& t) noexcept {
-  const BoundRigHeader& h = t.h;
-  std::array<std::uint64_t, 4> next{};
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord chain = t.chain(c);
-    const std::array<std::pair<std::uint32_t, std::uint32_t>, 4> ranges{
-        {{chain.first_node, chain.node_count},
-         {chain.first_link, chain.link_count},
-         {chain.first_collider, chain.collider_count},
-         {chain.first_root, chain.root_count}}};
-    bool valid = std::isfinite(chain.step_seconds) && chain.step_seconds > 0.0F &&
-                 chain.max_steps >= 1U && chain.cone_radians >= 0.0F &&
-                 chain.cone_radians <= std::numbers::pi_v<float>;
-    for (std::size_t r = 0; r < ranges.size(); ++r) {
-      valid = valid && ranges[r].first == next[r];
-      next[r] += ranges[r].second;
-    }
-    if (!valid) {
-      return {BoundRigError::ChainInvalid, c};
-    }
-  }
-  const std::array<std::uint32_t, 4> counts{h.node_count, h.link_count, h.collider_count,
-                                            h.root_count};
-  for (std::size_t r = 0; r < counts.size(); ++r) {
-    if (next[r] != counts[r]) {
-      return {BoundRigError::ChainInvalid, h.chain_count == 0U ? 0U : h.chain_count - 1U};
-    }
-  }
-  return {};
-}
-
-// Rule 4, one pass per error; runs after rule 3, so every chain's ranges
-// lie within their tables.
-BoundRigFailure check_nodes(const Tables& t) noexcept {
+BoundRigFailure check_roots(const Tables& t) noexcept {
   using E = BoundRigError;
   const BoundRigHeader& h = t.h;
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord chain = t.chain(c);
-    for (std::uint32_t j = 0; j < chain.node_count; ++j) {
-      const std::int32_t parent = t.node(chain.first_node + j).parent;
-      if (parent != kNoRigIndex && (parent < 0 || static_cast<std::uint32_t>(parent) >= j)) {
-        return {E::NodeParentInvalid, chain.first_node + j};
-      }
-    }
-  }
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord chain = t.chain(c);
-    for (std::uint32_t j = 0; j < chain.node_count; ++j) {
-      const BoundNodeRecord node = t.node(chain.first_node + j);
-      bool valid = false;
-      if (node.parent != kNoRigIndex) {
-        valid = node.root == kNoRigIndex;
-      } else {
-        valid = node.root >= 0 && static_cast<std::uint32_t>(node.root) < chain.root_count;
-        for (std::uint32_t k = 0; valid && k < j; ++k) {
-          const BoundNodeRecord other = t.node(chain.first_node + k);
-          valid = other.parent != kNoRigIndex || other.root != node.root;
-        }
-      }
-      if (!valid) {
-        return {E::NodeRootInvalid, chain.first_node + j};
-      }
-    }
-  }
-  for (std::uint32_t n = 0; n < h.node_count; ++n) {
-    const std::int32_t bone = t.node(n).bone;
-    bool valid =
-        bone == kNoRigIndex || (bone >= 0 && static_cast<std::uint32_t>(bone) < h.bone_count);
-    for (std::uint32_t k = 0; valid && bone != kNoRigIndex && k < n; ++k) {
-      valid = t.node(k).bone != bone;
-    }
-    if (!valid) {
-      return {E::NodeBoneInvalid, n};
-    }
-  }
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord chain = t.chain(c);
-    const std::uint64_t colliders = chain.collider_count >= 32U
-                                        ? 0xFFFFFFFFULL
-                                        : (std::uint64_t{1} << chain.collider_count) - 1U;
-    for (std::uint32_t j = 0; j < chain.node_count; ++j) {
-      const BoundNodeRecord node = t.node(chain.first_node + j);
-      const bool length = node.parent == kNoRigIndex || node.rest_length > 0.0F;
-      if (!length || !unit_range(node.damping) || !unit_range(node.stiffness) ||
-          !(node.wind_scale >= 0.0F) || (node.collider_mask & ~colliders) != 0U) {
-        return {E::NodeFieldInvalid, chain.first_node + j};
-      }
-    }
-  }
-  return {};
-}
-
-BoundRigFailure check_links_colliders_roots(const Tables& t) noexcept {
-  using E = BoundRigError;
-  const BoundRigHeader& h = t.h;
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord chain = t.chain(c);
-    for (std::uint32_t k = 0; k < chain.link_count; ++k) {
-      const BoundLinkRecord link = t.link(chain.first_link + k);
-      if (link.first == link.second || link.first >= chain.node_count ||
-          link.second >= chain.node_count || !(link.rest_length > 0.0F) ||
-          !(link.compliance >= 0.0F)) {
-        return {E::LinkInvalid, chain.first_link + k};
-      }
-    }
-  }
-  for (std::uint32_t k = 0; k < h.collider_count; ++k) {
-    const BoundColliderRecord collider = t.collider(k);
-    bool valid = false;
-    if (collider.kind == static_cast<std::uint32_t>(ColliderKind::Capsule)) {
-      valid = collider.bone >= 0 && static_cast<std::uint32_t>(collider.bone) < h.bone_count &&
-              collider.radius > 0.0F && collider.half_length >= 0.0F && unit(collider.axis);
-    } else if (collider.kind == static_cast<std::uint32_t>(ColliderKind::Floor)) {
-      valid = collider.bone == kNoRigIndex;
-    }
-    if (!valid) {
-      return {E::ColliderInvalid, k};
-    }
-  }
   for (std::uint32_t r = 0; r < h.root_count; ++r) {
     const BoundRootRecord root = t.root(r);
     bool valid = root.influence_count >= 1U && root.influence_count <= kMaxRootInfluences &&
@@ -369,35 +217,6 @@ BoundRigFailure check_aims(const Tables& t) noexcept {
 BoundRigFailure check_finite(const Tables& t) noexcept {
   using E = BoundRigError;
   const BoundRigHeader& h = t.h;
-  for (std::uint32_t c = 0; c < h.chain_count; ++c) {
-    const BoundChainRecord r = t.chain(c);
-    if (!finite(std::array{r.step_seconds, r.cone_radians, r.idle_wind_strength,
-                           r.world_damping_noise_slope, r.world_damping_noise_offset,
-                           r.gust_scale}) ||
-        !finite(r.gravity) || !finite(r.idle_wind_direction) || !finite(r.world_damping)) {
-      return {E::FloatNotFinite, c};
-    }
-  }
-  for (std::uint32_t n = 0; n < h.node_count; ++n) {
-    const BoundNodeRecord r = t.node(n);
-    if (!finite(r.rest_offset) || !finite(r.rest_rotation) ||
-        !finite(std::array{r.rest_length, r.damping, r.stiffness, r.wind_scale})) {
-      return {E::FloatNotFinite, n};
-    }
-  }
-  for (std::uint32_t k = 0; k < h.link_count; ++k) {
-    const BoundLinkRecord r = t.link(k);
-    if (!finite(std::array{r.rest_length, r.compliance})) {
-      return {E::FloatNotFinite, k};
-    }
-  }
-  for (std::uint32_t k = 0; k < h.collider_count; ++k) {
-    const BoundColliderRecord r = t.collider(k);
-    if (!finite(r.center) || !finite(r.axis) ||
-        !finite(std::array{r.half_length, r.radius, r.offset})) {
-      return {E::FloatNotFinite, k};
-    }
-  }
   for (std::uint32_t k = 0; k < h.root_count; ++k) {
     if (!finite(t.root(k).points)) {
       return {E::FloatNotFinite, k};
@@ -419,6 +238,33 @@ BoundRigFailure check_finite(const Tables& t) noexcept {
       return {E::FloatNotFinite, k};
     }
   }
+  if (!finite(h.pitch_limits_degrees) || !std::isfinite(h.pitch_no_clamp_degrees)) {
+    return {E::FloatNotFinite, 0};
+  }
+  return {};
+}
+
+// Rule 5.
+BoundRigFailure check_face_and_flags(const Tables& t) noexcept {
+  const BoundRigHeader& h = t.h;
+  for (std::uint32_t s = 0; s < h.face_slot_count; ++s) {
+    const BoundFaceSlotRecord slot = t.face_slot(s);
+    const bool valid =
+        slot.clip_length == 0U
+            ? slot.layer == kNoFaceLayer
+            : within(slot.clip_offset, slot.clip_length, h.string_bytes) &&
+                  slot.layer < h.layer_count &&
+                  t.layer(slot.layer).kind == static_cast<std::uint32_t>(LayerKind::Additive);
+    if (!valid) {
+      return {BoundRigError::FaceSlotInvalid, s};
+    }
+  }
+  const bool limits = (h.flags & kRigHasPitchLimits) != 0U;
+  if ((h.flags & ~kRigHasPitchLimits) != 0U ||
+      (!limits &&
+       (h.pitch_no_clamp_degrees != 0.0F || h.pitch_limits_degrees != std::array<float, 4>{}))) {
+    return {BoundRigError::FlagsInvalid, 0};
+  }
   return {};
 }
 
@@ -434,18 +280,6 @@ std::string_view BoundRigView::layer_name(std::uint32_t index) const noexcept {
 }
 float BoundRigView::mask_weight(std::uint32_t mask, std::uint32_t bone) const noexcept {
   return Tables{payload_, header_}.mask(mask, bone);
-}
-BoundChainRecord BoundRigView::chain(std::uint32_t index) const noexcept {
-  return Tables{payload_, header_}.chain(index);
-}
-BoundNodeRecord BoundRigView::node(std::uint32_t index) const noexcept {
-  return Tables{payload_, header_}.node(index);
-}
-BoundLinkRecord BoundRigView::link(std::uint32_t index) const noexcept {
-  return Tables{payload_, header_}.link(index);
-}
-BoundColliderRecord BoundRigView::collider(std::uint32_t index) const noexcept {
-  return Tables{payload_, header_}.collider(index);
 }
 BoundRootRecord BoundRigView::root(std::uint32_t index) const noexcept {
   return Tables{payload_, header_}.root(index);
@@ -472,6 +306,19 @@ std::optional<std::uint32_t> BoundRigView::find_layer(std::string_view name) con
   }
   return std::nullopt;
 }
+BoundFaceSlotRecord BoundRigView::face_slot(std::uint32_t index) const noexcept {
+  return Tables{payload_, header_}.face_slot(index);
+}
+std::string_view BoundRigView::face_slot_clip(std::uint32_t index) const noexcept {
+  const BoundFaceSlotRecord slot = face_slot(index);
+  return payload::text(payload_, header_.strings_offset, {slot.clip_offset, slot.clip_length});
+}
+std::optional<PitchLimits> BoundRigView::pitch_limits() const noexcept {
+  if ((header_.flags & kRigHasPitchLimits) == 0U) {
+    return std::nullopt;
+  }
+  return PitchLimits{header_.pitch_limits_degrees, header_.pitch_no_clamp_degrees};
+}
 std::optional<std::uint32_t> BoundRigView::find_aim(std::string_view name) const noexcept {
   for (std::uint32_t a = 0; a < header_.aim_count; ++a) {
     if (aim_name(a) == name) {
@@ -483,10 +330,6 @@ std::optional<std::uint32_t> BoundRigView::find_aim(std::string_view name) const
 
 // Source: Unreal Engine, f45729c0b6f0,
 // Engine/Source/Runtime/Engine/Classes/Animation/AnimData/BoneMaskFilter.h:16-37
-// Source: pafuhana1213/KawaiiPhysics, 92c9237b7837874378418d376716813a13bb3bea,
-// Plugins/KawaiiPhysics/Source/KawaiiPhysics/Public/KawaiiPhysicsTypes.h (FKawaiiPhysicsModifyBone)
-// Source: vrm-c/vrm-specification, 94e82dd346fa6cf0337c4421728640e5252dd38e,
-// specification/VRMC_springBone-1.0/README.md:63-103, 377, 450-468
 BoundRigFailure decode_bound_rig(std::span<const std::byte> bytes, BoundRigView& view) noexcept {
   using E = BoundRigError;
   if (bytes.size() < sizeof(BoundRigHeader)) {
@@ -496,8 +339,8 @@ BoundRigFailure decode_bound_rig(std::span<const std::byte> bytes, BoundRigView&
   if (const BoundRigFailure f = check_sections(t.h, bytes.size()); f.error != E::None) {
     return f;
   }
-  for (const auto check : {&check_layers, &check_chains, &check_nodes, &check_links_colliders_roots,
-                           &check_aims, &check_finite}) {
+  for (const auto check :
+       {&check_layers, &check_roots, &check_aims, &check_finite, &check_face_and_flags}) {
     if (const BoundRigFailure f = check(t); f.error != E::None) {
       return f;
     }
@@ -508,26 +351,6 @@ BoundRigFailure decode_bound_rig(std::span<const std::byte> bytes, BoundRigView&
 }
 
 namespace {
-
-using math::Quat;
-using math::Vec3;
-
-struct Frame {
-  Quat rotation{math::kIdentityQuat};
-  Vec3 position{};
-};
-
-std::span<const float, kTransformFloats> bind_rows(const Skeleton& skeleton,
-                                                   std::uint32_t bone) noexcept {
-  return std::span<const float>(skeleton.bind)
-      .subspan(std::size_t{bone} * kTransformFloats)
-      .first<kTransformFloats>();
-}
-
-Frame bind_frame(const Skeleton& skeleton, std::uint32_t bone) noexcept {
-  const std::span<const float, kTransformFloats> rows = bind_rows(skeleton, bone);
-  return {math::rotation_of(rows), Vec3{rows[3], rows[7], rows[11]}};
-}
 
 // The bound bytes under construction: sections at 16-byte boundaries,
 // records copied in.
@@ -590,43 +413,17 @@ struct Binder {
 
 struct Resolved {
   std::vector<std::uint32_t> entry_bones{};
-  // kNoRigIndex for a node or collider that names none.
-  std::vector<std::int32_t> node_bones{};
-  std::vector<std::int32_t> collider_bones{};
   std::vector<std::uint32_t> aim_end_bones{};
   std::vector<std::uint32_t> turn_bones{};
 };
 
-// Contract 9a: every bone name, then no bone named by two nodes, then the
-// roots' control points.
+// Contract 9a: every bone name, then the roots' control points.
 bool resolve_names(Binder& b, Resolved& r) {
   const RigPayloadHeader& h = b.rig.header();
   r.entry_bones.resize(h.mask_entry_count);
   for (std::uint32_t k = 0; k < h.mask_entry_count; ++k) {
     if (!b.resolve(b.rig.mask_entry(k).bone, k, r.entry_bones[k])) {
       return false;
-    }
-  }
-  r.node_bones.assign(h.node_count, kNoRigIndex);
-  for (std::uint32_t k = 0; k < h.node_count; ++k) {
-    const RigNodeRecord node = b.rig.node(k);
-    std::uint32_t bone = 0;
-    if (node.bone.length != 0U) {
-      if (!b.resolve(node.bone, k, bone)) {
-        return false;
-      }
-      r.node_bones[k] = static_cast<std::int32_t>(bone);
-    }
-  }
-  r.collider_bones.assign(h.collider_count, kNoRigIndex);
-  for (std::uint32_t k = 0; k < h.collider_count; ++k) {
-    const RigColliderRecord collider = b.rig.collider(k);
-    std::uint32_t bone = 0;
-    if (collider.bone.length != 0U) {
-      if (!b.resolve(collider.bone, k, bone)) {
-        return false;
-      }
-      r.collider_bones[k] = static_cast<std::int32_t>(bone);
     }
   }
   r.aim_end_bones.resize(h.aim_count);
@@ -643,13 +440,6 @@ bool resolve_names(Binder& b, Resolved& r) {
       }
     }
   }
-  for (std::uint32_t k = 0; k < h.node_count; ++k) {
-    for (std::uint32_t j = 0; r.node_bones[k] != kNoRigIndex && j < k; ++j) {
-      if (r.node_bones[j] == r.node_bones[k]) {
-        return b.fail(RigBindError::NodeBoneTwice, k);
-      }
-    }
-  }
   for (std::uint32_t k = 0; k < h.root_count; ++k) {
     const std::uint32_t point = b.rig.root(k).control_point;
     if (point >= b.skeleton.control_points.size() || !b.skeleton.control_points[point].present) {
@@ -659,7 +449,7 @@ bool resolve_names(Binder& b, Resolved& r) {
   return true;
 }
 
-// Contract 9d.
+// Contract 9b.
 std::vector<float> mask_weights(const Binder& b, const Resolved& r) {
   const RigPayloadHeader& h = b.rig.header();
   const std::uint32_t bones = b.skeleton.bone_count();
@@ -690,166 +480,25 @@ std::vector<float> mask_weights(const Binder& b, const Resolved& r) {
   return weights;
 }
 
-// Contract 9b: the rest frames of a chain's nodes, model space at bind.
-bool rest_frames(Binder& b, const Resolved& r, const RigChainRecord& chain,
-                 std::span<const Frame> roots, std::vector<Frame>& frames) {
-  const std::uint32_t count = chain.node_count;
-  frames.assign(count, Frame{});
-  std::vector<bool> done(count, false);
-  for (std::uint32_t n = 0; n < count; ++n) {
-    const RigNodeRecord node = b.rig.node(chain.first_node + n);
-    if (node.place == static_cast<std::uint32_t>(NodePlace::Root)) {
-      frames[n] = roots[node.a];
-      done[n] = true;
-    } else if (node.place == static_cast<std::uint32_t>(NodePlace::Bone)) {
-      frames[n] =
-          bind_frame(b.skeleton, static_cast<std::uint32_t>(r.node_bones[chain.first_node + n]));
-      done[n] = true;
-    }
-  }
-  for (bool progress = true; progress;) {
-    progress = false;
-    for (std::uint32_t n = 0; n < count; ++n) {
-      const RigNodeRecord node = b.rig.node(chain.first_node + n);
-      const auto parent = static_cast<std::size_t>(node.parent);
-      if (done[n] || !done[node.a] || !done[node.b] || !done[parent]) {
-        continue;
-      }
-      frames[n] = {frames[parent].rotation,
-                   math::scale(math::add(frames[node.a].position, frames[node.b].position), 0.5F)};
-      done[n] = true;
-      progress = true;
-    }
-  }
-  for (std::uint32_t n = 0; n < count; ++n) {
-    if (!done[n]) {
-      return b.fail(RigBindError::MidCycle, chain.first_node + n);
-    }
-  }
-  return true;
-}
-
 struct BoundTables {
-  std::vector<BoundChainRecord> chains{};
-  std::vector<BoundNodeRecord> nodes{};
-  std::vector<BoundLinkRecord> links{};
-  std::vector<BoundColliderRecord> colliders{};
   std::vector<BoundRootRecord> roots{};
   std::vector<BoundRootInfluenceRecord> influences{};
 };
 
-// Contract 9e and the roots' frames at bind.
-std::vector<Frame> bind_roots(const Binder& b, BoundTables& t) {
+// Contract 9c.
+void bind_roots(const Binder& b, BoundTables& t) {
   const RigPayloadHeader& h = b.rig.header();
-  std::vector<float> identity(std::size_t{b.skeleton.bone_count()} * kTransformFloats, 0.0F);
-  for (std::size_t bone = 0; bone < b.skeleton.bone_count(); ++bone) {
-    for (std::size_t k = 0; k < 3; ++k) {
-      identity[(bone * kTransformFloats) + (k * 5)] = 1.0F;
-    }
-  }
-  constexpr std::array<float, kTransformFloats> kOrigin{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-  std::vector<Frame> frames;
   for (std::uint32_t k = 0; k < h.root_count; ++k) {
     const Skeleton::ControlPoint& point = b.skeleton.control_points[b.rig.root(k).control_point];
     BoundRootRecord root{};
     root.points = point.points;
     root.first_influence = static_cast<std::uint32_t>(t.influences.size());
     root.influence_count = point.influence_count;
-    detail::RootCarrier carrier{};
-    carrier.count = point.influence_count;
     for (std::uint32_t i = 0; i < point.influence_count; ++i) {
       t.influences.push_back({point.bones.at(i), point.weights.at(i)});
-      carrier.bones.at(i) = point.bones.at(i);
-      carrier.weights.at(i) = point.weights.at(i);
     }
     t.roots.push_back(root);
-    const ChainFrame frame = detail::carried_frame(point.points, carrier, identity, kOrigin);
-    frames.push_back({frame.rotation, frame.position});
   }
-  return frames;
-}
-
-// Contract 9c for one chain.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_AnimDynamics.cpp:450-463,
-// 831-866, 1016-1019, 1041-1058, 1105-1112 (bodies and link offsets made at initialisation from
-// the mesh's bones and pose)
-// Source: pafuhana1213/KawaiiPhysics, 92c9237b7837874378418d376716813a13bb3bea,
-// Plugins/KawaiiPhysics/Source/KawaiiPhysics/Private/AnimNode_KawaiiPhysicsCollision.cpp:1546-1594
-// (the link's compliance is the one a single distance solve of the step needs to correct the
-// fraction F)
-// Source: vrm-c/vrm-specification, 94e82dd346fa6cf0337c4421728640e5252dd38e,
-// specification/VRMC_springBone-1.0/README.md:63-103 (a node's rest length and direction from its
-// parent in the bind pose)
-bool bind_chain(Binder& b, const Resolved& r, std::uint32_t c, std::span<const Frame> all_roots,
-                BoundTables& t) {
-  const RigChainRecord chain = b.rig.chain(c);
-  BoundChainRecord record{};
-  record.first_node = chain.first_node;
-  record.node_count = chain.node_count;
-  record.first_link = chain.first_link;
-  record.link_count = chain.link_count;
-  record.first_collider = chain.first_collider;
-  record.collider_count = chain.collider_count;
-  record.first_root = chain.first_root;
-  record.root_count = chain.root_count;
-  record.step_seconds = chain.step_seconds;
-  record.max_steps = chain.max_steps;
-  record.gravity = chain.gravity;
-  record.cone_radians = chain.cone_radians;
-  record.idle_wind_direction = chain.idle_wind_direction;
-  record.idle_wind_strength = chain.idle_wind_strength;
-  record.world_damping = chain.world_damping;
-  record.world_damping_noise_slope = chain.world_damping_noise_slope;
-  record.world_damping_noise_offset = chain.world_damping_noise_offset;
-  record.gust_scale = chain.gust_scale;
-  std::vector<Frame> frames;
-  if (!rest_frames(b, r, chain, all_roots.subspan(chain.first_root, chain.root_count), frames)) {
-    return false;
-  }
-  const float h = chain.step_seconds;
-  // The sum of rest lengths from the chain's root down to each node.
-  std::vector<float> reach(chain.node_count, 0.0F);
-  for (std::uint32_t n = 0; n < chain.node_count; ++n) {
-    const RigNodeRecord node = b.rig.node(chain.first_node + n);
-    BoundNodeRecord out{};
-    out.parent = node.parent;
-    out.bone = r.node_bones[chain.first_node + n];
-    out.collider_mask = node.collider_mask;
-    out.damping = chain.damping;
-    if (node.parent == kNoRigIndex) {
-      out.root = static_cast<std::int32_t>(node.a);
-      t.nodes.push_back(out);
-      continue;
-    }
-    const auto p = static_cast<std::size_t>(node.parent);
-    const Frame& parent = frames[p];
-    const Quat to_parent = math::conjugate(parent.rotation);
-    const Vec3 offset = math::rotate(to_parent, math::sub(frames[n].position, parent.position));
-    const float rest_length = math::length(offset);
-    if (!(rest_length > 0.0F)) {
-      return b.fail(RigBindError::RestLengthZero, chain.first_node + n);
-    }
-    reach[n] = reach[p] + rest_length;
-    out.rest_offset = offset;
-    out.rest_length = rest_length;
-    out.rest_rotation = math::normalize(math::multiply(to_parent, frames[n].rotation));
-    out.stiffness = chain.stiffness_per_length * h / reach[n];
-    out.wind_scale = chain.wind_per_length * rest_length;
-    t.nodes.push_back(out);
-  }
-  for (std::uint32_t k = 0; k < chain.link_count; ++k) {
-    const RigLinkRecord link = b.rig.link(chain.first_link + k);
-    const float rest =
-        math::length(math::sub(frames[link.first].position, frames[link.second].position));
-    const float fraction = rest > 0.0F ? chain.link_per_length * h / rest : 0.0F;
-    if (!(fraction > 0.0F) || fraction > 1.0F) {
-      return b.fail(RigBindError::LinkFractionInvalid, chain.first_link + k);
-    }
-    t.links.push_back({link.first, link.second, rest, h * h * ((2.0F / fraction) - 2.0F)});
-  }
-  t.chains.push_back(record);
-  return true;
 }
 
 } // namespace
@@ -869,29 +518,12 @@ RigBindFailure bind_rig(const RigAssetView& rig, const Skeleton& skeleton, Bound
   }
   const RigPayloadHeader& rh = rig.header();
   BoundTables t;
-  const std::vector<Frame> roots = bind_roots(b, t);
-  for (std::uint32_t c = 0; c < rh.chain_count; ++c) {
-    if (!bind_chain(b, r, c, roots, t)) {
-      return b.failure;
-    }
-  }
-  for (std::uint32_t k = 0; k < rh.collider_count; ++k) {
-    const RigColliderRecord collider = rig.collider(k);
-    BoundColliderRecord record{};
-    record.kind = collider.kind;
-    record.bone = r.collider_bones[k];
-    record.center = collider.center;
-    record.axis = collider.axis;
-    record.half_length = collider.half_length;
-    record.radius = collider.radius;
-    record.offset = collider.offset;
-    t.colliders.push_back(record);
-  }
+  bind_roots(b, t);
   std::vector<BoundLayerRecord> layers;
   for (std::uint32_t l = 0; l < rh.layer_count; ++l) {
     const RigLayerRecord layer = rig.layer(l);
     const auto [offset, length] = b.add_string(rig.text(layer.name));
-    // Rule 9f: the rig's group index.
+    // Rule 9d: the rig's group index.
     layers.push_back({offset, length, layer.kind, layer.mask, layer.group, 0U});
   }
   std::vector<BoundAimRecord> aims;
@@ -915,33 +547,37 @@ RigBindFailure bind_rig(const RigAssetView& rig, const Skeleton& skeleton, Bound
     aims.push_back(record);
   }
   const std::vector<float> masks = mask_weights(b, r);
+  // Rule 9e.
+  std::vector<BoundFaceSlotRecord> face_slots;
+  for (std::uint32_t s = 0; s < rh.face_slot_count; ++s) {
+    const RigFaceSlotRecord slot = rig.face_slot(s);
+    const auto [offset, length] = b.add_string(rig.text(slot.clip));
+    face_slots.push_back({offset, length, slot.layer, 0U});
+  }
 
   BoundRigHeader h{};
   h.bone_count = skeleton.bone_count();
   h.layer_count = static_cast<std::uint32_t>(layers.size());
   h.mask_count = rh.mask_count;
-  h.chain_count = static_cast<std::uint32_t>(t.chains.size());
-  h.node_count = static_cast<std::uint32_t>(t.nodes.size());
-  h.link_count = static_cast<std::uint32_t>(t.links.size());
-  h.collider_count = static_cast<std::uint32_t>(t.colliders.size());
   h.root_count = static_cast<std::uint32_t>(t.roots.size());
   h.root_influence_count = static_cast<std::uint32_t>(t.influences.size());
   h.aim_count = static_cast<std::uint32_t>(aims.size());
   h.aim_bone_count = static_cast<std::uint32_t>(aim_bones.size());
   h.string_bytes = static_cast<std::uint32_t>(b.strings.size());
   h.group_count = rh.group_count;
+  h.face_slot_count = static_cast<std::uint32_t>(face_slots.size());
+  h.flags = rh.flags;
+  h.pitch_no_clamp_degrees = rh.pitch_no_clamp_degrees;
+  h.pitch_limits_degrees = rh.pitch_limits_degrees;
   Bytes bytes;
   bytes.append(std::span<const BoundRigHeader>(&h, 1));
   h.layers_offset = bytes.append(std::span<const BoundLayerRecord>(layers));
   h.masks_offset = bytes.append(std::span<const float>(masks));
-  h.chains_offset = bytes.append(std::span<const BoundChainRecord>(t.chains));
-  h.nodes_offset = bytes.append(std::span<const BoundNodeRecord>(t.nodes));
-  h.links_offset = bytes.append(std::span<const BoundLinkRecord>(t.links));
-  h.colliders_offset = bytes.append(std::span<const BoundColliderRecord>(t.colliders));
   h.roots_offset = bytes.append(std::span<const BoundRootRecord>(t.roots));
   h.root_influences_offset = bytes.append(std::span<const BoundRootInfluenceRecord>(t.influences));
   h.aims_offset = bytes.append(std::span<const BoundAimRecord>(aims));
   h.aim_bones_offset = bytes.append(std::span<const BoundAimBoneRecord>(aim_bones));
+  h.face_slots_offset = bytes.append(std::span<const BoundFaceSlotRecord>(face_slots));
   h.strings_offset = bytes.append(std::span<const char>(b.strings));
   bytes.write(0, h);
 

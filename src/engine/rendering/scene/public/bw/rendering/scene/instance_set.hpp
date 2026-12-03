@@ -45,7 +45,7 @@
 //      generation no earlier id carries.
 //   4. move(id, transform) sets object_to_world and the current world box
 //      and marks the record changed; the previous fields are not touched.
-//      set_flags replaces the two flag bits a publisher states and marks
+//      set_flags replaces the three flag bits a publisher states and marks
 //      the record changed. remove value-initializes the record, so it is
 //      not live, and marks it changed.
 //   4a. set_deformation(id, deformation) writes the record's nine

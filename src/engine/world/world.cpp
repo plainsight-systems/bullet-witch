@@ -7,6 +7,7 @@
 #include "bw/world/tick_function.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -23,6 +24,9 @@ struct World::State {
     Stage stage{Stage::BeforeSimulation};
     TickFunction* function{};
     bool enabled{true};
+    // Contract 8: a movement part and its object, in place of `function`.
+    MovementFunction* movement{};
+    ObjectId object{};
   };
   struct Prerequisite {
     std::uint32_t later{};
@@ -88,8 +92,15 @@ struct World::State {
     context.clocks = clocks;
     context.stage = stage;
     for (const std::uint32_t index : queue) {
-      if (run_stage[index] == stage) {
-        functions[index].function->tick(context);
+      if (run_stage[index] != stage) {
+        continue;
+      }
+      Function& function = functions[index];
+      if (function.movement != nullptr) {
+        Transform& transform = objects[function.object.value].transform;
+        transform = function.movement->move(context, transform);
+      } else {
+        function.function->tick(context);
       }
     }
   }
@@ -101,6 +112,47 @@ struct World::State {
     published_camera = evaluated_camera;
     camera_valid = evaluated_valid;
     camera_cut = camera_cut || evaluated_cut;
+  }
+
+  // Contract 5: the owner's transform into the evaluator's context, then
+  // one evaluation of `step`; no camera set evaluates nothing.
+  camera::CameraError evaluate_camera(double step) {
+    if (camera == nullptr) {
+      return camera::CameraError::None;
+    }
+    camera::Context& context = camera->context();
+    const Transform& owner = objects[camera_owner.value].transform;
+    context.owner_location = owner.location;
+    context.owner_rotation = owner.rotation;
+    const camera::Evaluation& evaluation = camera->evaluate(step);
+    evaluated_camera = evaluation.pose;
+    evaluated_valid = evaluation.valid;
+    evaluated_cut = evaluation.cut;
+    return evaluation.error;
+  }
+
+  // Contract 3 after the clocks advanced: queue, the stages with the camera
+  // before Late, the publication.
+  TickReport run_tick(double step) {
+    queue.clear();
+    cycles.clear();
+    camera::CameraError camera_error = camera::CameraError::None;
+    std::fill(marks.begin(), marks.end(), Mark::Unvisited);
+    for (std::uint32_t index = 0; index < functions.size(); ++index) {
+      if (functions[index].enabled && marks[index] == Mark::Unvisited) {
+        queue_function(index);
+      }
+    }
+    for (std::uint32_t stage = 0; stage < kStageCount; ++stage) {
+      const auto current = static_cast<Stage>(stage);
+      if (current == Stage::Late) {
+        camera_error = evaluate_camera(step);
+      }
+      run_stage_functions(current);
+    }
+    publish();
+    ticked = true;
+    return TickReport{std::span<const PrerequisiteCycle>(cycles), camera_error};
   }
 };
 
@@ -121,6 +173,30 @@ std::unique_ptr<World> World::create(const WorldDescription& description) {
   // At most one report per prerequisite.
   state.cycles.reserve(description.max_prerequisites);
   return world;
+}
+
+std::string_view world_error_name(WorldError error) noexcept {
+  switch (error) {
+  case WorldError::None:
+    return "None";
+  case WorldError::ObjectsFull:
+    return "ObjectsFull";
+  case WorldError::FunctionsFull:
+    return "FunctionsFull";
+  case WorldError::PrerequisitesFull:
+    return "PrerequisitesFull";
+  case WorldError::UnknownFunction:
+    return "UnknownFunction";
+  case WorldError::UnknownObject:
+    return "UnknownObject";
+  case WorldError::TickInProgress:
+    return "TickInProgress";
+  case WorldError::ControlsInvalid:
+    return "ControlsInvalid";
+  case WorldError::StepRequiresPause:
+    return "StepRequiresPause";
+  }
+  return "unnamed";
 }
 
 ObjectResult World::create_object(const Transform& transform) {
@@ -145,6 +221,23 @@ const Transform& World::transform(ObjectId id) const noexcept {
   return state_->objects[id.value].transform;
 }
 
+// Contract 1: the object is put at the place at once, with nothing swept;
+// the publication takes it with the next one, as it takes a movement's.
+// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Actor.cpp:5057
+// Omitted: the source's teleport search for a free spot (Actor.cpp:763-800); no caller asks
+// the world to find one.
+WorldError World::teleport(ObjectId id, const Transform& transform) {
+  State& state = *state_;
+  if (state.ticking) {
+    return WorldError::TickInProgress;
+  }
+  if (id.value >= state.objects.size()) {
+    return WorldError::UnknownObject;
+  }
+  state.objects[id.value].transform = transform;
+  return WorldError::None;
+}
+
 TickFunctionResult World::register_tick_function(std::string_view name, Stage stage,
                                                  TickFunction& function) {
   State& state = *state_;
@@ -156,6 +249,28 @@ TickFunctionResult World::register_tick_function(std::string_view name, Stage st
   }
   const TickFunctionId id{static_cast<std::uint32_t>(state.functions.size())};
   state.functions.push_back(State::Function{std::string(name), stage, &function, true});
+  state.run_stage.push_back(stage);
+  state.marks.push_back(State::Mark::Unvisited);
+  return TickFunctionResult{id, WorldError::None};
+}
+
+TickFunctionResult World::register_movement(std::string_view name, Stage stage, ObjectId object,
+                                            MovementFunction& movement) {
+  State& state = *state_;
+  if (state.ticking) {
+    return TickFunctionResult{TickFunctionId{}, WorldError::TickInProgress};
+  }
+  if (object.value >= state.objects.size()) {
+    return TickFunctionResult{TickFunctionId{}, WorldError::UnknownObject};
+  }
+  if (state.functions.size() >= state.description.max_tick_functions) {
+    return TickFunctionResult{TickFunctionId{}, WorldError::FunctionsFull};
+  }
+  const TickFunctionId id{static_cast<std::uint32_t>(state.functions.size())};
+  State::Function function{std::string(name), stage, nullptr, true};
+  function.movement = &movement;
+  function.object = object;
+  state.functions.push_back(std::move(function));
   state.run_stage.push_back(stage);
   state.marks.push_back(State::Mark::Unvisited);
   return TickFunctionResult{id, WorldError::None};
@@ -199,43 +314,62 @@ WorldError World::set_camera(camera::Evaluator& evaluator, ObjectId owner) {
   return WorldError::None;
 }
 
-TickReport World::tick(double step) {
+TickReport World::tick(double step) { return frame(step, PlaybackControls{}).tick; }
+
+FrameReport World::frame(double real_delta, const PlaybackControls& controls) {
+  // Contract 9.
+  // Source: Unreal Engine, f45729c0b6f0,
+  // Engine/Source/Runtime/Engine/Private/LevelTick.cpp:1583-1611, 1650-1656, 1782-1785, 1843-1847
   State& state = *state_;
+  FrameReport report{};
+  if (state.ticking) {
+    report.error = WorldError::TickInProgress;
+    return report;
+  }
+  const double dilation = controls.dilation;
+  const bool valid = std::isfinite(real_delta) && real_delta >= 0.0 && std::isfinite(dilation) &&
+                     dilation > 0.0 && dilation <= 1.0 && std::isfinite(controls.step) &&
+                     controls.step >= 0.0;
+  if (!valid) {
+    report.error = WorldError::ControlsInvalid;
+    return report;
+  }
+  if (controls.step > 0.0 && !controls.paused) {
+    report.error = WorldError::StepRequiresPause;
+    return report;
+  }
   state.ticking = true;
-  advance(state.clocks, step);
-
-  state.queue.clear();
-  state.cycles.clear();
-  camera::CameraError camera_error = camera::CameraError::None;
-  std::fill(state.marks.begin(), state.marks.end(), State::Mark::Unvisited);
-  for (std::uint32_t index = 0; index < state.functions.size(); ++index) {
-    if (state.functions[index].enabled && state.marks[index] == State::Mark::Unvisited) {
-      state.queue_function(index);
-    }
+  // clocks.hpp, contract 3.
+  const double dilated = real_delta * dilation;
+  Clocks& clocks = state.clocks;
+  clocks.real += real_delta;
+  clocks.unpaused += dilated;
+  if (!controls.paused) {
+    clocks.audio += real_delta;
+    clocks.world += dilated;
+    clocks.step = dilated;
+  } else {
+    clocks.world += controls.step;
+    clocks.step = controls.step;
   }
-
-  for (std::uint32_t stage = 0; stage < kStageCount; ++stage) {
-    const auto current = static_cast<Stage>(stage);
-    if (current == Stage::Late) {
-      if (state.camera != nullptr) {
-        camera::Context& context = state.camera->context();
-        const Transform& owner = state.objects[state.camera_owner.value].transform;
-        context.owner_location = owner.location;
-        context.owner_rotation = owner.rotation;
-        const camera::Evaluation& evaluation = state.camera->evaluate(step);
-        state.evaluated_camera = evaluation.pose;
-        state.evaluated_valid = evaluation.valid;
-        state.evaluated_cut = evaluation.cut;
-        camera_error = evaluation.error;
-      }
-    }
-    state.run_stage_functions(current);
+  if (!controls.paused || controls.step > 0.0) {
+    report.tick = state.run_tick(clocks.step);
+    report.simulated = true;
+    report.simulation_step = clocks.step;
+  } else {
+    // A paused frame: no tick function, the camera live on the real delta,
+    // the publication made again.
+    // Differs: the source's paused camera update (LevelTick.cpp:1843-1847) passes the dilated
+    // delta; contract 9 gives the camera the real delta so inspection does not slow with the
+    // dilation.
+    state.cycles.clear();
+    report.tick =
+        TickReport{std::span<const PrerequisiteCycle>(), state.evaluate_camera(real_delta)};
+    state.publish();
+    state.ticked = true;
   }
-
-  state.publish();
-  state.ticked = true;
   state.ticking = false;
-  return TickReport{std::span<const PrerequisiteCycle>(state.cycles), camera_error};
+  return report;
 }
 
 const Clocks& World::clocks() const noexcept { return state_->clocks; }

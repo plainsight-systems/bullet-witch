@@ -1,7 +1,7 @@
 # A weighted set: the four pw0_shoot_walk_*_l clips as one set on a wrapped
 # axis, the coordinate at 0, 45 and 90 degrees, each dumped after 20 ticks.
 # Dumps are written relative to the working directory.
-# Seen from the camera's default, which faces her front.
+# Seen from the camera's default, behind her (she faces +x).
 play base remaster.chara.pw0.set.shoot_walk loop
 coordinate base 0
 tick 19

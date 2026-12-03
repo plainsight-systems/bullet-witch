@@ -25,22 +25,15 @@
 //
 // Contract.
 //   1. make_skeleton(asset, out) copies the bone names and parents, takes
-//      each bone's local rest transform from block A as stored, and
-//      composes each bone's inverse bind once: when the asset's bind block
-//      is B, the inverse of block B read as the bone's model-space bind
-//      transform; when it is A, the inverse of block A composed down from
-//      the root, parents first. BindBlockUnknown when the asset states
-//      neither, and BindNotInvertible, index the bone, when a bind
-//      transform has a zero scale; `out` is then empty. Nothing guesses a
-//      bind pose. It also keeps each bone's bind transform in model space,
-//      the asset's control points as the asset states them, and the hash
-//      of the bone names (skeleton_asset.hpp, bone_names_hash): what a
-//      rig is bound against (bound_rig.hpp) and what a clip is checked
-//      against (player.hpp).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalMesh.cpp:2547-2590
-//      Omitted: the editor's retargeting base pose and virtual bones of the
-//      reference skeleton; the content has neither.
+//      each bone's local rest transform as stored, and copies each bone's
+//      inverse bind as stored, shear included; nothing rebuilds it from the
+//      rest. It also keeps each bone's bind transform in model space, the
+//      inverse of the stored inverse bind computed once (BindNotInvertible,
+//      index the bone, when that inverse is not finite; `out` is then
+//      empty), the asset's control points as the asset states them, and
+//      the hash of the bone names (skeleton_asset.hpp, bone_names_hash):
+//      what a rig is bound against (bound_rig.hpp) and what a clip is
+//      checked against (player.hpp).
 //   2. find_bone(skeleton, name) is the position of the bone of that
 //      name, bytewise, or no value.
 //   3. blend_poses(poses, weights, out): for each bone, translation and
@@ -144,7 +137,6 @@ struct Skeleton {
 
 enum class SkeletonError : std::uint8_t {
   None,
-  BindBlockUnknown,
   BindNotInvertible,
 };
 

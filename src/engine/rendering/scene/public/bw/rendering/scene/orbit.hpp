@@ -39,9 +39,9 @@
 //   4. pan(camera, dx, dy, world_per_pixel) is the camera slid in its own
 //      plane by a drag of dx pixels right and dy pixels down: offset moves
 //      by -dx * world_per_pixel along the camera's right vector,
-//      (cos(yaw), 0, -sin(yaw)), and by dy * world_per_pixel along its up
-//      vector, the cross product of that right vector and the direction
-//      from the eye of contract 6 to the target (+y at pitch 0); the other
+//      (sin(yaw), cos(yaw), 0), and by dy * world_per_pixel along its up
+//      vector, the direction from the eye of contract 6 to the target
+//      crossed with that right vector (+z at pitch 0); the other
 //      fields are unchanged, and the eye moves with the target. The model
 //      follows the pointer: dragging right moves it right on screen,
 //      dragging down moves it down. The offset is not bounded; a new camera
@@ -51,9 +51,10 @@
 //      tan(kFrameVerticalFov / 2) / viewport_height, so a pan by it keeps a
 //      point at that depth under the pointer. Precondition: viewport_height
 //      is positive.
-//   6. view_of(camera): target the centre plus the offset, up +y,
+//   6. view_of(camera): target the centre plus the offset, up +z,
 //      vertical_fov kFrameVerticalFov, eye the target plus distance *
-//      (cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)). The
+//      (-cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch)), so at
+//      rest the eye is behind a model that faces +x. The
 //      planes hold the sphere: with s the eye's distance from the centre,
 //      near_plane is the smaller of kFrameNear * distance and the larger of
 //      (s - radius) / 2 and kOrbitNearFloor * distance, and far_plane is
@@ -92,7 +93,7 @@ struct OrbitCamera {
   math::Vector3f centre{math::zero_init};
   float radius{};
   math::Vector3f offset{math::zero_init};
-  // Radians: yaw about +y through the target; pitch the eye's elevation
+  // Radians: yaw about +z through the target; pitch the eye's elevation
   // above the plane through the target.
   float yaw{};
   float pitch{};

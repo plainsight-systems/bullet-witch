@@ -1,9 +1,6 @@
 #ifndef BW_CONTENT_CONVERTER_MATERIAL_MAPPING_HPP
 #define BW_CONTENT_CONVERTER_MATERIAL_MAPPING_HPP
 #include "bw/content_converter/asset_data.hpp"
-#include "bw/content_converter/cpr_container.hpp"
-#include "bw/content_converter/mesh_reader.hpp"
-#include "bw/content_converter/texture_reader.hpp"
 #include "bw/rendering/materials/shading.hpp"
 
 #include <array>
@@ -14,20 +11,14 @@
 #include <string_view>
 #include <vector>
 
-// Responsibility: the original material block to a material asset
-// (docs/architecture/content.md, "Material mapping": the converter maps
-// original material blocks onto templates, switches and parameters and
-// records what it could not map by name, in a file of its own beside the
-// asset) and the texture slot resolution behind it.
-//
-// Texture table: the sibling texture/default.cpr holds one CALL
-// vfx.texture.create whose arguments are `table` then N × `dds`, each a
-// qualified name; TR slot index k names the k-th `dds` argument, whose
-// record is found by qualified name, ignoring case, in the model's own
-// texture/texture.cpr or under the family's shared_texture directory. In
-// all 841 tables the count equals the table._tm count and every argument
-// resolves; the table._tm names are 31-character truncations of the same
-// names and are not used.
+// Responsibility: an exported character draw's material record to a
+// material asset (docs/architecture/content.md, "Material mapping": the
+// converter maps material records onto templates, switches and parameters
+// and records what it could not map by name, in a file of its own beside
+// the asset). The input is a neutral record: the draw's nine constant
+// vectors by name, its texture ids by role, its vertex colour flag, its
+// alpha handling and its two feature words, as the character import reads
+// them from the export's material records (character_import.hpp).
 //
 // Mapping onto the lit template (bw/rendering/materials/lit_template.hpp),
 // names from the table of material_asset.hpp. kMaterialMappingRevision
@@ -35,128 +26,93 @@
 // number is in every material's input hash (conversion.hpp), so a mapping
 // change reconverts materials and nothing else.
 //   Template: kLitTemplate for every material.
-//   Slots, each a texture record and a switch record set when the slot is
-//   present and clear otherwise: BTX0 -> base_color and base_color_map;
-//   NMAP -> normal and normal_map; AMOC -> occlusion_reflectance and
-//   occlusion_reflectance_map (the original's textures in that slot,
-//   named gloss, hold ambient occlusion in the first channel and a
-//   reflectance weight in the second, which is the template's packing, so
-//   the texture is converted as it is); BTX1 -> base_color_1 and
-//   base_color_1_map: the second layer, which the original lays over the
-//   first by the second texture's own alpha and samples at the vertex's
-//   second texture coordinate set. BLDT, LENV and LUMX have no
-//   lit parameter: a present BLDT writes the switch kBlendMaskSwitch
-//   = 1, LENV kEnvironmentMapSwitch and LUMX
-//   kIlluminanceMapSwitch (no record when absent). No template declares
-//   those three, so the material fails by that name when it is created
-//   instead of drawing without the slot, and the slot's id is kept as the
-//   unmapped field TR.<tag>.
-//   Vertex colour: switch vertex_color, set when the caller says the
-//   material's draws carry one (conversion.hpp, "Materials") and clear
-//   otherwise; the record is always written, as the template's other
-//   switches are.
-//   Omitted: the second layer's runtime tint (the original multiplies the
-//   second texture by a per-object colour set at run time, as it does the
-//   first), and the variants of the original that add, multiply or
-//   overlay the second layer or weight it by the vertex colour; the
-//   material data does not say which a material uses, and the one model
-//   this mapping was read against (a character's effect mesh) lays it
-//   over.
-//   CF1I:
+//   Textures, each a texture record and a switch record set when the id
+//   is not empty and clear otherwise: base_color -> base_color and
+//   base_color_map; normal -> normal and normal_map; occlusion_reflectance
+//   -> occlusion_reflectance and occlusion_reflectance_map (ambient
+//   occlusion in the first channel and a reflectance weight in the second,
+//   the template's packing, taken as it is); base_color_1 -> base_color_1
+//   and base_color_1_map: the second layer, laid over the first by its own
+//   alpha and sampled at the second texture coordinate set.
+//   Vertex colour: switch vertex_color, the record's flag; the record is
+//   always written, as the template's other switches are.
+//   Vertex light: switch vertex_light, the record's flag: its draws carry
+//   precomputed diffuse light in Color2 (lit_template.hpp); the record is
+//   always written, last.
+//   Environment: environment -> environment and environment_map: the
+//   cube the material reflects in place of the scene's environment (a
+//   stage material's explicit LENV); the switch record is always written.
+//   Omitted: the second layer's runtime tint and the variants that add,
+//   multiply or overlay the second layer or weight it by the vertex
+//   colour; the record does not say which a material uses.
+//   Constants:
 //     CCOL      -> vector base_color_tint, as stored.
-//     LUMI r    -> vector emissive = (r, r, r, 0); the template multiplies
+//     LUMI x    -> vector emissive = (x, x, x, 0); the template multiplies
 //                  it by the base color.
 //     SPCC n    -> scalar roughness = roughness_from_exponent(n).
 //     SPCC, REFP x, FRSR -> the reflectance curve, written only when the
-//                  block has all three records. With
+//                  record has all three. With
 //                  w = highlight_reflectance(SPCC n, SPCC k, REFP x):
 //                  scalar reflectance = saturate(w * saturate(FRSR z)),
 //                  scalar grazing_reflectance = saturate(w *
 //                  saturate(FRSR y + FRSR z)),
 //                  scalar fresnel_exponent = FRSR x.
-//                  The default FRSR (1, 0, 1) gives both ends the value
-//                  w: no change with the view angle.
 //     REFP y    -> scalar specular_tint = saturate(REFP y).
 //     REFP z    -> scalar reflectance_base_luminance = saturate(REFP z).
-//     FRSA      -> scalars opacity_facing = saturate(FRSA z),
-//                  opacity_grazing = saturate(FRSA y + FRSA z) and
-//                  opacity_fresnel_exponent = FRSA x.
-//     A block with no highlight (SPCC n <= 0 or k <= 0) reflects nothing
-//     in the original. It gets roughness 1 and none of the reflectance
-//     scalars, so the template's defaults apply (reflectance 0.04, the
-//     model's own curve): every surface reflects a little.
-//     Surroundings. The original reflects its surroundings only in a
-//     material that has an environment slot (LENV): the cube's texel
-//     times ENVP, shown by saturate(N.L + REFP w), under the same scale
-//     as the highlight. A material with no such slot has a key-light
-//     highlight and nothing else. Every material is written with scalar
-//     specular_occlusion = 0: a block with an LENV slot fails above, so
-//     every block that maps has none, and its surface reflects none of
-//     its surroundings (bw/rendering/scene/forward_pass.hpp, contract 3);
-//     the highlight keeps the reflectance of the rule above. REFP w and
-//     ENVP have no lit parameter and are kept unmapped.
-//     FRSR, FRSA, REFP, ENVP and SPCC are also each recorded whole as an
-//     unmapped field by tag, the components mapped above included, so
-//     every authored value is kept by name beside the cooked material.
-//   Every material also carries scalar opacity_mask_threshold = 0.5.
-//   SSSM's LENV middle word -> unmapped, as "SSSM.level", in decimal.
-//   Blend (blend_mode_of): an SRS block tagged BTNO is Translucent and one
-//   tagged BTAD is Additive; with no SRS block a base texture whose alpha
-//   is Binary is Masked; everything else is Opaque. The scalar blend_mode
-//   carries the BlendMode enumerator's value. A material with no SRS block
-//   whose base alpha is Graded stays Opaque and gains the unmapped field
-//   "base_alpha" with the value "graded", so the report counts them.
+//     FRSA      -> scalars opacity_facing = FRSA z, opacity_grazing =
+//                  FRSA z + FRSA y, both unclamped (below 0 or above 1
+//                  kept), and opacity_fresnel_exponent = FRSA x: the
+//                  template's view factor is saturate(facing + (grazing -
+//                  facing) * pow(abs(1 - dot(N, V)), exponent)), N the
+//                  shading normal, and multiplies the base alpha
+//                  (lit_template.hpp). A neutral record (1, 0, 1, 0) gives
+//                  exactly 1.
+//     A record with no highlight (SPCC n <= 0 or k <= 0) gets roughness 1
+//     and none of the reflectance scalars, so the template's defaults
+//     apply (reflectance 0.04, the model's own curve).
+//     Every material is written with scalar specular_occlusion = 0: the
+//     records carry no environment texture, so no surface reflects its
+//     surroundings; the highlight keeps the reflectance above.
+//   Blend: alpha mode Cutout is Masked, with scalar opacity_mask_threshold
+//   = reference / of; Blend is Translucent and Opaque is Opaque, and their
+//   threshold is written as 0.5, which nothing reads for those surfaces.
+//   The mode is the record's: nothing is inferred from the base texture's
+//   alpha. (Opaque is a character draw of the opaque list and a stage
+//   record with no blend state and no alpha test, stage_import.hpp.) The
+//   scalar blend_mode carries the BlendMode enumerator's value.
 //   Unmapped, each recorded by name with its value as text, in this order:
-//   the five CF1I tags above, in the order FRSR, FRSA, REFP, ENVP, SPCC,
-//   and any CF1I tag the rules do not name (PARF,
-//   always zero, and FRSB, always 1,0,1,0), each named by its tag with its
-//   four floats as text separated by ','; "SSSM.level" when the block has
-//   one; the knsS words as "knsS.feature" and "knsS.second", each "0x" and
-//   eight lower-case hexadecimal digits; "base_alpha" as above; then TR
-//   slots that have no lit parameter, the four above included, each named
-//   "TR.<tag>" with the slot's id as text. A tag that appears twice
-//   takes its first occurrence and the later one is unmapped; names are
-//   unique within one file. Floats are written shortest
-//   round-trip, locale-independent, so equal blocks give equal text on
+//   all nine constants by name, in the order PARF, CCOL, FRSA, FRSB, FRSR,
+//   LUMI, REFP, SPCC, ENVP (the mapped ones too, so every authored value
+//   is kept beside the cooked material), each its four floats as text
+//   separated by ','; then "feature.<k>" for each feature word k, each "0x"
+//   and eight lower-case hexadecimal digits. Floats are written shortest
+//   round-trip, locale-independent, so equal records give equal text on
 //   every host.
 //   Record order: switches base_color_map, normal_map,
-//   occlusion_reflectance_map, base_color_1_map, vertex_color, then
-//   blend_mask, environment_map and illuminance_map when
-//   written; scalars blend_mode, roughness, then reflectance,
-//   grazing_reflectance and fresnel_exponent when the block has a
-//   highlight, specular_tint, reflectance_base_luminance, opacity_facing,
-//   opacity_grazing, opacity_fresnel_exponent, opacity_mask_threshold,
-//   specular_occlusion; vectors base_color_tint, emissive; textures in
-//   the slot order above.
+//   occlusion_reflectance_map, base_color_1_map, vertex_color,
+//   environment_map, vertex_light; scalars
+//   blend_mode, roughness, then reflectance, grazing_reflectance and
+//   fresnel_exponent when the record has a highlight, specular_tint,
+//   reflectance_base_luminance, opacity_facing, opacity_grazing,
+//   opacity_fresnel_exponent, opacity_mask_threshold, specular_occlusion;
+//   vectors base_color_tint, emissive; textures in the order above, the
+//   environment last.
 //
 // Contract.
-//   texture_table_from_default: the N qualified names in argument order,
-//   or a named failure when the CALL is absent or an argument has another
-//   slot name.
-//   resolve_slot(table, k, resolver): the id of the k-th name folded to
-//   lower case (asset_id_from_qualified_name); IndexOutOfRange when k is
-//   at or past the table; the resolver says whether a record of that
-//   qualified name exists (the conversion knows every container), and a
-//   name that resolves nowhere is TextureMissing. Zero of 10,636 slots
-//   miss in the shipped install.
-//   classify_base_alpha(image): Opaque when every texel's alpha is 255;
-//   Binary when every texel's alpha is 0 or 255 and at least one is 0;
-//   Graded otherwise. NoTexture is the class of a material with no BTX0
-//   slot and is never returned here.
 //   roughness_from_exponent(n) = (2 / (n + 2)) ^ 0.25, and 1 when n <= 0.
 //   highlight_reflectance(n, k, reflectivity) = kLightSpecularRatio * k *
 //   reflectivity * 8 * (2^(-n / 2) + n) / ((n + 2) * (n + 4)), and 0 when
 //   n <= 0 or k <= 0: the reflectance at normal incidence of a normalised
-//   lobe as bright as the original's highlight under its key light.
-//   map_material: the material asset and the unmapped fields of a block,
-//   its resolved slot ids and its base alpha class, by the rules above; or
+//   lobe as bright as the highlight under the key light.
+//   map_material: the material asset and the unmapped fields of a record,
+//   by the rules above; or
 //     SwitchesNotAdmitted  the lit template's predicate rejects the
-//                          switch values the slots and the blend mode
+//                          switch values the textures and the blend mode
 //                          give (name: the first switch whose requirement
 //                          is not met, or "masked" when it is the masked
 //                          requirement);
-//     BlendMarkerUnknown   the block has an SRS block whose tag is neither
-//                          BTNO nor BTAD (name: the tag).
+//     AlphaReferenceInvalid a Cutout whose `of` is 0 or whose reference
+//                          is above `of` (name: "alpha").
 //   On a failure `asset` and `unmapped` are empty.
 //   Unmapped fields file: the converter's own record, text, one line per
 //   field in the order above: the name, a tab, the value, '\n'. No name or
@@ -184,74 +140,48 @@
 // its light, for the lighting slice.
 // The base color factor's runtime tint is not carried: the original
 // multiplies base brightness by a per-object colour set at run time, and
-// the weight reads base color alone. REFP z above 1 (2 materials) is
-// clamped.
-// Measured on PW0 at normal incidence, mask 1: body and belt 0.44, the
-// second body material and the face 0.11, eyes and ornaments 0.018, the
-// magazine 0.44, hair 0.19; the AMOC texture's mean second channel brings
-// the body to 0.044 and hair to 0.028.
+// the weight reads base color alone.
 //
 // Core guidelines read: I.1 and Con.5 (a pure mapping over the block and
 // the table), E.27 (named failures), Enum.3. Performance guidelines read:
 // none applies; recorded rather than cited.
 namespace bw::content_converter {
 
-inline constexpr std::string_view kTextureCreateCall = "vfx.texture.create";
-inline constexpr std::string_view kTableSlot = "table";
-inline constexpr std::string_view kDdsSlot = "dds";
+inline constexpr std::uint32_t kMaterialMappingRevision = 10;
 
-enum class TextureTableError : std::uint8_t {
-  None,
-  CallMissing,
-  ArgumentSlotUnexpected,
-};
-struct TextureTable {
-  // Qualified names as the CALL stores them, in order.
-  std::vector<std::string_view> names{};
-};
-[[nodiscard]] TextureTableError texture_table_from_default(const CprContainer& default_cpr,
-                                                           TextureTable& out);
+// The nine constant records of an exported material, in this order.
+inline constexpr std::size_t kMaterialConstantCount = 9;
+inline constexpr std::array<std::string_view, kMaterialConstantCount> kMaterialConstantNames{
+    "PARF", "CCOL", "FRSA", "FRSB", "FRSR", "LUMI", "REFP", "SPCC", "ENVP"};
 
-// Whether a record with this qualified name exists anywhere the
-// conversion indexed; compared ignoring ASCII case.
-struct RecordResolver {
-  virtual ~RecordResolver() = default;
-  [[nodiscard]] virtual bool exists(std::string_view qualified_name) const = 0;
-};
-
-enum class SlotError : std::uint8_t {
-  None,
-  IndexOutOfRange,
-  TextureMissing,
-  IdInvalid,
-};
-struct SlotResolution {
-  content::AssetId id{};
-  SlotError error{SlotError::None};
-};
-[[nodiscard]] SlotResolution resolve_slot(const TextureTable& table, std::uint32_t index,
-                                          const RecordResolver& resolver);
-
-inline constexpr std::uint32_t kMaterialMappingRevision = 5;
-
-// Switch records the mapping writes for the three slots no template
-// declares; the names are the converter's.
-inline constexpr std::string_view kBlendMaskSwitch = "blend_mask";
-inline constexpr std::string_view kEnvironmentMapSwitch = "environment_map";
-inline constexpr std::string_view kIlluminanceMapSwitch = "illuminance_map";
-
-struct ResolvedSlot {
-  std::array<char, 4> tag{};
-  content::AssetId id{};
-};
-
-enum class BaseAlpha : std::uint8_t {
-  NoTexture,
+enum class ExportedAlphaMode : std::uint8_t {
+  Cutout,
+  Blend,
   Opaque,
-  Binary,
-  Graded,
 };
-[[nodiscard]] BaseAlpha classify_base_alpha(const Rgba8Image& image) noexcept;
+
+// One exported draw's material record, neutral of the file it came from.
+struct ExportedMaterial {
+  // By kMaterialConstantNames order.
+  std::array<std::array<float, 4>, kMaterialConstantCount> constants{};
+  // Texture asset ids by role; empty for a role the record has no image
+  // for.
+  std::string base_color{};
+  std::string normal{};
+  std::string occlusion_reflectance{};
+  std::string base_color_1{};
+  // A cube texture asset id; empty when the record names none.
+  std::string environment{};
+  bool vertex_color{};
+  // Its draws carry precomputed diffuse light per vertex.
+  bool vertex_light{};
+  ExportedAlphaMode alpha{ExportedAlphaMode::Cutout};
+  // Cutout only: the alpha threshold as reference / of.
+  std::uint32_t alpha_reference{};
+  std::uint32_t alpha_of{};
+  // The record's feature words: none or two.
+  std::vector<std::uint32_t> feature{};
+};
 
 [[nodiscard]] float roughness_from_exponent(float exponent) noexcept;
 
@@ -265,13 +195,8 @@ inline constexpr float kLightSpecularRatio = 100.0F;
 enum class MaterialMappingError : std::uint8_t {
   None,
   SwitchesNotAdmitted,
-  BlendMarkerUnknown,
+  AlphaReferenceInvalid,
 };
-
-// The blend mode of a block and its base alpha class. BlendMarkerUnknown
-// when the block's SRS tag is neither BTNO nor BTAD.
-[[nodiscard]] MaterialMappingError blend_mode_of(const MaterialBlock& block, BaseAlpha base_alpha,
-                                                 materials::BlendMode& out) noexcept;
 
 struct UnmappedField {
   std::string name{};
@@ -291,11 +216,7 @@ struct MaterialMapping {
   [[nodiscard]] bool ok() const noexcept { return error == MaterialMappingError::None; }
 };
 
-// `vertex_color` is whether the material's draws carry a vertex colour
-// the surface is multiplied by (conversion.hpp, "Materials").
-[[nodiscard]] MaterialMapping map_material(const MaterialBlock& block,
-                                           std::span<const ResolvedSlot> slots,
-                                           BaseAlpha base_alpha, bool vertex_color);
+[[nodiscard]] MaterialMapping map_material(const ExportedMaterial& material);
 
 } // namespace bw::content_converter
 

@@ -1,0 +1,38 @@
+# Aim in the game: game_host's scripted capture of Alicia's raised weapon
+# (bw/game/characters/alicia/aim.hpp) with the development trace, drawn
+# from a fixed inspection view in front of her and to her right while the
+# world's camera, which the look turns, drives the aim. The shoot action
+# (the right trigger) is held: each tick's accepted input keeps the raised
+# state at 6 s, the raise plays at full weight on her empty upper layer,
+# its held last pose released over 1/3 s at its end, and her base idle
+# turns to the raised idle over 0.3 s. The look goes up past the standing
+# upward limit, then down past the downward one, back to level, and the
+# trigger is released. The raised state runs out 6 s after the last
+# accepted input; the aim then fades over its 0.25 s blend while the lower
+# plays at full weight on her upper layer and her base idle turns back
+# over 0.3 s. Each mark's trace line carries the raised
+# state, its seconds left, the aim's blend, target, end axis, limit index
+# and limit, and each layer's clip. It needs a build with BW_CAPTURE_TRACE.
+# Run from the capture root, whose P3/aim-game directory exists:
+#   game_host --cache <cooked cache> --asset model.pw0.mesh
+#     --fixed-step 0.016666666666666667 --clip model.pw0.motion.compress.pw0_stand_l
+#     --script <this file> --dump P3/aim-game --trace P3/aim-game/trace.json
+#     --trace-view 2.2,-1.4,1.25,147.5,-6
+0 mark lowered
+1 set PadRightTrigger 1
+20 mark raising
+70 mark held
+71 set PadRightY 1
+150 mark up
+151 set PadRightY -1
+300 mark down
+301 set PadRightY 1
+326 set PadRightY 0
+360 mark level
+361 set PadRightTrigger 0
+380 mark released
+715 mark before-expiry
+728 mark fading
+760 mark expired
+900 mark lowered-again
+901 end

@@ -1,10 +1,14 @@
 #include "stage_scene.hpp"
 
+#if BW_CAPTURE_TRACE
+#include "light_trace.hpp"
+#endif // BW_CAPTURE_TRACE
 #include "model_scene.hpp"
 
 #include "bw/content/asset_id.hpp"
 #include "bw/content/layers.hpp"
 #include "bw/content/loader.hpp"
+#include "bw/game/stage/stage_package.hpp"
 #include "bw/hosts/game_host_options.hpp"
 #include "bw/math/matrix/matrix4.hpp"
 #include "bw/math/vector/vector3.hpp"
@@ -14,6 +18,7 @@
 #include "bw/rendering/model_draw.hpp"
 #include "bw/rendering/model_scene.hpp"
 #include "bw/rendering/postprocess/exposure.hpp"
+#include "bw/rendering/postprocess/grade.hpp"
 #include "bw/rendering/postprocess/post_chain.hpp"
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/format.hpp"
@@ -28,6 +33,7 @@
 #include "bw/rendering/scene/instance_set.hpp"
 #include "bw/rendering/scene/scene_geometry.hpp"
 #include "bw/rendering/scene/view.hpp"
+#include "bw/rendering/stage_scene.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,99 +57,13 @@ bool scene_failed(std::string_view asset, std::string_view step, std::string_vie
   return false;
 }
 
-// One model scene's part of a frame before the shared depth texture, in
-// the engine scene's order (model_scene.hpp, contract 2): the scene blocks,
-// the instances' frame start and their move when the transform changed, the
-// main view, the geometry upload, the hierarchy's frame start, the CPU
-// order and its record buffer, and the instance records' upload.
-bool prepare(rendering::ModelScene& scene, std::string_view asset, rhi::Device& device,
-             graph::FrameGraph& graph, rhi::Extent2 size, const bw::scene::PerspectiveView& view,
-             const math::Matrix4f& object_to_world, bool camera_cut, double seconds,
-             const postprocess::FramePreExposure& pre_exposure) {
-  scene.pre_exposure = pre_exposure;
-  const float aspect = static_cast<float>(size.width) / static_cast<float>(size.height);
-  const math::Matrix4f world_to_clip = bw::scene::world_to_clip(view, aspect);
-  const bw::scene::View view_block = bw::scene::make_view(
-      world_to_clip, view.eye, static_cast<float>(size.width), static_cast<float>(size.height));
-  const rhi::Status<rhi::ResourceError> updated =
-      rendering::update_scene_blocks(device, view_block, bw::scene::fixture_light(), scene.blocks);
-  if (!updated.ok()) {
-    return scene_failed(asset, "scene blocks", updated.detail());
-  }
-  scene.instances.begin_frame();
-  if (!scene.placed || scene.placed_object_to_world.m != object_to_world.m) {
-    for (std::size_t i = 0; i < scene.instance_ids.size(); ++i) {
-      if (!scene.instance_ids[i].valid()) {
-        continue; // A hidden draw (model_scene.hpp, contract 1g).
-      }
-      const std::size_t copy = i / std::max<std::size_t>(scene.mesh.draws.size(), 1U);
-      if (scene.instances.move(scene.instance_ids[i], object_to_world * scene.copy_offsets[copy]) !=
-          bw::scene::InstanceError::None) {
-        return scene_failed(asset, "instances", "an instance's move was refused");
-      }
-    }
-    scene.placed_object_to_world = object_to_world;
-    scene.placed = true;
-  }
-  bw::scene::SceneViewDescription main{};
-  main.world_to_clip = world_to_clip;
-  main.view_to_clip =
-      math::Matrix4f::perspective(view.vertical_fov, aspect, view.near_plane, view.far_plane);
-  main.eye = view.eye;
-  main.viewport_width = static_cast<float>(size.width);
-  main.viewport_height = static_cast<float>(size.height);
-  main.purpose = bw::scene::ViewPurpose::Main;
-  scene.views.begin_frame(bw::scene::make_scene_view(main), camera_cut, seconds);
-  const bw::scene::GeometryUploadFailure geometry =
-      bw::scene::upload_geometry(device, scene.geometry, scene.geometry_buffers);
-  if (!geometry.ok()) {
-    return scene_failed(asset, "mesh tables", geometry.detail);
-  }
-  const bw::scene::DepthHierarchyFailure begun = scene.hierarchy.begin_frame(device, size);
-  if (!begun.ok()) {
-    return scene_failed(asset, "depth hierarchy", begun.detail);
-  }
-  bw::scene::order_cpu_draws(scene.views.main(), scene.instances.records(), scene.geometry.levels(),
-                             scene.order);
-  scene.cpu_record_data.assign(scene.order.blended.size(), bw::scene::DrawRecord{});
-  for (std::size_t k = 0; k < scene.order.blended.size(); ++k) {
-    scene.cpu_record_data[k].instance = scene.order.blended[k].instance;
-    scene.cpu_record_data[k].detail_level = scene.order.blended[k].detail_level;
-  }
-  scene.cpu_records = {};
-  scene.cpu_records_view = {};
-  if (!scene.cpu_record_data.empty()) {
-    rhi::BufferDescription records{};
-    records.size = scene.cpu_record_data.size() * sizeof(bw::scene::DrawRecord);
-    records.usage = rhi::BufferUsage::ShaderResource;
-    records.initial_access = rhi::kShaderResourceMask;
-    records.debug_name = "stage scene cpu records";
-    rhi::BufferResult made = device.create_buffer(
-        records, std::as_bytes(std::span<const bw::scene::DrawRecord>(scene.cpu_record_data)));
-    if (!made.ok()) {
-      return scene_failed(asset, "CPU records", made.detail());
-    }
-    rhi::ShaderResourceViewResult viewed =
-        device.create_shader_resource_view(made.value(), rhi::BufferViewDescription{});
-    if (!viewed.ok()) {
-      return scene_failed(asset, "CPU records", viewed.detail());
-    }
-    scene.cpu_records = std::move(made.value());
-    scene.cpu_records_view = std::move(viewed.value());
-  }
-  const bw::scene::InstanceUploadFailure instances =
-      bw::scene::declare_instance_upload(device, scene.instances, scene.instance_buffer, graph);
-  if (!instances.ok()) {
-    return scene_failed(asset, "instance records", instances.detail);
-  }
-  return true;
-}
-
-// One model scene's culling and depth draws onto the shared depth texture:
+// One scene's culling and depth draws onto the shared depth texture:
 // culling phase one, the first depth draw (clearing when `first`), the
 // hierarchy's first build, culling phase two, the second depth draw and the
-// hierarchy's second build (model_scene.hpp, contract 2).
-bool declare_depth(rendering::ModelScene& scene, std::string_view asset, rhi::Device& device,
+// hierarchy's second build (model_scene.hpp, contract 2). A model scene and
+// the stage's scene hold the same members for it.
+template <class Scene>
+bool declare_depth(Scene& scene, std::string_view asset, rhi::Device& device,
                    graph::FrameGraph& graph, graph::TextureHandle depth, bool first) {
   const bw::scene::DepthHierarchyFrame hierarchy =
       bw::scene::declare_depth_hierarchy(scene.hierarchy, graph);
@@ -176,22 +96,41 @@ bool declare_depth(rendering::ModelScene& scene, std::string_view asset, rhi::De
   return true;
 }
 
-// One model scene's forward pass into scene colour, tested against the
-// shared depth (model_scene.hpp, contract 2: the Raster pass and its uses).
-void declare_forward(rendering::ModelScene& scene, graph::FrameGraph& graph,
-                     graph::TextureHandle target, graph::TextureHandle depth, bool first,
-                     const char* name) {
+// One scene's forward pass into scene colour, tested against the shared
+// depth (model_scene.hpp, contract 2: the Raster pass and its uses).
+template <class Scene>
+void declare_forward(Scene& scene, graph::FrameGraph& graph, graph::TextureHandle target,
+                     graph::TextureHandle depth, bool first, const char* name) {
   const std::array<graph::TextureUse, 3> uses{
       graph::TextureUse{target, graph::Access::Attachment,
                         first ? graph::Contents::Clear : graph::Contents::Keep, 0},
       graph::TextureUse{depth, graph::Access::DepthTest, graph::Contents::Keep, 0},
       graph::TextureUse{scene.pre_exposure.factor, graph::Access::Sampled, graph::Contents::Keep,
                         0}};
-  const std::array<graph::BufferUse, 3> lists{
+  // The material blocks, when this frame copies changed ones
+  // (stage_scene.hpp, contract 3).
+  const std::array<graph::BufferUse, 4> lists{
       graph::BufferUse{scene.culling_frame.records, graph::Access::Arguments},
       graph::BufferUse{scene.culling_frame.counts, graph::Access::Arguments},
-      graph::BufferUse{scene.instance_buffer.handle, graph::Access::Sampled}};
-  graph.add_pass(graph::PassDeclaration{name, graph::PassKind::Raster, uses, lists, scene.record});
+      graph::BufferUse{scene.instance_buffer.handle, graph::Access::Sampled},
+      graph::BufferUse{scene.material_upload.handle, graph::Access::Sampled}};
+  const std::size_t used = scene.material_upload.handle.valid() ? 4U : 3U;
+  graph.add_pass(graph::PassDeclaration{name, graph::PassKind::Raster, uses,
+                                        std::span(lists).first(used), scene.record});
+}
+
+// The grade of an environment set (bw/content/stage_asset.hpp): its
+// exposure compensation and range, and its gamma and bloom intensity, over
+// the default grade.
+postprocess::Grade stage_grade(const content::StageEnvironmentRecord& environment) {
+  postprocess::Grade grade = postprocess::default_grade();
+  grade.exposure_compensation = environment.exposure_compensation;
+  grade.exposure_min_ev100 = environment.exposure_min_ev100;
+  grade.exposure_max_ev100 = environment.exposure_max_ev100;
+  grade.whole.gamma = postprocess::Rgb{environment.colour_gamma, environment.colour_gamma,
+                                       environment.colour_gamma};
+  grade.bloom_intensity = environment.bloom_intensity;
+  return grade;
 }
 
 bool build_model(rhi::Device& device, const content::Loader& loader, const std::string& asset,
@@ -217,13 +156,30 @@ bool build_stage_scene(rhi::Device& device, const GameHostOptions& options,
                        rhi::Format target_format, StageScene& scene) {
   scene.asset = options.asset;
   scene.stage_asset = options.stage;
+#if BW_CAPTURE_TRACE
+  scene.declares_feed = false;
+#endif // BW_CAPTURE_TRACE
   const std::optional<content::LayerDirectories> layers = open_asset_layers(options);
   if (!layers.has_value()) {
     return false;
   }
   const content::Loader loader(*layers);
-  if (!build_model(device, loader, options.stage, options.shaders, *scene.stage) ||
-      !build_model(device, loader, options.asset, options.shaders, *scene.scene)) {
+  const game::StagePackageFailure loaded =
+      game::load_stage_package(loader, options.stage, scene.package);
+  if (!loaded.ok()) {
+    std::cerr << "game_host: the stage package " << options.stage << " did not load: error "
+              << static_cast<unsigned>(loaded.error) << " " << loaded.detail << '\n';
+    return false;
+  }
+  const rendering::StageSceneFailure stage =
+      rendering::build_stage_scene(device, loader, scene.package.view,
+                                   postprocess::kSceneColorFormat, options.shaders, *scene.stage);
+  if (!stage.ok()) {
+    std::cerr << "game_host: " << rendering::stage_scene_failure_text(stage, options.stage) << '\n';
+    return false;
+  }
+  if (!build_model(device, loader, options.asset, options.shaders, *scene.scene) ||
+      !give_character(loader, options, scene)) {
     return false;
   }
   const postprocess::PostChainFailure chain =
@@ -232,6 +188,27 @@ bool build_stage_scene(rhi::Device& device, const GameHostOptions& options,
     std::cerr << "game_host: " << postprocess::post_chain_failure_text(chain) << '\n';
     return false;
   }
+#if BW_CAPTURE_TRACE
+  // --fixed-exposure, --light-components and --character-components
+  // (game_host_options.hpp).
+  if (options.fixed_exposure) {
+    const postprocess::ExposureFailure fixed = postprocess::create_fixed_exposure(
+        device, options.shaders, *options.fixed_exposure, scene.chain.exposure);
+    if (!fixed.ok()) {
+      std::cerr << "game_host: the fixed exposure failed: error "
+                << static_cast<unsigned>(fixed.error) << ": " << fixed.detail << '\n';
+      return false;
+    }
+    scene.light_frame.fixed_exposure = true;
+  }
+  if (options.light_components) {
+    rendering::set_stage_light_components(*scene.stage,
+                                          light_components_of(*options.light_components));
+  }
+  if (options.character_components) {
+    scene.character_components = light_components_of(*options.character_components);
+  }
+#endif // BW_CAPTURE_TRACE
   return true;
 }
 
@@ -249,24 +226,55 @@ bool StageScene::declare(rhi::Device& device, graph::FrameGraph& graph, graph::T
   }
   const graph::TextureHandle scene_color =
       graph.create_texture(postprocess::scene_color_description(size));
-  const math::Matrix4f at_its_place = math::Matrix4f::translation(math::Vector3f{0.0F, 0.0F, 0.0F});
-  if (!prepare(*stage, stage_asset, device, graph, size, view, at_its_place, camera_cut,
-               world_seconds, post.exposure.pre_exposure) ||
-      !prepare(*scene, asset, device, graph, size, view, object_to_world, camera_cut, world_seconds,
-               post.exposure.pre_exposure)) {
+  // The environment set of the capture the camera is in (none for a
+  // package with none), its far plane, and the camera's class cutoffs.
+  rendering::StageFrameInputs stage_inputs{};
+  stage_inputs.environment =
+      game::stage_environment(package, rendering::stage_capture_at(package.view, view.eye));
+  scene::PerspectiveView stage_view = view;
+  if (stage_inputs.environment.has_value()) {
+    stage_view.far_plane = stage_inputs.environment->camera_far;
+  }
+  stage_inputs.class_cutoffs = game::stage_class_cutoffs(package, stage_view.far_plane);
+  const rendering::StageSceneFailure prepared =
+      rendering::prepare_stage_frame(*stage, device, graph, size, stage_view, camera_cut,
+                                     world_seconds, post.exposure.pre_exposure, stage_inputs);
+  if (!prepared.ok()) {
+    std::cerr << "game_host: " << rendering::stage_scene_failure_text(prepared, stage_asset)
+              << '\n';
     return false;
   }
+
   // Cleared to the far plane (the default clear depth, 1).
   const graph::TextureHandle depth = graph.create_texture(
       graph::FrameTextureDescription{size, rendering::kModelDepthFormat, {}, "stage scene depth"});
-  if (!declare_depth(*stage, stage_asset, device, graph, depth, true) ||
-      !declare_depth(*scene, asset, device, graph, depth, false)) {
+  if (!declare_depth(*stage, stage_asset, device, graph, depth, true)) {
     return false;
   }
-  declare_forward(*stage, graph, scene_color, depth, true, "stage scene piece");
-  declare_forward(*scene, graph, scene_color, depth, false, "stage scene model");
+  declare_forward(*stage, graph, scene_color, depth, true, "stage scene");
+  // Her model through its own frame (its geometry feed included), onto the
+  // stage's colour and depth, under the stage's light (model_scene.hpp,
+  // contract 2d).
+  const scene::FixtureLight* her_light = &stage->blocks.fixture_light_value;
+#if BW_CAPTURE_TRACE
+  // --character-components: the stage's block with her own scales.
+  light_frame.character_light = stage->blocks.fixture_light_value;
+  if (character_components) {
+    rendering::apply_light_components(light_frame.character_light, *character_components);
+    her_light = &light_frame.character_light;
+  }
+#endif // BW_CAPTURE_TRACE
+  const rendering::ModelSceneFailure drawn = rendering::declare_model_scene_onto(
+      *scene, device, graph,
+      rendering::ModelSceneTargets{scene_color, depth, false, false, her_light}, size, stage_view,
+      object_to_world, camera_cut, world_seconds, post.exposure.pre_exposure);
+  if (!drawn.ok()) {
+    std::cerr << "game_host: " << rendering::model_scene_failure_text(drawn, asset) << '\n';
+    return false;
+  }
   postprocess::PostFrameInputs inputs{};
-  inputs.grade = rendering::model_scene_grade();
+  inputs.grade = stage_inputs.environment.has_value() ? stage_grade(*stage_inputs.environment)
+                                                      : rendering::model_scene_grade();
   inputs.display = frame.display;
   inputs.delta_seconds = step_seconds;
   inputs.reset = frame.first;
@@ -277,6 +285,16 @@ bool StageScene::declare(rhi::Device& device, graph::FrameGraph& graph, graph::T
     std::cerr << "game_host: " << postprocess::post_chain_failure_text(chained) << '\n';
     return false;
   }
+#if BW_CAPTURE_TRACE
+  light_frame.scene_color = scene_color;
+  light_frame.post = post;
+  light_frame.capture = rendering::stage_capture_at(package.view, view.eye);
+  light_frame.inputs = stage_inputs;
+  light_frame.grade = inputs.grade;
+  light_frame.size = size;
+  light_frame.delta_seconds = inputs.delta_seconds;
+  light_frame.reset = inputs.reset;
+#endif // BW_CAPTURE_TRACE
   return true;
 }
 

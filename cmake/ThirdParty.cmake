@@ -58,6 +58,11 @@ else()
     BLAKE3_NO_AVX512)
 endif()
 
+# Optimized in every configuration: unoptimized, its NEON path hashes about
+# 33 MB/s against about 1250 at -O2 on the same machine, and every cooked
+# write, cache key and load hashes whole payloads. The digest is the same.
+target_compile_options(bw_blake3 PRIVATE -O2)
+
 set_target_properties(bw_blake3 PROPERTIES
   C_STANDARD 11
   C_STANDARD_REQUIRED ON
@@ -99,11 +104,42 @@ target_compile_definitions(bw_lodepng PUBLIC
   LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_DISK
   LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS LODEPNG_NO_COMPILE_CPP)
 
+# The PNG decoder is optimized in every configuration for the same reason
+# as BLAKE3 above: an imported costume's images are decoded on every cook,
+# and the decoded bytes are the same.
+target_compile_options(bw_lodepng PRIVATE -O2)
+
 set_target_properties(bw_bc7enc bw_lodepng PROPERTIES
   CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
   CXX_CLANG_TIDY "")
+
+# The content converter's glTF and JSON parsers for the exported characters:
+# vendored copies at a commit, unmodified, compiled only into the converter
+# like the two above. cgltf is one header whose implementation is compiled
+# where CGLTF_IMPLEMENTATION is defined; that translation unit is generated
+# in the binary directory, so no first-party file holds the parser's body.
+# The converter never asks cgltf to read a file: it parses bytes and refuses
+# any buffer or image that names an external URI before buffers are loaded.
+set(bw_cgltf_root "${PROJECT_SOURCE_DIR}/third_party/cgltf")
+set(bw_cgltf_source "${CMAKE_BINARY_DIR}/third_party/cgltf_implementation.c")
+file(WRITE "${bw_cgltf_source}.in" "#define CGLTF_IMPLEMENTATION\n#include \"cgltf.h\"\n")
+configure_file("${bw_cgltf_source}.in" "${bw_cgltf_source}" COPYONLY)
+add_library(bw_cgltf STATIC "${bw_cgltf_source}")
+target_include_directories(bw_cgltf SYSTEM PUBLIC "${bw_cgltf_root}")
+
+set(bw_yyjson_root "${PROJECT_SOURCE_DIR}/third_party/yyjson")
+add_library(bw_yyjson STATIC "${bw_yyjson_root}/yyjson.c")
+target_include_directories(bw_yyjson SYSTEM PUBLIC "${bw_yyjson_root}")
+# Reader only: the converter writes no JSON.
+target_compile_definitions(bw_yyjson PUBLIC YYJSON_DISABLE_WRITER=1)
+
+set_target_properties(bw_cgltf bw_yyjson PROPERTIES
+  C_STANDARD 11
+  C_STANDARD_REQUIRED ON
+  C_EXTENSIONS OFF
+  C_CLANG_TIDY "")
 
 # The physics backend's solver library, Jolt Physics, submodule third_party/jolt
 # at its pinned tag, built from the source list in its tree
@@ -139,6 +175,12 @@ function(bw_add_jolt)
   set(JPH_BUILD_SHARED_LIBS OFF)
   include("${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake")
   target_compile_options(Jolt PRIVATE -fno-rtti -fno-exceptions)
+  # Optimized in every configuration, as BLAKE3 and the PNG decoder are: a
+  # character's secondary rig solves each constraint 64 times a step, which
+  # unoptimized takes tens of milliseconds a frame and would put a Debug
+  # build's scripted runs past the suite's per-test limit. The definitions
+  # the backend sees (JPH_DEBUG in a Debug build) are unchanged.
+  target_compile_options(Jolt PRIVATE -O2)
   set_target_properties(Jolt PROPERTIES
     CXX_CLANG_TIDY ""
     INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${PHYSICS_REPO_ROOT}")

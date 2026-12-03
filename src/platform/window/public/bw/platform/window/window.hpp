@@ -73,8 +73,14 @@
 //   (virtual key code), not the character it produces; a key not in the
 //   set is Other, so a host that counts presses still sees them; a key the
 //   OS auto-repeats produces one pressed event per physical press, not one
-//   per repeat. Modifier keys, text input and horizontal scroll are not
-//   reported (the plan's Scope: the input slice).
+//   per repeat. LeftShift, the one modifier in the set, is reported from
+//   the modifier's own change, pressed when it goes down and released when
+//   it goes up; the function keys F1 to F8 are reported by their physical
+//   key, whatever the OS's setting for the Fn modifier makes them do
+//   elsewhere. When the window stops being key, every key of the set that
+//   was down is reported released, LeftShift included. Other modifier
+//   keys, text input and horizontal scroll are not reported (the plan's
+//   Scope: the input slice).
 //   Device input: beside the events above, the adapter produces device
 //   samples (bw/platform/input/device_input.hpp) for a game's input, read
 //   with poll_input after pump() in the order WindowInputBuffer gives
@@ -105,11 +111,18 @@
 //   twice for one capture. A window that is not key cannot capture and
 //   returns false. A window that stops
 //   being key, or whose application is about to stop being active,
-//   releases the capture itself, cursor_captured() then reads false, and
-//   the host captures again when FocusChanged reports the window key.
+//   releases the capture itself and cursor_captured() then reads false.
+//   The window never captures again by itself: focus returning does not
+//   capture, and whether and when to capture again is the host's policy
+//   (bw/platform/window/cursor_capture.hpp gives one, which captures only
+//   on a fresh button press).
 //   When the screen or the system wakes, the mouse is reconnected and the
 //   motion samples stop; the cursor stays hidden; cursor_captured() reads
 //   false until the host captures again.
+//   Title: set_title(title) replaces the window's title with a copy of
+//   `title` and returns true; it returns false, and the title stays as it
+//   was, for a title that is empty or is not valid UTF-8. A title is the
+//   host's presentation: nothing reads it back.
 //   Destroying a window releases its capture.
 //   Activation: create_window shows the window and asks the OS to activate
 //   the application and make the window key; the OS grants that at its
@@ -117,9 +130,10 @@
 //   activated), and FocusChanged reports when it happens. Nothing here
 //   waits for it.
 //   Preconditions are the main thread's: create_window and set_mode return
-//   NotMainThread off it; the other calls have no error channel and abort
-//   with the call's name, because a window call from another thread is a
-//   programming error, not a runtime condition.
+//   NotMainThread off it; the other calls, set_title among them, have no
+//   error channel for it and abort with the call's name, because a window
+//   call from another thread is a programming error, not a runtime
+//   condition.
 //   Native handle: native_handle() names the surface the RHI renders into
 //   and its kind; it is valid for the life of the window. The viewport
 //   retains the surface, so destroying the window before the viewport is
@@ -217,7 +231,9 @@ enum class MouseButton : std::uint8_t { Left, Right, Middle };
 }
 
 // The keys reported by name; every other key is Other. The letters, Equal,
-// Minus and the brackets are the keys at those positions on a US layout.
+// Minus, the brackets and Semicolon are the keys at those positions on a US
+// layout; Space, LeftShift and the function keys are layout-independent.
+// There is no F6 and no digit: no host binds one.
 enum class Key : std::uint8_t {
   Other,
   Escape,
@@ -235,7 +251,23 @@ enum class Key : std::uint8_t {
   Minus,
   LeftBracket,
   RightBracket,
+  F,
+  Q,
+  E,
+  Semicolon,
+  Space,
+  LeftShift,
+  F1,
+  F2,
+  F3,
+  F4,
+  F5,
+  F7,
+  F8,
 };
+// The number of Key's enumerators, Other included: the size of a table a
+// host keeps one entry a key in.
+inline constexpr std::size_t kKeyCount = static_cast<std::size_t>(Key::F8) + 1U;
 
 // Points of precise scroll travel that count as one line; a coarse wheel
 // notch is one line as the OS reports it.
@@ -466,6 +498,9 @@ public:
   // state asked for (the contract's Capture).
   [[nodiscard]] virtual bool set_cursor_captured(bool captured) = 0;
   [[nodiscard]] virtual bool cursor_captured() const noexcept = 0;
+  // Replaces the title; false, and the old title kept, for an empty title
+  // or one that is not valid UTF-8 (the contract's Title).
+  [[nodiscard]] virtual bool set_title(std::string_view title) = 0;
 
 protected:
   Window() = default;

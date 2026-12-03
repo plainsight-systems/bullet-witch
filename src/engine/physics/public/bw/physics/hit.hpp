@@ -37,9 +37,9 @@
 //      separates the swept shape from the body, penetration_depth how far
 //      along it in metres, surface_normal equal to normal, and point the
 //      deepest place of contact. Where the solver gives no direction the
-//      depth is 0 and the normal is (0, 1, 0) for a start that blocks; for
-//      one that does not block it is the reverse of the sweep's direction,
-//      or (0, 1, 0) for a sweep of no length. Asked without
+//      depth is 0 and the normal is (0, 0, 1), up, for a start that blocks;
+//      for one that does not block it is the reverse of the sweep's
+//      direction, or (0, 0, 1) for a sweep of no length. Asked without
 //      find_initial_overlaps, a test and a query for every hit return no
 //      hit for a shape the sweep starts overlapping; a query for the
 //      first blocking hit returns it all the same.

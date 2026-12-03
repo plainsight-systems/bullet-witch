@@ -1,0 +1,50 @@
+# FAC events: the clip pw0_stand_l carries a FACE record at its frame 10
+# (expression 0, slot pw0_1 on layer face2, full weight over 2 frames) and
+# one at frame 13 (expression 0 at weight 0 over 3 frames, its retirement),
+# which the player dispatches to the face pool (bw/animation/player.hpp,
+# contract 9). The camera is moved to her face as in p3.txt; samples of
+# draw 20 (draw 21 of the export) before, during and after the blink carry
+# the trace's morph weights, and the sources the FAC events started with
+# their times, weights and curve values; each dump is named by its
+# sample's order, and its tick is in the trace. Tick 14 is the first after
+# the retirement lands, where the closing reaches its highest. It needs a
+# build with BW_CAPTURE_TRACE. Run from the capture root, whose P3/fac
+# directory exists:
+#   character_viewer --cache <cooked cache> --asset model.pw0.mesh
+#     --size 640x360 --fixed-step 0.016666666666666667 --script <this file>
+#     --trace P3/fac/fac-trace.json
+scroll -14
+key S down
+tick 190
+key S up
+button left down 0 0
+move 565 0 left
+button left up 565 0
+play base model.pw0.motion.compress.pw0_stand_l
+tick 5
+trace sample 20 21
+dump P3/fac/sample-1.png
+tick 5
+trace sample 20 21
+dump P3/fac/sample-2.png
+tick 1
+trace sample 20 21
+dump P3/fac/sample-3.png
+tick 1
+trace sample 20 21
+dump P3/fac/sample-4.png
+tick 2
+trace sample 20 21
+dump P3/fac/sample-5.png
+tick 2
+trace sample 20 21
+dump P3/fac/sample-6.png
+tick 3
+trace sample 20 21
+dump P3/fac/sample-7.png
+tick 6
+trace sample 20 21
+dump P3/fac/sample-8.png
+tick 14
+trace sample 20 21
+dump P3/fac/sample-9.png

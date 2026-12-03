@@ -5,19 +5,20 @@
 
 #include <vector>
 
-// Responsibility: three mesh rules of the conversion (conversion.hpp), run
+// Responsibility: two mesh rules of the conversion (conversion.hpp), run
 // on a model after the tangent handedness rule and before clusters and
 // encoding. Private to the tool's library; the conversion test reaches
 // them through the converted cache.
 namespace bw::content_converter {
 
-// "Morph sets, normal delta": writes each target's normal delta from the
-// group's rest positions, the target's position deltas and the group's
-// triangles. The conversion has already failed by name (MorphDeltaInvalid)
-// any set whose group's Position is not float3, whose vertex count is not
-// its group's, or whose target does not hold one delta a vertex, so no
-// such set reaches this function. A set whose group is not one of the
-// mesh's is skipped; the encoder refuses it.
+// "Morph sets, normal delta" (conversion.hpp): writes each target's normal
+// delta from the group's rest positions, the target's position deltas and
+// the group's triangles, the positions in the engine's frame with the
+// export's triangle indices (character_import.hpp, "Frame"). The import
+// builds each set from its group (character_import.hpp, contract 14), so
+// its group's Position is float3, its vertex count is its group's and each
+// target holds one delta a vertex; a set that does not is skipped, and the
+// encoder or the consumer that pairs it with its group refuses it.
 void write_morph_normal_deltas(const MeshAssetData& mesh,
                                std::vector<MorphTargetsData>& morph_sets);
 
@@ -25,10 +26,6 @@ void write_morph_normal_deltas(const MeshAssetData& mesh,
 // morph set as Position, Normal and Tangent in stream 0, in that order,
 // and every other attribute in stream 1 in the layout's order.
 void split_deformable_streams(MeshAssetData& mesh);
-
-// "Meshes, bone weights": rewrites every vertex whose four BoneWeights
-// bytes sum to neither 0 nor 255 so that they sum to 255.
-void rescale_bone_weights(MeshAssetData& mesh);
 
 } // namespace bw::content_converter
 

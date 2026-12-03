@@ -38,9 +38,8 @@
 //   records, bone entries (u32 skeleton bone positions), the string table
 //   (bytes, no terminators), cluster records, level records, track
 //   binding records, and each
-//   group's stream and index bytes and, when it has one, its cloth binding
-//   records at the offsets its record names. Offsets are from the payload
-//   start.
+//   group's stream and index bytes at the offsets its record names. Offsets
+//   are from the payload start.
 //
 // Contract (decode_mesh_asset refuses a payload that breaks a rule below and
 // names a broken rule; with several broken, which one is named is not
@@ -84,14 +83,6 @@
 //      skeleton; when present it validates as an asset id. Material ids are
 //      not stored: draw.material i names "<mesh id>.material.<i>"
 //      (content asset_id.hpp, split_asset_id).
-//      cloth id: the string table slice, empty when the model has no
-//      garment; when present it validates as an asset id
-//      (ClothIdInvalid): the cloth asset of the model
-//      (bw/cloth/cloth_asset.hpp), which names the model's bodies. The
-//      converter states it; nothing derives it from the model's name.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Classes/Engine/SkeletalMesh.h:2290-2297 (the mesh holds its
-//      clothing assets; the skeleton holds none)
 //   9. morph_set: kNoMorphSet, or n for the asset "<mesh id>.shapes.<n>";
 //      the shapes asset names this group and its vertex count.
 //  10. Each cluster: draw is below draw_count
@@ -134,28 +125,6 @@
 //      draw's material's template is not checked here; the material
 //      system checks it when it binds
 //      (bw/rendering/materials/track_binding.hpp).
-//  15. Cloth binding (docs/architecture/geometry.md, invariant 14): a
-//      group's cloth_binding_offset is kNoClothBinding, or the offset of
-//      vertex_count MeshClothBindingRecord records, one a vertex of the
-//      group in vertex order, 16-aligned and within the payload
-//      (ClothBindingOutOfBounds, index the group). Whether a record's
-//      particle indices name particles of the model's cloth is not checked
-//      here; the geometry feed checks them when the model is placed
-//      (skinned_instances.hpp, contract 2a). No other field is checked.
-//      A record: the three particles of the simulated triangle the vertex
-//      follows; for the position, for the tip of the normal and for the
-//      tip of the tangent, three barycentric weights over those particles
-//      and a distance along their interpolated normal; and a blend, 0
-//      simulated to 1 skinned. What the dispatch does with it is
-//      skinned_instances.hpp's contract 5.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Public/SkeletalMeshTypes.h:90-131
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Plugins/ChaosClothAsset/Source/ChaosClothAsset/Public/ChaosClothAsset/
-//      CollectionClothFacade.h:111-124, 204-221
-//      Omitted: up to five weighted triangles a vertex (ProxyDeformerNode.h:183-192,
-//      227-252, the multiple-influence option). Off by default; the converter binds each
-//      vertex to one triangle.
 //   Omitted: the rest box per bone (content.md, Mesh row). Its one reader is
 //   the rebuild signal of a traced target (geometry.md, invariant 11), and
 //   no target of the tree traces rays. Bounds: max, min, center, radius.
@@ -185,9 +154,6 @@ inline constexpr std::uint32_t kNoMaterial = 0xFFFFFFFFU;
 inline constexpr std::uint32_t kNoBoneMap = 0xFFFFFFFFU;
 inline constexpr std::uint32_t kNoMorphSet = 0xFFFFFFFFU;
 inline constexpr std::uint32_t kNoClusterBone = 0xFFFFFFFFU;
-// A group with no cloth binding (rule 15): no section starts at 0, where the
-// header is.
-inline constexpr std::uint32_t kNoClothBinding = 0;
 // 128 triangles.
 inline constexpr std::uint32_t kMaxClusterIndices = 384;
 inline constexpr std::uint32_t kMaxMeshLevels = 8;
@@ -218,11 +184,8 @@ struct MeshPayloadHeader {
   std::uint32_t levels_offset{};
   std::uint32_t track_binding_count{};
   std::uint32_t track_bindings_offset{};
-  // Rule 8: the cloth id, a slice of the string table; length 0 for none.
-  std::uint32_t cloth_id_offset{};
-  std::uint32_t cloth_id_length{};
 };
-static_assert(sizeof(MeshPayloadHeader) == 124);
+static_assert(sizeof(MeshPayloadHeader) == 116);
 static_assert(std::is_trivially_copyable_v<MeshPayloadHeader>);
 
 struct MeshAttributeRecord {
@@ -252,10 +215,8 @@ struct MeshGroupRecord {
   std::uint32_t first_draw{};
   std::uint32_t draw_count{};
   std::uint32_t morph_set{};
-  // Rule 15: kNoClothBinding, or the offset of the group's binding records.
-  std::uint32_t cloth_binding_offset{kNoClothBinding};
 };
-static_assert(sizeof(MeshGroupRecord) == 152);
+static_assert(sizeof(MeshGroupRecord) == 148);
 static_assert(std::is_trivially_copyable_v<MeshGroupRecord>);
 
 struct MeshDrawRecord {
@@ -313,27 +274,8 @@ struct MeshTrackBindingRecord {
 };
 static_assert(sizeof(MeshTrackBindingRecord) == 24);
 
-// One vertex's cloth binding (rule 15), 64 bytes:
-//   0  particles u32[3]
-//   12 position: barycentrics f32[3], distance f32
-//   28 normal tip: barycentrics f32[3], distance f32
-//   44 tangent tip: barycentrics f32[3], distance f32
-//   60 blend f32, 0 simulated to 1 skinned
-struct MeshClothBindingRecord {
-  std::array<std::uint32_t, 3> particles{};
-  std::array<float, 3> position_barycentrics{};
-  float position_distance{};
-  std::array<float, 3> normal_barycentrics{};
-  float normal_distance{};
-  std::array<float, 3> tangent_barycentrics{};
-  float tangent_distance{};
-  float blend{};
-};
-static_assert(sizeof(MeshClothBindingRecord) == 64);
-static_assert(std::is_trivially_copyable_v<MeshClothBindingRecord>);
-
 // Named failures; the index of the group, draw, map, cluster, level or
-// binding concerned is reported beside it.
+// track binding concerned is reported beside it.
 enum class MeshAssetError : std::uint8_t {
   None,
   HeaderTruncated,
@@ -366,8 +308,6 @@ enum class MeshAssetError : std::uint8_t {
   TrackBindingDrawInvalid,
   TrackBindingNameInvalid,
   DrawVisibilityInvalid,
-  ClothIdInvalid,
-  ClothBindingOutOfBounds,
 };
 
 struct MeshAssetFailure {
@@ -407,12 +347,6 @@ public:
                                                         std::uint32_t stream) const noexcept;
   [[nodiscard]] std::span<const std::byte> index_bytes(const MeshGroupRecord& group) const noexcept;
   [[nodiscard]] std::string_view skeleton_id() const noexcept;
-  // Rule 8: empty when the model has no garment.
-  [[nodiscard]] std::string_view cloth_id() const noexcept;
-  // Rule 15. Preconditions: the group's cloth_binding_offset is not
-  // kNoClothBinding and vertex is below its vertex_count.
-  [[nodiscard]] MeshClothBindingRecord cloth_binding(const MeshGroupRecord& group,
-                                                     std::uint32_t vertex) const noexcept;
   [[nodiscard]] std::span<const std::byte> payload() const noexcept { return payload_; }
 
 private:

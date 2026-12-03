@@ -77,6 +77,11 @@ struct Exposure::State {
   bool declared{};
   // A view a pass could not make; begin_exposure_frame returns it.
   std::string view_failure{};
+#if BW_CAPTURE_TRACE
+  // create_fixed_exposure: the texels hold the fixed value and the
+  // adaptation records nothing (exposure.hpp, contract 11).
+  bool fixed{};
+#endif // BW_CAPTURE_TRACE
   // The histogram pass recorded its dispatches this frame.
   bool metered{};
   // The frame's inputs.
@@ -91,6 +96,9 @@ struct Exposure::State {
 struct ExposureAccess {
   using State = Exposure::State;
   [[nodiscard]] static Exposure::State& state(Exposure& exposure) noexcept {
+    return *exposure.state_;
+  }
+  [[nodiscard]] static const Exposure::State& state(const Exposure& exposure) noexcept {
     return *exposure.state_;
   }
 };
@@ -109,11 +117,12 @@ ExposureFailure Exposure::record_failure() const {
   return failed(ExposureError::ViewFailed, state_->view_failure);
 }
 
-// The texels start at kInitialExposure (exposure.hpp).
-ExposureFailure create_exposure(rhi::Device& device, const std::filesystem::path& shader_directory,
-                                Exposure& out) {
-  out = Exposure{};
-  Exposure built;
+namespace {
+
+// The pipelines, and the two texels made holding `initial` with their views
+// and blocks.
+ExposureFailure make_exposure(rhi::Device& device, const std::filesystem::path& shader_directory,
+                              float initial, Exposure& built) {
   ExposureAccess::State& state = ExposureAccess::state(built);
   state.device = &device;
   for (const auto& [shader, pipeline] : {std::pair{kHistogramShader, &state.histogram},
@@ -126,7 +135,6 @@ ExposureFailure create_exposure(rhi::Device& device, const std::filesystem::path
                     made.detail);
     }
   }
-  const float initial = kInitialExposure;
   const std::array<rhi::SubresourceData, 1> texel_data{
       rhi::SubresourceData{std::as_bytes(std::span<const float, 1>{&initial, 1}), 4U, 0U}};
   for (std::size_t t = 0; t < 2U; ++t) {
@@ -175,9 +183,43 @@ ExposureFailure create_exposure(rhi::Device& device, const std::filesystem::path
     }
     state.blocks[t] = std::move(created.value());
   }
+  return {};
+}
+
+} // namespace
+
+// The texels start at kInitialExposure (exposure.hpp).
+ExposureFailure create_exposure(rhi::Device& device, const std::filesystem::path& shader_directory,
+                                Exposure& out) {
+  out = Exposure{};
+  Exposure built;
+  if (ExposureFailure made = make_exposure(device, shader_directory, kInitialExposure, built);
+      !made.ok()) {
+    return made;
+  }
   out = std::move(built);
   return {};
 }
+
+#if BW_CAPTURE_TRACE
+// Both texels hold the fixed value from creation and nothing writes them.
+ExposureFailure create_fixed_exposure(rhi::Device& device,
+                                      const std::filesystem::path& shader_directory, float exposure,
+                                      Exposure& out) {
+  out = Exposure{};
+  Exposure built;
+  if (ExposureFailure made = make_exposure(device, shader_directory, exposure, built); !made.ok()) {
+    return made;
+  }
+  ExposureAccess::state(built).fixed = true;
+  out = std::move(built);
+  return {};
+}
+
+graph::BufferHandle exposure_histogram(const Exposure& exposure) noexcept {
+  return ExposureAccess::state(exposure).histogram_buffer;
+}
+#endif // BW_CAPTURE_TRACE
 
 // The light buffer holds the previous frame's exposure pre-applied.
 ExposureFailure begin_exposure_frame(Exposure& exposure, rhi::Device& device,
@@ -255,6 +297,13 @@ void Exposure::State::Record::operator()(graph::RecordContext& context) const {
   if (!state->metered) {
     return;
   }
+#if BW_CAPTURE_TRACE
+  // A fixed exposure is never adapted: the written texel keeps the value
+  // both texels were made holding (exposure.hpp, contract 11).
+  if (state->fixed) {
+    return;
+  }
+#endif // BW_CAPTURE_TRACE
   rhi::ShaderResourceViewResult words = state->device->create_shader_resource_view(
       rhi::Ref<rhi::Buffer>(histogram), rhi::BufferViewDescription{});
   if (!words.ok()) {

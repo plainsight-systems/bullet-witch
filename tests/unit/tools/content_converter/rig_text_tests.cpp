@@ -106,7 +106,7 @@ void rig_parse() {
               c.link_per_length == 2.0F && c.gust_scale == 4.5F,
           "the chain's values");
   require(c.colliders.size() == 2U && c.colliders[0].bone == "spine" &&
-              c.colliders[0].radius == 0.1F && c.colliders[1].kind == a::ColliderKind::Floor &&
+              c.colliders[0].radius == 0.1F && c.colliders[1].kind == cc::RigColliderKind::Floor &&
               c.roots.size() == 1U && c.links.size() == 1U && c.links[0].second == 3U,
           "colliders, roots and links");
   require(c.nodes.size() == 4U && c.nodes[0].place == cc::RigNodePlace::Root &&
@@ -151,13 +151,10 @@ void rig_parse() {
 }
 
 // (rig_text.hpp, contract 2): the rig cooked from the description alone:
-// the override naming its mask; Bone and Branch entries in file order;
-// node places, bones, masks and references as stated; the chain's damping
-// and three per-length values as stated; the gravity, the idle wind's
-// direction, the capsule's centre and axis and the aim's axis mirrored in
-// z, the aim's axis normalized; the world damping kept; degrees made
-// radians. Then one row per RigCookError. Alone catches a place or a
-// direction left in the original's space, or a factor mirrored.
+// the override naming its mask; Bone and Branch entries in file order; the
+// chain's root as a root record; the aim's axis changed by the original's basis and
+// normalized, its clamp in radians. Then one row per RigCookError. Alone
+// catches the aim's axis left in the original's space.
 void rig_cook() {
   const cc::RigTextParse parse = cc::parse_rig_text(kRig);
   require(parse.ok(), "the description parses");
@@ -173,40 +170,15 @@ void rig_cook() {
               rig.masks[0][0].value == 2.0F && rig.masks[0][1].kind == a::MaskEntryKind::Bone &&
               rig.masks[0][1].bone == "tip" && rig.masks[0][1].value == 0.25F,
           "the mask's entries in file order");
-  require(rig.chains.size() == 1U, "one chain");
-  const a::RigChainRecord& c = rig.chains[0];
-  require(near(c.gravity, {0.0F, -9.8F, -1.5F}) && near(c.idle_wind_direction, {1.0F, 0.0F, -0.5F}),
-          "the gravity and the idle wind's direction take -z");
-  require(near(c.world_damping, {0.25F, 0.5F, 0.75F}) && c.world_damping_noise_slope == 0.2F &&
-              c.world_damping_noise_offset == 0.8F,
-          "the world damping is a factor per axis, kept");
-  require(near(c.cone_radians, std::numbers::pi_v<float> / 6.0F) && c.damping == 0.1F &&
-              c.stiffness_per_length == 4.0F && c.wind_per_length == 0.0625F &&
-              c.link_per_length == 2.0F && c.idle_wind_strength == 2.0F &&
-              c.step_seconds == 0.05F && c.max_steps == 4U && c.gust_scale == 4.5F,
-          "the cone in radians; damping, the per-length values and the gust scale as stated");
-  require(c.node_count == 4U && c.link_count == 1U && c.collider_count == 2U &&
-              c.root_count == 1U && rig.roots.size() == 1U && rig.roots[0].control_point == 0U,
-          "the chain's ranges and its root's control point");
-  require(rig.colliders.size() == 2U && rig.colliders[0].bone == "spine" &&
-              near(rig.colliders[0].record.center, {0.0F, 0.0F, -0.2F}) &&
-              near(rig.colliders[0].record.axis, {0.0F, 0.6F, -0.8F}) &&
-              rig.colliders[0].record.radius == 0.1F && rig.colliders[1].bone.empty() &&
-              rig.colliders[1].record.kind == static_cast<std::uint32_t>(a::ColliderKind::Floor),
-          "the capsule's centre and axis take -z; the floor names no bone");
-  require(rig.nodes.size() == 4U && rig.nodes[0].place == a::NodePlace::Root &&
-              rig.nodes[0].parent == a::kNoRigIndex && rig.nodes[1].place == a::NodePlace::Bone &&
-              rig.nodes[1].bone == "hair" && rig.nodes[1].collider_mask == 3U &&
-              rig.nodes[2].bone == "tip" && rig.nodes[3].place == a::NodePlace::Mid &&
-              rig.nodes[3].a == 1U && rig.nodes[3].b == 2U && rig.nodes[3].bone.empty() &&
-              rig.links.size() == 1U && rig.links[0].first == 2U && rig.links[0].second == 3U,
-          "the nodes' places, bones, masks and references; the link");
-  // The description's axis (0, 0, 2) takes -z and is normalized.
+  require(rig.roots.size() == 1U && rig.roots[0].control_point == 0U,
+          "the chain's root as a root record with its control point");
+  // The description's axis (0, 0, 2) is changed by the original's basis,
+  // (-z, -x, y), and normalized.
   require(rig.aims.size() == 1U && rig.aims[0].end_bone == "head" &&
-              near(rig.aims[0].axis, {0.0F, 0.0F, -1.0F}) &&
+              near(rig.aims[0].axis, {-1.0F, 0.0F, 0.0F}) &&
               near(rig.aims[0].clamp_radians, std::numbers::pi_v<float> / 3.0F) &&
               rig.aims[0].turns.size() == 2U && rig.aims[0].turns[0].bone == "spine",
-          "the aim, its axis mirrored and normalized and its clamp in radians");
+          "the aim, its axis in the engine's frame and normalized and its clamp in radians");
 
   using E = cc::RigCookError;
   struct Row {
@@ -214,11 +186,10 @@ void rig_cook() {
     std::string_view to;
     E error;
   };
-  const std::array<Row, 4> rows{{
+  const std::array<Row, 3> rows{{
       {"layer upper override upper", "layer upper override lower", E::MaskUnknown},
       {"group g upper extra", "group g upper nobody", E::GroupInvalid},
-      {"node 0 - at 0", "node 0 - at 5", E::ReferenceInvalid},
-      {"damping 0.1", "damping 2", E::EncodeFailed},
+      {"turn head 0.6", "turn head 0.7", E::EncodeFailed},
   }};
   for (std::size_t i = 0; i < rows.size(); ++i) {
     std::string text(kRig);

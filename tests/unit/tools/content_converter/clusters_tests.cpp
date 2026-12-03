@@ -30,20 +30,22 @@ cc::MeshAssetData mesh_data() {
   cc::MeshGroupData group;
   group.layout.attributes[0] = {A::Position, T::Float3, 0, 0};
   group.layout.attributes[1] = {A::BoneSlots, T::UByte4, 0, 12};
-  group.layout.attributes[2] = {A::BoneWeights, T::UByte4Norm, 0, 16};
+  group.layout.attributes[2] = {A::BoneWeights, T::UShort4Norm, 0, 16};
   group.layout.attribute_count = 3;
   group.layout.stream_count = 1;
-  group.layout.streams[0].stride = 20;
+  group.layout.streams[0].stride = 24;
   group.vertex_count = 903;
-  group.stream0.resize(std::size_t{903} * 20U);
+  group.stream0.resize(std::size_t{903} * 24U);
   for (std::size_t v = 0; v < 903U; ++v) {
     const auto x = static_cast<float>(v);
     const std::array<float, 3> position{x, -x, x / 2.0F};
-    const std::array<std::uint8_t, 8> bones =
-        v < 900U ? std::array<std::uint8_t, 8>{0, 2, 0, 0, 0, 255, 0, 0}
-                 : std::array<std::uint8_t, 8>{0, 2, 0, 0, 128, 127, 0, 0};
-    std::memcpy(&group.stream0[v * 20U], position.data(), 12);
-    std::memcpy(&group.stream0[(v * 20U) + 12U], bones.data(), 8);
+    const std::array<std::uint8_t, 4> slots{0, 2, 0, 0};
+    const std::array<std::uint16_t, 4> weights =
+        v < 900U ? std::array<std::uint16_t, 4>{0, 65535, 0, 0}
+                 : std::array<std::uint16_t, 4>{32768, 32767, 0, 0};
+    std::memcpy(&group.stream0[v * 24U], position.data(), 12);
+    std::memcpy(&group.stream0[(v * 24U) + 12U], slots.data(), 4);
+    std::memcpy(&group.stream0[(v * 24U) + 16U], weights.data(), 8);
   }
   for (std::uint32_t i = 0; i < 900U; ++i) {
     group.indices.push_back(static_cast<std::uint16_t>(899U - i));

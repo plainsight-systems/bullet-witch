@@ -2,7 +2,6 @@
 // each scenario names the declaration it asserts. Block encodes are checked
 // against the vendored reference decoders, which the test links as a
 // library.
-#include "bw/content_converter/asset_data.hpp"
 #include "bw/content_converter/texture_reader.hpp"
 #include "bw/rendering/rhi/format.hpp"
 #include "bw/rendering/texture_asset.hpp"
@@ -17,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,201 +29,7 @@ namespace fx = bw::testing::cpr;
 using bw::testing::require;
 using Bytes = std::vector<std::byte>;
 
-Bytes words(std::initializer_list<std::uint32_t> values) {
-  Bytes bytes;
-  for (const std::uint32_t v : values) {
-    for (std::size_t i = 0; i < 4; ++i) {
-      bytes.push_back(static_cast<std::byte>((v >> (8U * i)) & 0xFFU));
-    }
-  }
-  return bytes;
-}
-
-// (texture_reader.hpp, decode_descriptor, TextureDescriptor::sign_bits)
-void descriptor_fields() {
-  const Bytes record9 = fx::dxt1_descriptor();
-  cc::TextureDescriptor d;
-  require(cc::decode_descriptor(record9, d) == cc::DescriptorError::None, "52 bytes decode");
-  require(d.sign == std::array<std::uint32_t, 4>{3, 3, 3, 0} && d.sign_bits() == 63U,
-          "sign x, y, z gamma, w unsigned: 63");
-  require(d.pitch == 16U && d.tiled, "pitch and tiled");
-  require(d.format == cc::kFormatDxt1 && d.endianness == 1U && d.base_address == 0x25CU,
-          "format, endianness, base address");
-  require(d.width == 512U && d.height == 512U && d.depth == 1U, "extents are stored minus one");
-  require(d.num_format == 0U && d.mip_max_level == 9U, "num_format and mip_max_level");
-  require(d.dimension == cc::kDimension2D && d.packed_mips && d.mip_address == 0x27CU,
-          "dimension, packed mips, mip address");
-
-  const Bytes cube = words({3, 1, 0, 0, 0, 0xFFFF0000U, 0xFFFF0000U, 0x80800156U, 0x0000005DU,
-                            0x1407E03FU, 0x00000D11U, 0x00000180U, 0x00030E00U});
-  require(cc::decode_descriptor(cube, d) == cc::DescriptorError::None, "the cube decodes");
-  require(d.sign_bits() == 85U && d.format == cc::kFormat16161616Expand && d.width == 64U &&
-              d.height == 64U && d.depth == 6U && d.num_format == 1U && d.mip_max_level == 6U &&
-              d.dimension == cc::kDimensionCube,
-          "the signed cube's fields");
-
-  for (const std::size_t size : {std::size_t{51}, std::size_t{53}, std::size_t{0}}) {
-    const Bytes wrong(size);
-    require(cc::decode_descriptor(wrong, d) == cc::DescriptorError::DescriptorSizeInvalid,
-            "a payload of another size");
-  }
-}
-
-struct DescriptorSpec {
-  std::uint32_t format;
-  std::uint32_t sign_bits;
-  std::uint32_t dimension;
-  std::uint32_t width;
-};
-cc::TextureDescriptor descriptor(const DescriptorSpec& spec) {
-  cc::TextureDescriptor d{};
-  for (std::uint32_t i = 0; i < 4; ++i) {
-    d.sign[i] = (spec.sign_bits >> (2U * i)) & 3U;
-  }
-  d.format = spec.format;
-  d.dimension = spec.dimension;
-  d.width = spec.width;
-  d.height = spec.width;
-  return d;
-}
-
-// (texture_reader.hpp, plan_texture: the color space, format, flags and
-// extent per descriptor; PlanError in the stated order, format, then sign,
-// then the half width, then the extent; a dimension other than 2D or cube
-// FormatUnsupported; sign 85 only with 16_16_16_16_EXPAND)
-void plan_table() {
-  using F = r::TextureFormat;
-  using P = cc::PlanError;
-  using C = cc::ColorSpace;
-  struct Row {
-    std::string_view name;
-    cc::TextureDescriptor d;
-    std::uint32_t png_w;
-    std::uint32_t png_h;
-    P error;
-    C space;
-    F format;
-    std::uint32_t flags;
-    bool half;
-    std::uint32_t w;
-    std::uint32_t h;
-    std::uint32_t mips;
-  };
-  const std::uint32_t n = r::kTwoChannelNormal;
-  const std::array<Row, 14> rows{{
-      {"DXT1 gamma", descriptor({cc::kFormatDxt1, 63, 1, 512}), 512, 512, P::None, C::Linear,
-       F::BC7Unorm, 0, false, 512, 512, 10},
-      {"DXT5 unsigned, non-power-of-two", descriptor({cc::kFormatDxt4_5, 0, 1, 420}), 420, 270,
-       P::None, C::Linear, F::BC7Unorm, 0, false, 420, 270, 9},
-      {"DXT2_3", descriptor({cc::kFormatDxt2_3, 63, 1, 128}), 128, 64, P::None, C::Linear,
-       F::BC7Unorm, 0, false, 128, 64, 8},
-      {"8_8_8_8", descriptor({cc::kFormat8888, 0, 1, 256}), 256, 256, P::None, C::Linear,
-       F::BC7Unorm, 0, false, 256, 256, 9},
-      {"4_4_4_4: the PNG's size wins", descriptor({cc::kFormat4444, 0, 1, 2048}), 1024, 1024,
-       P::None, C::Linear, F::BC7Unorm, 0, false, 1024, 1024, 11},
-      {"DXN", descriptor({cc::kFormatDxn, 0, 1, 64}), 64, 64, P::None, C::Linear, F::BC5Unorm, n,
-       false, 64, 64, 7},
-      {"CTX1 gamma", descriptor({cc::kFormatCtx1, 63, 1, 64}), 64, 32, P::None, C::Linear,
-       F::BC5Unorm, n, false, 64, 32, 7},
-      {"HDR 2D", descriptor({cc::kFormat16161616Expand, 85, 1, 128}), 256, 128, P::None, C::Hdr,
-       F::R16G16B16A16Float, 0, true, 128, 128, 8},
-      {"HDR cube face", descriptor({cc::kFormat16161616Expand, 85, 3, 64}), 128, 64, P::None,
-       C::Hdr, F::R16G16B16A16Float, 0, true, 64, 64, 7},
-      {"halfs flagged unsigned", descriptor({cc::kFormat16161616Expand, 0, 1, 8}), 16, 8, P::None,
-       C::Linear, F::R16G16B16A16Float, 0, true, 8, 8, 4},
-      {"unknown format",
-       descriptor({7, 63, 1, 64}),
-       64,
-       64,
-       P::FormatUnsupported,
-       {},
-       {},
-       0,
-       false,
-       0,
-       0,
-       0},
-      // A dimension other than 2D or cube is FormatUnsupported.
-      {"unknown sign",
-       descriptor({cc::kFormatDxt1, 21, 1, 64}),
-       64,
-       64,
-       P::SignUnsupported,
-       {},
-       {},
-       0,
-       false,
-       0,
-       0,
-       0},
-      // Sign 85 on a format other than 16_16_16_16_EXPAND is SignUnsupported.
-      {"half width",
-       descriptor({cc::kFormat16161616Expand, 85, 1, 128}),
-       250,
-       128,
-       P::HalfWidthMismatch,
-       {},
-       {},
-       0,
-       false,
-       0,
-       0,
-       0},
-      {"cube not square",
-       descriptor({cc::kFormatDxt1, 63, 3, 64}),
-       128,
-       64,
-       P::ExtentInvalid,
-       {},
-       {},
-       0,
-       false,
-       0,
-       0,
-       0},
-  }};
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    const Row& row = rows[i];
-    cc::TexturePlan plan;
-    require(cc::plan_texture(row.d, row.png_w, row.png_h, plan) == row.error, i, row.name);
-    if (row.error != P::None) {
-      continue;
-    }
-    require(plan.color_space == row.space && plan.format == row.format && plan.flags == row.flags &&
-                plan.half_texels == row.half && plan.width == row.w && plan.height == row.h &&
-                plan.mip_levels == row.mips,
-            i, row.name);
-  }
-}
-
-// (texture_reader.hpp, expand_half_texels)
-void half_texels() {
-  cc::Rgba8Image pairs;
-  pairs.width = 4;
-  pairs.height = 1;
-  pairs.pixels = {
-      0x00, 0x3C, 0x00, 0x40, // texel 0 even: R0 G0 B0 A0
-      0x11, 0x42, 0x22, 0x3C, // texel 0 odd: R1 G1 B1 A1
-      0x00, 0x44, 0x01, 0xC0, // texel 1 even
-      0x00, 0x00, 0x34, 0x3C, // texel 1 odd
-  };
-  const cc::Half4Image texels = cc::expand_half_texels(pairs);
-  require(texels.width == 2U && texels.height == 1U, "half the width, the same height");
-  // R = R0 | G0 << 8, G = B0 | A0 << 8, B = B1 | G1 << 8, A = R1 | A1 << 8.
-  const std::vector<std::uint16_t> expected{0x3C00, 0x4000, 0x4222, 0x3C11,
-                                            0x4400, 0xC001, 0x0034, 0x3C00};
-  require(texels.texels == expected, "the odd pixel's R and B bytes are exchanged");
-}
-
-cc::Rgba8Image image(bw::rhi::Extent2 extent, std::initializer_list<std::uint8_t> px) {
-  cc::Rgba8Image i;
-  i.width = extent.width;
-  i.height = extent.height;
-  i.pixels = px;
-  return i;
-}
-
-// (texture_reader.hpp, generate_mips, generate_half_mips)
+// (texture_reader.hpp, generate_mips)
 void mip_chain() {
   // Linear: p(x, y, c) = 10x + 50y + c over 5x3.
   cc::Rgba8Image base;
@@ -238,7 +42,7 @@ void mip_chain() {
       }
     }
   }
-  const std::vector<cc::Rgba8Image> chain = cc::generate_mips(base, cc::ColorSpace::Linear);
+  const std::vector<cc::Rgba8Image> chain = cc::generate_mips(base);
   require(chain.size() == 3U, "the full chain down to 1x1");
   require(chain[0].pixels == base.pixels, "level 0 is the image");
   require(chain[1].width == 2U && chain[1].height == 1U && chain[2].width == 1U &&
@@ -248,40 +52,6 @@ void mip_chain() {
   require(chain[1].pixels == std::vector<std::uint8_t>{30, 31, 32, 33, 50, 51, 52, 53},
           "2x2 box over the first four columns and two rows");
   require(chain[2].pixels == std::vector<std::uint8_t>{40, 41, 42, 43}, "the 1x1 level");
-
-  // sRGB: black and white average in linear light, alpha linearly.
-  const cc::Rgba8Image checker =
-      image({2, 2}, {0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255});
-  const std::vector<cc::Rgba8Image> srgb = cc::generate_mips(checker, cc::ColorSpace::Srgb);
-  require(srgb.size() == 2U && srgb[1].pixels == std::vector<std::uint8_t>{188, 188, 188, 128},
-          "linear 0.5 is sRGB 188; alpha averages to 128");
-  const std::vector<cc::Rgba8Image> linear = cc::generate_mips(checker, cc::ColorSpace::Linear);
-  require(linear[1].pixels == std::vector<std::uint8_t>{128, 128, 128, 128},
-          "the same image averaged as linear data");
-  const cc::Rgba8Image grey =
-      image({2, 2}, {128, 64, 200, 9, 128, 64, 200, 9, 128, 64, 200, 9, 128, 64, 200, 9});
-  require(cc::generate_mips(grey, cc::ColorSpace::Srgb)[1].pixels ==
-              std::vector<std::uint8_t>{128, 64, 200, 9},
-          "a solid sRGB colour keeps its codes");
-
-  // Halfs: averaged in float, rounded to nearest even.
-  cc::Half4Image halfs;
-  halfs.width = 2;
-  halfs.height = 2;
-  halfs.texels = {0x3C00, 0x3C00, 0x3C01, 0x3C00, 0x4000, 0x3C01, 0x3C02, 0x3C00,
-                  0x4200, 0x3C00, 0x3C01, 0x3C00, 0x4400, 0x3C01, 0x3C02, 0x3C00};
-  const std::vector<cc::Half4Image> half_chain = cc::generate_half_mips(halfs);
-  require(half_chain.size() == 2U && half_chain[1].width == 1U, "the half chain");
-  require(half_chain[1].texels == std::vector<std::uint16_t>{0x4100, 0x3C00, 0x3C02, 0x3C00},
-          "2.5; a tie between 0x3C00 and 0x3C01 goes to 0x3C00, between 0x3C01 and 0x3C02 to "
-          "0x3C02");
-  cc::Half4Image row;
-  row.width = 3;
-  row.height = 1;
-  row.texels = {0x3C00, 0, 0, 0, 0x4000, 0, 0, 0, 0x7BFF, 0, 0, 0};
-  const std::vector<cc::Half4Image> row_chain = cc::generate_half_mips(row);
-  require(row_chain.size() == 2U && row_chain[1].texels[0] == 0x3E00,
-          "the third column is dropped: (1 + 2) / 2 = 1.5");
 }
 
 // One channel of interleaved samples: the first sample's index and the
@@ -425,8 +195,7 @@ void blocks_decode_back() {
 constexpr std::size_t kIhdrData = 16;
 
 // (texture_reader.hpp, decode_png: RGBA8, RGB gaining alpha 255, the CRC
-// check on, PngError; convert_texture: the plan's size, format and chain,
-// six cube images, ImageCountInvalid, the failing face, the green flip).
+// check on, PngError).
 void png_decoded_and_errors() {
   const Bytes good = fx::png_bytes(fx::kPng);
   cc::Rgba8Image decoded;
@@ -441,78 +210,9 @@ void png_decoded_and_errors() {
   const cc::PngError error = cc::decode_png(bad_crc, decoded);
   require(!error.ok() && !error.text.empty(), "a chunk whose CRC does not match is refused");
   require(error.code == 57U, "the decoder's CRC code: the CRC check is on");
-
-  // convert_texture composes the steps: a DXT1 unsigned 2D record becomes a
-  // BC7 texture with its chain; a cube takes six images; another count and a
-  // failing face are named.
-  const Bytes record = words({3, 1, 0, 0, 0, 0xFFFF0000U, 0xFFFF0000U, 0x80000002U, 0x00000052U,
-                              0x00002001U, 0x00000D10U, 0x00000040U, 0x00000A00U});
-  const std::array<std::span<const std::byte>, 1> one{good};
-  cc::TextureAssetData texture;
-  const cc::TexturePipelineOptions options{};
-  require(cc::convert_texture(record, one, options, texture).ok(), "a 2D record converts");
-  require(texture.width == 2U && texture.height == 2U && texture.faces == 1U &&
-              texture.mip_levels == 2U && texture.format == r::TextureFormat::BC7Unorm &&
-              texture.dimension == r::TextureAssetDimension::Texture2D &&
-              texture.subresources.size() == 2U && texture.subresources[0].bytes.size() == 16U &&
-              texture.subresources[0].row_pitch == 16U,
-          "the plan's size, format and full chain");
-  cc::EncodeFailure failure;
-  require(!cc::encode_texture_asset(texture, failure).empty() && failure.ok(),
-          "the converted texture encodes and decodes");
-  const Bytes colour_level0 = texture.subresources[0].bytes;
-
-  Bytes cube_record = record;
-  // Word 9 depth-1 = 5, word 12 dimension = 3.
-  cube_record[(9U * 4U) + 3U] = std::byte{0x14};
-  cube_record[(12U * 4U) + 1U] = std::byte{0x0E};
-  const std::array<std::span<const std::byte>, 6> six{good, good, good, good, good, good};
-  require(cc::convert_texture(cube_record, six, options, texture).ok(), "a cube converts");
-  require(texture.faces == 6U && texture.dimension == r::TextureAssetDimension::Cube &&
-              texture.subresources.size() == 12U &&
-              !cc::encode_texture_asset(texture, failure).empty(),
-          "six faces, slice-major");
-  require(cc::convert_texture(cube_record, one, options, texture).plan ==
-              cc::PlanError::ImageCountInvalid,
-          "a cube with one image");
-  require(cc::convert_texture(record, six, options, texture).plan ==
-              cc::PlanError::ImageCountInvalid,
-          "a 2D record with six images");
-
-  std::array<std::span<const std::byte>, 6> broken = six;
-  broken[3] = bad_crc;
-  const cc::TextureConvertFailure face = cc::convert_texture(cube_record, broken, options, texture);
-  require(face.png.code == 57U && face.face == 3U, "the failing face is named");
-
-  // The green flip applies to two-channel maps only: a DXN record's G is
-  // 255 - G before encoding (pixel 0's G of 0 decodes high), and a colour
-  // record's bytes do not change.
-  Bytes dxn = record;
-  dxn[std::size_t{32}] = std::byte{0x71}; // word 8: format 49, endianness 1
-  cc::TexturePipelineOptions flip{};
-  flip.normal_green = cc::NormalMapConvention::FlipGreen;
-  cc::TextureAssetData stored;
-  cc::TextureAssetData flipped;
-  require(cc::convert_texture(dxn, one, options, stored).ok() &&
-              cc::convert_texture(dxn, one, flip, flipped).ok() &&
-              flipped.format == r::TextureFormat::BC5Unorm && flipped.flags == r::kTwoChannelNormal,
-          "a two-channel map converts to BC5");
-  std::vector<std::uint8_t> as_stored(64, 0);
-  std::vector<std::uint8_t> as_flipped(64, 0);
-  rgbcx::unpack_bc5(stored.subresources[0].bytes.data(), as_stored.data(), 0, 1, 4);
-  rgbcx::unpack_bc5(flipped.subresources[0].bytes.data(), as_flipped.data(), 0, 1, 4);
-  require(as_stored[1] < 64U && as_flipped[1] > 191U && as_stored[0] == as_flipped[0],
-          "G flipped, R untouched");
-  cc::TextureAssetData colour_flipped;
-  require(cc::convert_texture(record, one, flip, colour_flipped).ok() &&
-              colour_flipped.subresources[0].bytes == colour_level0,
-          "a colour map ignores the flip");
 }
 
-constexpr std::array<bw::testing::Scenario<void>, 6> kScenarios{{
-    {"descriptor_fields", descriptor_fields},
-    {"plan_table", plan_table},
-    {"half_texels", half_texels},
+constexpr std::array<bw::testing::Scenario<void>, 3> kScenarios{{
     {"mip_chain", mip_chain},
     {"blocks_decode_back", blocks_decode_back},
     {"png_decoded_and_errors", png_decoded_and_errors},

@@ -1,0 +1,4 @@
+axis 0 5.01085401 clamp
+sample model.pw0.motion.compress.pw0_stand_l 0
+sample model.pw0.motion.compress.pw0_walk_l 1.40876162
+sample model.pw0.motion.compress.pw0_dash_l 5.01085401

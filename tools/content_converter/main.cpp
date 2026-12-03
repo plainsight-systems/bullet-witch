@@ -19,16 +19,17 @@
 // Responsibility: the content_converter executable: the command line
 // (conversion.hpp, parse_convert_arguments), the install search
 // (install.hpp, locate_install) over the environment this process reads,
-// the run and its report on standard output.
+// the run and its report on standard output. --dev-viewer-assets skips
+// the search: it reads no install.
 //
 // Exit codes (conversion.hpp): 0 when nothing failed; 1 when any asset
 // failed, after the report names every one; 2 on a usage error, an install
 // that does not locate or validate, a run error (InstallNotLocated,
 // OutputNotWritable, CatalogUnreadable) or a CrossOver bottle listing the
-// OS refuses. A run error after the jobs ran (the cache record's write)
-// prints the report first, then the error. ConvertResult carries no flag
-// for "the jobs ran"; run_conversion fills the report only after them, so
-// a report that is not the empty one is that mark.
+// OS refuses, or an export file missing (ExportsIncomplete). A run error after the jobs ran (the
+// cache record's write) prints the report first, then the error. ConvertResult carries no flag for
+// "the jobs ran"; run_conversion fills the report only after them, so a report that is not the
+// empty one is that mark.
 //
 // The environment the Steam search reads is gathered here, the one place
 // the tool touches process state: HOME, XDG_DATA_HOME, SNAP_USER_DATA and
@@ -43,16 +44,22 @@ namespace cc = bw::content_converter;
 namespace content = bw::content;
 
 std::string_view usage_error_name(cc::UsageError error) noexcept {
-  static constexpr std::array<std::string_view, 8> kNames{
+  static constexpr std::array<std::string_view, 9> kNames{
       "None",          "UnknownCommand", "UnknownOption", "MissingValue", "DuplicateOption",
-      "OutputMissing", "BadNumber",      "BadNormalGreen"};
+      "OutputMissing", "BadNumber",      "InputMissing",  "BadSet"};
   const auto index = static_cast<std::size_t>(error);
   return index < kNames.size() ? kNames[index] : std::string_view("Unknown");
 }
 
 std::string_view convert_error_name(cc::ConvertError error) noexcept {
-  static constexpr std::array<std::string_view, 4> kNames{"None", "InstallNotLocated",
-                                                          "OutputNotWritable", "CatalogUnreadable"};
+  static constexpr std::array<std::string_view, 8> kNames{"None",
+                                                          "InstallNotLocated",
+                                                          "OutputNotWritable",
+                                                          "CatalogUnreadable",
+                                                          "ExportsIncomplete",
+                                                          "ClipTableInvalid",
+                                                          "SetIncomplete",
+                                                          "ManifestRefused"};
   const auto index = static_cast<std::size_t>(error);
   return index < kNames.size() ? kNames[index] : std::string_view("Unknown");
 }
@@ -174,7 +181,27 @@ int run(std::span<char* const> argv) {
     std::cerr << "\nusage: " << cc::kConvertUsage << '\n';
     return 2;
   }
-  const SearchSetup setup = search_options(parse.options);
+  // --dev-viewer-assets locates and reads no install, so it runs before
+  // the search.
+  if (parse.command == cc::Command::DevViewerAssets) {
+    const cc::ConvertResult result = cc::run_dev_viewer_assets(parse.dev_viewer);
+    if (!result.ok()) {
+      if (jobs_ran(result.report)) {
+        std::cout << cc::render_report(result.report) << std::flush;
+      }
+      std::cerr << "content_converter: " << convert_error_name(result.error) << ": "
+                << result.detail << '\n';
+      return 2;
+    }
+    std::cout << cc::render_report(result.report);
+    return result.report.failed.empty() ? 0 : 1;
+  }
+  // import-characters always names its install; convert may search Steam.
+  cc::ConvertOptions search_input = parse.options;
+  if (parse.command != cc::Command::Convert) {
+    search_input.install = parse.import.install;
+  }
+  const SearchSetup setup = search_options(search_input);
   if (!setup.error.empty()) {
     std::cerr << "content_converter: CrossOver bottles unreadable: " << setup.error << '\n';
     return 2;
@@ -189,7 +216,12 @@ int run(std::span<char* const> argv) {
     return 2;
   }
   std::cout << "install: " << located.location.path.generic_string() << '\n';
-  const cc::ConvertResult result = cc::run_conversion(parse.options, located.location);
+  const cc::ConvertResult result =
+      parse.command == cc::Command::ImportCharacters
+          ? cc::run_character_import(parse.import, located.location)
+          : (parse.command == cc::Command::ImportSlice
+                 ? cc::run_slice_import(parse.import, located.location)
+                 : cc::run_conversion(parse.options, located.location));
   if (!result.ok()) {
     if (jobs_ran(result.report)) {
       std::cout << cc::render_report(result.report) << std::flush;

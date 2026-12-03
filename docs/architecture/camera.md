@@ -97,6 +97,14 @@ flowchart LR
     between two poses that both use focal length mixes the focal length.
 16. A rig naming a node, a curve or an action that does not exist fails
     by name when it is loaded.
+17. A pose's location is in the world's frame (world.md, invariant 17).
+    Yaw 0 and pitch 0 look along +x; a positive yaw turns the view to the
+    right, toward +y, and a positive pitch raises it toward +z. An offset
+    in the pose's own space is forward, right and up, the world's axes
+    turned with the pose. The drawn view's coordinates are the clip
+    contract's right-handed ones, so the step from the world into them is
+    a reflection; with the converter's change of the exported models it
+    keeps a front face's screen winding (content.md, invariant 12).
 
 ## An evaluation
 

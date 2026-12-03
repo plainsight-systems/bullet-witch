@@ -115,7 +115,8 @@ void place(const fs::path& layer, std::string_view id, std::span<const std::byte
 void write_record(const fs::path& converted,
                   std::uint32_t version = bw::content::kCookedFormatVersion) {
   write_text(converted / bw::content::kConvertedCacheRecordFile,
-             bw::content::encode_converted_cache_record({version, "/install/as/given", 6035}));
+             bw::content::encode_converted_cache_record(
+                 {version, "/install/as/given", 6035, "import-characters"}));
 }
 
 constexpr bw::content::LayerMask bit(Layer layer) { return bw::content::layer_bit(layer); }
@@ -156,7 +157,8 @@ void override_wins_and_missing_named(const Arguments& arguments) {
   require(tree_paths(tree.root()) == before_open, "opening the layers creates nothing");
   require(open.record.format_version == bw::content::kCookedFormatVersion &&
               open.record.install_path == "/install/as/given" &&
-              open.record.graphics_containers == 6035U,
+              open.record.graphics_containers == 6035U &&
+              open.record.transaction == "import-characters",
           "the converted cache record is returned");
   require(open.layers.present == std::array{true, true, true}, "every given layer is present");
   require(open.layers.paths[static_cast<std::size_t>(Layer::ConvertedOriginals)] == converted,

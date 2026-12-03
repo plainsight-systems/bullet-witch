@@ -1,20 +1,29 @@
 # Face: pw0_stay looping on the base, with its FACE rows played as the
 # shape clip pw0_1 (a blink) on the face2 layer. The camera, whose default
-# faces her front, dollies in and pans up to her face before anything
-# plays. Tick n below is the n-th frame drawn after the base starts: a
-# request written "before tick n" is applied after frame n - 1 and before
-# frame n's tick.
+# is behind her (she faces +x), dollies in, pans up to her head and turns
+# half a circle (565 pixels) to her front before anything plays. Tick n
+# below is the n-th frame drawn after the base starts: a request written
+# "before tick n" is applied after frame n - 1 and before frame n's tick.
 # Each start plays the clip once and holds its end; the layer is stopped
 # by the script at the tick the clip ends, over the row's fade (B frames
 # of the shape clip's rate, 29.97 a second). Dumps at ticks 30 (eyes
 # open), 33 (the first blink under way), 80 (the second blink near
 # closed), 92 (opening through its fade) and 150 (open). The row at clip
-# frame 141 finds nothing playing and is not written. Dumps are written
-# relative to the working directory.
-scroll -12
+# frame 141 finds nothing playing and is not written. Then, the base
+# frozen, the geometry is exported with no shape clip, with pw0_1 held at
+# its end on face2, and after face2 is stopped at once (script.hpp,
+# contract 6); then the base plays on 120 ticks and, frozen again in
+# another pose, the first two are exported once more: between each pair
+# only the shape moves the face's final skinned vertices, by its deltas
+# turned with the pose. Dumps and exports are written relative to the
+# working directory.
+scroll -14
 key S down
-tick 178
+tick 110
 key S up
+button left down 0 0
+move 565 0 left
+button left up 565 0
 play base model.pw0.motion.compress.pw0_stay loop
 tick 29
 dump face_30.png
@@ -37,3 +46,18 @@ tick 10
 dump face_92.png
 tick 57
 dump face_150.png
+rate base 0
+export face_neutral
+play face2 model.pw0.shape.nocompress.pw0_1 hold
+tick 3
+export face_active
+stop face2
+tick 1
+export face_return
+rate base 1
+tick 120
+rate base 0
+export face_neutral_b
+play face2 model.pw0.shape.nocompress.pw0_1 hold
+tick 3
+export face_active_b

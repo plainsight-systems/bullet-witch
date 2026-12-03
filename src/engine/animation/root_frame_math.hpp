@@ -9,11 +9,9 @@
 #include <span>
 
 // Responsibility: the one statement of controls.hpp's contract 4, the frame
-// a root's three points give under a set of skinning transforms. root_frame
-// (controls.cpp) calls it with the pose's transforms; bind_rig
-// (bound_rig.cpp) calls it with every transform the identity, which is the
-// root's frame at the bind pose (bound_rig.hpp, contract 9b). Private to
-// the module; no public header names it.
+// a root's three points give under a set of skinning transforms; root_frame
+// (controls.cpp) calls it with the pose's transforms. Private to the
+// module; no public header names it.
 namespace bw::animation::detail {
 
 // The points' carrier: up to kMaxRootInfluences bones and their weights.

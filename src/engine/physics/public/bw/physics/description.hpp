@@ -16,9 +16,10 @@
 //
 // Contract.
 //   1. A mesh is vertices, three floats each (x, y, z, metres, in the
-//      body's own axes), and triangles, three vertex indices each. A
-//      triangle's front is the side it is counter-clockwise from, in the
-//      engine's right-handed axes. A face's index is its triangle's
+//      body's own axes, the engine's frame), and triangles, three vertex
+//      indices each. A triangle's front is the side its (v1 - v0) x
+//      (v2 - v0) points to (vector3.hpp's cross). A face's index is its
+//      triangle's
 //      position in `indices`. `surfaces` is empty, or holds one surface
 //      type per triangle in the same order.
 //   2. `use` says which mesh a query reads (bw/physics/query.hpp,

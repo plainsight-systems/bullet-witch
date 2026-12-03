@@ -4,15 +4,21 @@
 # textures of its three materials through the mesh's track bindings. The
 # three clips are 600 frames at 60 a second (10 s); the dumps are a quarter
 # of the material clip apart, 150 ticks (2.5 s): ticks 1, 151, 301 and 451,
-# seen from the camera's default, which faces the model's front. Dumps are
-# written relative to the working directory.
+# seen from the camera's default, behind the model (it faces +x). The tick
+# after each dump is exported (script.hpp, contract 6), its pose and its
+# shape and material weights. Dumps and exports are written relative to
+# the working directory.
 play base model.m20.motion.nocompress.m20_rotation_l loop
 play shape model.m20.shape.nocompress.shape_m20_rotation_l
 play material model.m20.matanim.nocompress.matanim_m20_rotation_l
-dump m20_1.png
-tick 149
-dump m20_151.png
-tick 149
-dump m20_301.png
-tick 149
-dump m20_451.png
+dump tick-1.png
+export tick_2
+tick 148
+dump tick-151.png
+export tick_152
+tick 148
+dump tick-301.png
+export tick_302
+tick 148
+dump tick-451.png
+export tick_452

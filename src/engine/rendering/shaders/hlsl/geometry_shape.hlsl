@@ -8,9 +8,9 @@
 // GeometryShape): compute, entry main, no permutation, no static block, no
 // buffer block, per-dispatch block ShapeDispatch.
 //
-// The morph set's delta block is target-major, 16 bytes a vertex: the
-// position delta as four half-floats, then the normal delta as four
-// half-floats (morph_targets_asset.hpp). A lane adds, in target order,
+// The morph set's delta block is target-major, 24 bytes a vertex: the
+// position delta as three floats, then the normal delta as three floats
+// (morph_targets_asset.hpp). A lane adds, in target order,
 // weight times each target's stored position and normal delta; a target
 // whose weight is 0 adds nothing and is not read. The sum is written
 // whole, so a group whose targets all stopped is rewritten to zero. No
@@ -29,7 +29,7 @@
 
 // morph_targets_asset.hpp, kMorphDeltaBytes; deformation_shaders.hpp,
 // kShapeDeltaFloats (six floats, 24 bytes).
-#define BW_MORPH_DELTA_BYTES 16u
+#define BW_MORPH_DELTA_BYTES 24u
 #define BW_SHAPE_DELTA_BYTES 24u
 
 [numthreads(64, 1, 1)] void main(uint3 thread : SV_DispatchThreadID) {
@@ -45,11 +45,8 @@
       continue;
     }
     const uint address = (t * ShapeDispatch.vertex_count + vertex) * BW_MORPH_DELTA_BYTES;
-    const uint4 words = BW_BUFFER(ShapeDispatch.deltas).Load4(address);
-    const float3 stored_position =
-        float3(f16tof32(words.x), f16tof32(words.x >> 16), f16tof32(words.y));
-    const float3 stored_normal =
-        float3(f16tof32(words.z), f16tof32(words.z >> 16), f16tof32(words.w));
+    const float3 stored_position = asfloat(BW_BUFFER(ShapeDispatch.deltas).Load3(address));
+    const float3 stored_normal = asfloat(BW_BUFFER(ShapeDispatch.deltas).Load3(address + 12u));
     position += weight * stored_position;
     normal += weight * stored_normal;
   }

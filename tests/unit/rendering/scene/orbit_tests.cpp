@@ -127,8 +127,8 @@ void turn_and_dolly_clamp() {
 }
 
 // (orbit.hpp, pan, contract 4): a drag of (dx, dy) pixels adds -dx * wpp along
-// the right vector (cos(yaw), 0, -sin(yaw)) and dy * wpp along the up vector,
-// right cross the eye-to-target direction; at rest those are +x and +y. The
+// the right vector (sin(yaw), cos(yaw), 0) and dy * wpp along the up vector,
+// the eye-to-target direction cross right; at rest those are +y and +z. The
 // other fields are untouched.
 void pan_slides_offset() {
   const Vector3f centre{1.0F, 2.0F, 3.0F};
@@ -140,14 +140,15 @@ void pan_slides_offset() {
   // A turned camera's right and up vectors, from contract 4's formula.
   constexpr float kYaw = 1.57079632679F;
   constexpr float kPitch = 0.5F;
-  const Vector3f right{std::cos(kYaw), 0.0F, -std::sin(kYaw)};
-  const Vector3f up = right.cross(Vector3f{-std::cos(kPitch) * std::sin(kYaw), -std::sin(kPitch),
-                                           -std::cos(kPitch) * std::cos(kYaw)});
+  const Vector3f right{std::sin(kYaw), std::cos(kYaw), 0.0F};
+  const Vector3f up = Vector3f{std::cos(kPitch) * std::cos(kYaw),
+                               -std::cos(kPitch) * std::sin(kYaw), -std::sin(kPitch)}
+                          .cross(right);
   const Vector3f start{0.5F, -1.0F, 2.0F};
   const std::array rows{
-      // At rest a drag right moves the offset -x and a drag up moves it -y.
+      // At rest a drag right moves the offset -y and a drag up moves it -z.
       Row{Vector3f{bw::math::zero_init}, 0.0F, 0.0F, 30.0F, -20.0F, 0.25F,
-          Vector3f{-7.5F, -5.0F, 0.0F}},
+          Vector3f{0.0F, -7.5F, -5.0F}},
       Row{start, kYaw, kPitch, 12.0F, 7.0F, 0.1F,
           start + right * (-12.0F * 0.1F) + up * (7.0F * 0.1F)},
   };
@@ -200,10 +201,10 @@ void panned_planes_hold_sphere() {
     const OrbitCamera camera =
         bw::scene::turn(bw::scene::pan(*rest, -row.slide, 0.0F, 1.0F), row.turn, 0.0F, 1.0F);
     const bw::scene::PerspectiveView view = bw::scene::view_of(camera);
-    const Vector3f target = centre + Vector3f{row.slide, 0.0F, 0.0F};
+    const Vector3f target = centre + Vector3f{0.0F, row.slide, 0.0F};
     const Vector3f eye =
-        target + Vector3f{std::cos(camera.pitch) * std::sin(camera.yaw), std::sin(camera.pitch),
-                          std::cos(camera.pitch) * std::cos(camera.yaw)} *
+        target + Vector3f{-std::cos(camera.pitch) * std::cos(camera.yaw),
+                          std::cos(camera.pitch) * std::sin(camera.yaw), std::sin(camera.pitch)} *
                      d;
     require(near_vector(view.target, target, 1.0e-6F), i,
             "the target is the centre plus the offset");

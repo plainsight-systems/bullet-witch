@@ -48,6 +48,7 @@ if(APPLE AND BW_SHADER_TOOLCHAIN)
     decode_half2
     decode_ubyte4
     decode_ubyte4n
+    vertex_decode_type5
     decode_from_second_stream
     decode_with_base_vertex
     cube_offscreen_matches_reference)

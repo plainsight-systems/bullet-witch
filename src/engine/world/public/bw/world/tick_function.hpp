@@ -2,6 +2,7 @@
 #define BW_WORLD_TICK_FUNCTION_HPP
 
 #include "bw/world/clocks.hpp"
+#include "bw/world/object.hpp"
 
 #include <cstdint>
 
@@ -48,6 +49,21 @@ protected:
   TickFunction(const TickFunction&) = default;
   TickFunction& operator=(const TickFunction&) = default;
   ~TickFunction() = default;
+};
+
+// A movement part (docs/architecture/world.md, invariants 1 and 7): work
+// that moves one object. The world calls move with the tick's context and
+// the object's transform and writes the transform it returns, so the
+// world stays the only writer of a transform (world.hpp, contract 8).
+class MovementFunction {
+public:
+  [[nodiscard]] virtual Transform move(const TickContext& context, const Transform& current) = 0;
+
+protected:
+  MovementFunction() = default;
+  MovementFunction(const MovementFunction&) = default;
+  MovementFunction& operator=(const MovementFunction&) = default;
+  ~MovementFunction() = default;
 };
 
 struct TickFunctionId {

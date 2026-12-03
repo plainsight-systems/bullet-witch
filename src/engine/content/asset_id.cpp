@@ -82,12 +82,6 @@ AssetIdResult split_asset_id(const AssetId& parent, SplitKind kind, std::uint32_
     text += ".shapes.";
     text += std::to_string(index);
     break;
-  case SplitKind::Cloth:
-    text += ".cloth";
-    break;
-  case SplitKind::Bodies:
-    text += ".bodies";
-    break;
   }
   return validated(std::move(text));
 }
