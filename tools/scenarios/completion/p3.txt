@@ -1,0 +1,104 @@
+# P3 captures and their development trace: aim, both face pools and M20.
+# It needs a build with BW_CAPTURE_TRACE, where the `trace` command and
+# --trace exist (bw/character_viewer/script.hpp, contract 7); without it the
+# script does not parse. Run once from the capture root, whose P3/aim,
+# P3/face0, P3/face1 and P3/m20 directories exist, with three scenes:
+#   character_viewer --cache <cooked cache> --asset model.pw0.mesh
+#     --asset model.pw0.mesh --asset model.m20.mesh --size 640x360
+#     --fixed-step 0.016666666666666667 --script <this file>
+#     --trace P3/animation-trace.json
+# Scene 0 is the aim's, scene 1 the face's (key RightBracket moves to it)
+# and scene 2 M20's. A sample's tick counts from its scene's base play.
+#
+# Aim (scene 0): pw0_shoot_walk_fr_l looping, the aim `shoot` swept left,
+# right, up, then off; each dump 16 frames after its request (blend 0.25 s).
+play base model.pw0.motion.compress.pw0_shoot_walk_fr_l loop
+tick 30
+aim shoot 10 -3 1.3
+tick 15
+dump P3/aim/left.png
+aim shoot 10 3 1.3
+tick 15
+dump P3/aim/right.png
+aim shoot 10 0 6
+tick 15
+dump P3/aim/up.png
+aim shoot off
+tick 15
+dump P3/aim/release.png
+# The aim block: the base frozen, the pose with the aim at no weight, then
+# at full weight on a point ahead of her.
+rate base 0
+tick 2
+trace aim shoot before
+tick 1
+aim shoot 10 0 1.3
+tick 16
+trace aim shoot after
+tick 1
+#
+# Face (scene 1): the camera turned to her front and moved to her head,
+# then pw0_stay from its start; the samples fall in its frames 166 to 196,
+# between its own FAC records (frame 141, retired over 10 frames, and frame
+# 202), which the player plays on face2 (bw/animation/player.hpp, contract
+# 9); pool 0 (layer face1) plays pw0_5, pool 1
+# (layer face2) plays pw0_1, each held at its end and stopped at once.
+# Draw 20 of the cooked mesh is draw 21 of the export (its draw 19 is
+# hidden and not exported).
+key RightBracket
+scroll -14
+key S down
+tick 190
+key S up
+button left down 0 0
+move 565 0 left
+button left up 565 0
+play base model.pw0.motion.compress.pw0_stay loop
+tick 165
+trace sample 20 21 face 0 neutral
+dump P3/face0/neutral.png
+play face1 model.pw0.shape.nocompress.pw0_5 hold
+tick 5
+trace sample 20 21 face 0 active
+dump P3/face0/active.png
+stop face1
+tick 5
+trace sample 20 21 face 0 return
+dump P3/face0/return.png
+tick 5
+trace sample 20 21 face 1 neutral
+dump P3/face1/neutral.png
+play face2 model.pw0.shape.nocompress.pw0_1 hold
+tick 5
+trace sample 20 21 face 1 active
+dump P3/face1/active.png
+stop face2
+tick 5
+trace sample 20 21 face 1 return
+dump P3/face1/return.png
+#
+# M20 (scene 2): its three clips from their start; samples of its three
+# draws at ticks 1, 151, 301 and 451.
+key RightBracket
+play base model.m20.motion.nocompress.m20_rotation_l loop
+play shape model.m20.shape.nocompress.shape_m20_rotation_l
+play material model.m20.matanim.nocompress.matanim_m20_rotation_l
+trace sample 0 0
+trace sample 1 1
+trace sample 2 2
+dump P3/m20/tick-1.png
+tick 149
+trace sample 0 0
+trace sample 1 1
+trace sample 2 2
+dump P3/m20/tick-151.png
+tick 149
+trace sample 0 0
+trace sample 1 1
+trace sample 2 2
+dump P3/m20/tick-301.png
+tick 149
+trace sample 0 0
+trace sample 1 1
+trace sample 2 2
+dump P3/m20/tick-451.png

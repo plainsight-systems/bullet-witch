@@ -239,6 +239,28 @@ slightly lagged view so that a change between frames becomes a dither
 between two levels rather than a switch. A level's clusters are the ones
 tested and drawn.
 
+## A stage
+
+A stage package (content's Stage kind) enters the scene whole: every mesh
+it names is registered once in one set of tables, and each placed instance
+enters one scene instance per draw of its mesh at the instance's transform.
+The meshes share their textures; their materials are made into one material
+buffer and drawn by one draw over all of them, so a pipeline's list is
+recorded once whatever number of meshes use it.
+
+| Part | In the scene |
+|---|---|
+| Terrain piece, object part, blend and baked mesh | a placed instance of its mesh, never moved |
+| Sky | one background instance per draw of the sky mesh at the sky's authored rotation and height plus the camera's position, moved when the eye moves; issued by the CPU after the opaque draws and before the blended ones, at the far depth, unlit, seen from inside; never a placed instance and never in a depth draw; absent when the package names no sky |
+| Visibility volumes | a stage with no authored class distances has no volumes and culls nothing by class; a draw of a mesh with volumes is shown in a frame when its volume's sphere passes the main view's four side planes, the plane through the eye, and its class's forward-depth cutoff (the selected environment set's far distance for class 0, the stage's authored distances for classes 1 to 3, kept by class); a hidden draw leaves the instance set and enters it again when shown; a draw of a mesh without volumes is always shown |
+| Material clips | each clip the package plays loops from the stage's load; its tracks write the texture coordinate offsets of the draws its meshes bind, through each bound draw's own material instance |
+| Reflection captures | the stage's captures in priority order; each lit pixel reflects the cube or colour of the first capture whose volume holds its world position, or the stage's default; a material's own cube replaces it for that material |
+| Environment | the environment set of the capture that holds the camera gives the frame its light, sky, fog, far distance and exposure; a stage with no sets is drawn under the engine's fixture light and its own exposure pin, and a character drawn on a stage takes the stage's light |
+| Gimmick (preloaded) mesh | registered in the stage's tables and drawn by the stage's one draw, with no instance, so no pass draws it until the game places it |
+| Gimmick | its part meshes, collision pieces, skeleton and motion clips resident; before the game starts its slot no instance of it exists: not drawn, not collidable, not moved. Starting a slot starts every gimmick of that slot at the next update: its collision pieces join the physics scene where they rest, its clip plays from 0 (looping when the clip loops, holding its end otherwise), and each part is drawn where its joint carries it, a part with no joint at rest |
+| Start | one point per stage: the script's start position and facing; for a stage no script places the player in, the unscripted preview placement, the walkable collision triangle nearest the drawn geometry and its middle on which the character's movement finds a floor, the capsule stands clear and the floor under it is that triangle; none when no triangle holds. The player is dropped from it onto the first face below; the stage's collision never chooses it |
+| Inspection view | the stage's authored one; with none, looking at the start at the view's steepest downward pitch, as far back as fits the placed draws near the start in the view's field (each draw's box cut to the view's reach about the start), no farther than that reach: the stage's far distance held to its largest class cutoff; none when no draw is near the start |
+
 ## Content the scene reads
 
 | Data | Form | Read by |
@@ -259,6 +281,7 @@ tested and drawn.
 | Depth hierarchy build | `src/engine/rendering/scene` | culling, visibility terms |
 | Counted multi-draw | `src/engine/rendering/rhi` | the passes, through the render graph |
 | Clusters and detail levels in the cooked mesh | the content converter and the mesh payload reader | the scene on instance entry |
+| A stage package as one scene: its meshes, materials, instances and sky | `src/engine/rendering` | `game_host` |
 
 ## Boundaries
 

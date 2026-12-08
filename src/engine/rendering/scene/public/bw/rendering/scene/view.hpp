@@ -23,7 +23,8 @@
 //      element changes.
 //   3. frame_sphere(center, radius, aspect) is the view that holds a
 //      sphere whatever turns inside it: target the center, eye the center
-//      plus (0, 0, d), up +y, vertical_fov kFrameVerticalFov. d is
+//      plus (-d, 0, 0), behind a model that faces +x, up +z, vertical_fov
+//      kFrameVerticalFov. d is
 //      kFrameMargin * radius / sin(h), h the smaller of vertical_fov / 2
 //      and atan(tan(vertical_fov / 2) * aspect), so the sphere is inside
 //      all four side planes with the margin to spare. near_plane is
@@ -51,7 +52,8 @@ namespace bw::scene {
 struct PerspectiveView {
   math::Vector3f eye{math::zero_init};
   math::Vector3f target{math::zero_init};
-  math::Vector3f up{0.0F, 1.0F, 0.0F};
+  // The engine's up (bw/math/frame/basis.hpp).
+  math::Vector3f up{0.0F, 0.0F, 1.0F};
   // Radians, top edge to bottom edge.
   float vertical_fov{};
   float near_plane{};

@@ -104,6 +104,63 @@ void bw_world_box(float3 center, float3 extent, float4x4 m, float pad, out float
   out_extent = (hi - lo) * 0.5;
 }
 
+// culling.hpp, contract 2a, the bone case: the box of the eight corners
+// of (center ± extent) under the geometry feed's bone transform at index
+// `transform` (three rows of four floats, deformation_shaders.hpp,
+// contract 1), as centre and extent, in the instance's own space.
+void bw_bone_box(uint transform, float3 center, float3 extent, out float3 out_center,
+                 out float3 out_extent) {
+  const uint address = transform * 48u;
+  const float4 r0 = asfloat(BW_BUFFER(CullingDispatch.bones).Load4(address));
+  const float4 r1 = asfloat(BW_BUFFER(CullingDispatch.bones).Load4(address + 16u));
+  const float4 r2 = asfloat(BW_BUFFER(CullingDispatch.bones).Load4(address + 32u));
+  float3 lo = float3(0.0, 0.0, 0.0);
+  float3 hi = float3(0.0, 0.0, 0.0);
+  for (uint k = 0; k < 8u; ++k) {
+    const float4 corner = float4((k & 1u) != 0u ? center.x + extent.x : center.x - extent.x,
+                                 (k & 2u) != 0u ? center.y + extent.y : center.y - extent.y,
+                                 (k & 4u) != 0u ? center.z + extent.z : center.z - extent.z, 1.0);
+    const float3 p = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner));
+    lo = k == 0u ? p : min(lo, p);
+    hi = k == 0u ? p : max(hi, p);
+  }
+  out_center = (lo + hi) * 0.5;
+  out_extent = (hi - lo) * 0.5;
+}
+
+// culling.hpp, contract 2a: the geometry feed's box at index `box` (six
+// floats, minimum then maximum, deformation_shaders.hpp, contract 3) as
+// centre and extent in the instance's own space; false when the feed holds
+// it empty (minimum above maximum on an axis), which fails the frustum.
+bool bw_feed_box(uint box, out float3 center, out float3 extent) {
+  const uint address = box * 24u;
+  const float3 lo = asfloat(BW_BUFFER(CullingDispatch.deformed_boxes).Load3(address));
+  const float3 hi = asfloat(BW_BUFFER(CullingDispatch.deformed_boxes).Load3(address + 12u));
+  center = (lo + hi) * 0.5;
+  extent = (hi - lo) * 0.5;
+  return !any(lo > hi);
+}
+
+// culling.hpp, contract 2a, the instance's box: with a feed box index
+// (`box` not BW_NONE) the feed's box under `m` grown by `pad`, else the
+// record's world box (`world_center`, `world_extent`) as it is. False when
+// the feed's box is empty.
+bool bw_instance_box(uint box, float3 world_center, float3 world_extent, float4x4 m, float pad,
+                     out float3 center, out float3 extent) {
+  center = world_center;
+  extent = world_extent;
+  if (box == BW_NONE) {
+    return true;
+  }
+  float3 local_center;
+  float3 local_extent;
+  if (!bw_feed_box(box, local_center, local_extent)) {
+    return false;
+  }
+  bw_world_box(local_center, local_extent, m, pad, center, extent);
+  return true;
+}
+
 // culling.hpp, contract 3: whether the box (world centre and extent)
 // passes the hierarchy `hierarchy` under the view `world_to_clip` of
 // `viewport` pixels. A box with a corner at or behind the near plane
@@ -137,8 +194,8 @@ bool bw_hierarchy_visible(float3 center, float3 extent, float4x4 world_to_clip, 
   const float2 uv_hi = float2(hi.x * 0.5 + 0.5, 0.5 - lo.y * 0.5);
   const float2 last = viewport - float2(1.0, 1.0);
   const float2 first_pixel = clamp(ceil(uv_lo * viewport - 0.5), float2(0.0, 0.0), last);
-  const float2 last_pixel = max(clamp(floor(uv_hi * viewport - 0.5), float2(0.0, 0.0), last),
-                                first_pixel);
+  const float2 last_pixel =
+      max(clamp(floor(uv_hi * viewport - 0.5), float2(0.0, 0.0), last), first_pixel);
   const uint2 t0 = uint2(first_pixel) >> 1;
   const uint2 t1 = uint2(last_pixel) >> 1;
   uint level = 0;

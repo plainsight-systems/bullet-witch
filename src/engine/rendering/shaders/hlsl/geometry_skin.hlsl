@@ -1,0 +1,134 @@
+// The geometry feed's skinning kernel (bw/rendering/geometry/
+// deformation_shaders.hpp, contract 4; skinned_instances.hpp, contract 5):
+// one lane per vertex of one draw, writing the draw's vertices of its
+// group's copy of stream 0, in stream 0's own layout.
+//
+// Registry entry (src/engine/rendering/shaders/permutation.cpp,
+// GeometrySkin): compute, entry main, no permutation, no static block, no
+// buffer block, per-dispatch block SkinDispatch.
+//
+// A lane's vertex is first_vertex + its index, a vertex of the group. It
+// reads the vertex's position (float3), normal and tangent (short4n) from
+// the group's stream 0 and, for a weighted draw, its four bone slots
+// (ubyte4) and weights (ushort4n) from stream 1, at the offsets the
+// attribute table gives; the registration checked those types. With
+// kSkinHasDelta it adds the group's position delta, adds the normal delta
+// and normalizes, and makes the tangent orthogonal to the normal again.
+// Without kSkinNoBones it blends the four transforms the draw's bone map
+// names for the slots, each weight as stored over 65535 with no
+// renormalization, and applies the blend to the position and its
+// three-by-three to the normal and tangent, both normalized. Each
+// normal and tangent component is written as the nearest of 32767 times its
+// value; the fourth component of each is kept as stored.
+//
+// The thread group is 64 lanes (the implementation's, deformation_shaders.hpp,
+// contract 4).
+#include "bw/bindless.hlsli"
+#include "bw/generated/geometry_skin.hlsli"
+#include "bw/vertex_fetch.hlsli"
+
+// deformation_shaders.hpp: kSkinHasDelta, kSkinNoBones, kBoneTransformFloats
+// (twelve floats, 48 bytes) and kShapeDeltaFloats (six floats, 24 bytes).
+#define BW_SKIN_HAS_DELTA 1u
+#define BW_SKIN_NO_BONES 2u
+#define BW_BONE_TRANSFORM_BYTES 48u
+#define BW_SHAPE_DELTA_BYTES 24u
+
+// The rows of a bone transform (deformation_shaders.hpp, contract 1).
+struct BwBoneRows {
+  float4 r0;
+  float4 r1;
+  float4 r2;
+};
+
+BwBoneRows bw_bone_rows(uint transform) {
+  const uint address = transform * BW_BONE_TRANSFORM_BYTES;
+  BwBoneRows rows;
+  rows.r0 = asfloat(BW_BUFFER(SkinDispatch.bones).Load4(address));
+  rows.r1 = asfloat(BW_BUFFER(SkinDispatch.bones).Load4(address + 16u));
+  rows.r2 = asfloat(BW_BUFFER(SkinDispatch.bones).Load4(address + 32u));
+  return rows;
+}
+
+// Four signed 16-bit components, each the nearest of 32767 times xyz, and w
+// as the stored 16 bits.
+uint2 bw_pack_short4n(float3 v, uint stored_w) {
+  const int3 c = int3(round(clamp(v, -1.0, 1.0) * 32767.0));
+  return uint2((uint(c.x) & 0xFFFFu) | (uint(c.y) << 16), (uint(c.z) & 0xFFFFu) | (stored_w << 16));
+}
+
+float3 bw_unpack_short3n(uint2 words) {
+  const int3 raw = int3(int(words.x << 16), int(words.x), int(words.y << 16)) >> 16;
+  return max(-1.0, float3(raw) / 32767.0);
+}
+
+[numthreads(64, 1, 1)] void main(uint3 thread : SV_DispatchThreadID) {
+  if (thread.x >= SkinDispatch.vertex_count) {
+    return;
+  }
+  const uint vertex = SkinDispatch.first_vertex + thread.x;
+  const uint position_word = BW_ATTRIBUTE_WORD(SkinDispatch.streams, BW_ATTRIBUTE_POSITION);
+  const uint normal_word = BW_ATTRIBUTE_WORD(SkinDispatch.streams, BW_ATTRIBUTE_NORMAL);
+  const uint tangent_word = BW_ATTRIBUTE_WORD(SkinDispatch.streams, BW_ATTRIBUTE_TANGENT);
+  const bool has_tangent = tangent_word != BW_ATTRIBUTE_ABSENT;
+  const BwVertexStream stream0 = BW_VERTEX_STREAM(SkinDispatch.streams, 0);
+
+  float3 p = bw_load_float3(stream0, vertex, bw_attribute_offset(position_word));
+  const uint2 normal_raw =
+      BW_BUFFER(stream0.buffer)
+          .Load2(bw_vertex_address(stream0, vertex, bw_attribute_offset(normal_word)));
+  float3 n = bw_unpack_short3n(normal_raw);
+  uint2 tangent_raw = uint2(0u, 0u);
+  float3 t = float3(0.0, 0.0, 0.0);
+  if (has_tangent) {
+    tangent_raw = BW_BUFFER(stream0.buffer)
+                      .Load2(bw_vertex_address(stream0, vertex, bw_attribute_offset(tangent_word)));
+    t = bw_unpack_short3n(tangent_raw);
+  }
+
+  if ((SkinDispatch.flags & BW_SKIN_HAS_DELTA) != 0u) {
+    const uint address = SkinDispatch.delta_offset + vertex * BW_SHAPE_DELTA_BYTES;
+    p += asfloat(BW_BUFFER(SkinDispatch.delta).Load3(address));
+    n = normalize(n + asfloat(BW_BUFFER(SkinDispatch.delta).Load3(address + 12u)));
+    if (has_tangent) {
+      t = normalize(t - n * dot(t, n));
+    }
+  }
+
+  if ((SkinDispatch.flags & BW_SKIN_NO_BONES) == 0u) {
+    const uint slots_word = BW_ATTRIBUTE_WORD(SkinDispatch.streams, BW_ATTRIBUTE_BONE_SLOTS);
+    const uint weights_word = BW_ATTRIBUTE_WORD(SkinDispatch.streams, BW_ATTRIBUTE_BONE_WEIGHTS);
+    const uint4 slots =
+        bw_load_ubyte4(BW_VERTEX_STREAM(SkinDispatch.streams, bw_attribute_stream(slots_word)),
+                       vertex, bw_attribute_offset(slots_word));
+    const float4 weights =
+        bw_load_ushort4n(BW_VERTEX_STREAM(SkinDispatch.streams, bw_attribute_stream(weights_word)),
+                         vertex, bw_attribute_offset(weights_word));
+    float4 r0 = float4(0.0, 0.0, 0.0, 0.0);
+    float4 r1 = float4(0.0, 0.0, 0.0, 0.0);
+    float4 r2 = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint i = 0; i < 4u; ++i) {
+      const uint bone =
+          BW_BUFFER(SkinDispatch.bone_map).Load((SkinDispatch.map_first + slots[i]) * 4u);
+      const BwBoneRows rows = bw_bone_rows(SkinDispatch.bone_first + bone);
+      r0 += weights[i] * rows.r0;
+      r1 += weights[i] * rows.r1;
+      r2 += weights[i] * rows.r2;
+    }
+    const float4 h = float4(p, 1.0);
+    p = float3(dot(r0, h), dot(r1, h), dot(r2, h));
+    n = normalize(float3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)));
+    if (has_tangent) {
+      t = normalize(float3(dot(r0.xyz, t), dot(r1.xyz, t), dot(r2.xyz, t)));
+    }
+  }
+
+  RWByteAddressBuffer output = BW_STORAGE_BUFFER(SkinDispatch.output);
+  const uint base = SkinDispatch.output_offset + vertex * stream0.stride;
+  output.Store3(base + bw_attribute_offset(position_word), asuint(p));
+  output.Store2(base + bw_attribute_offset(normal_word), bw_pack_short4n(n, normal_raw.y >> 16));
+  if (has_tangent) {
+    output.Store2(base + bw_attribute_offset(tangent_word),
+                  bw_pack_short4n(t, tangent_raw.y >> 16));
+  }
+}

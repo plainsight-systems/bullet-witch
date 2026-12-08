@@ -46,6 +46,7 @@ implementations per target,
 [characters](characters.md) for who controls a character and how it moves,
 [camera](camera.md) for how the view is made,
 [physics](physics.md) for what things collide with and how bodies move,
+[development](development.md) for the switches and preview scene tools compose,
 and [content](content.md) for how assets reach the game. In one line:
 platform adapters under `src/platform`, engine systems under `src/engine`,
 Bullet Witch's own rules under `src/game`, and development tools apart from

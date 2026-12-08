@@ -1,0 +1,22 @@
+# Axes: game_host's scripted run of the world's frame (bw/math/frame/basis.hpp:
+# +x forward, +y right, +z up). She stands at the origin at the identity
+# rotation, facing +x; her standard view starts behind her, looking along +x
+# with +y to the frame's right and +z up, and each mark's line gives the
+# camera's place and yaw, so a frame is labeled by its line:
+#   yaw0      looking +x at her back; her right on the frame's right.
+#   yaw90     the stick held right 32 ticks (170 degrees a second): looking
+#             about +y at her left side, her front on the frame's left.
+#   yaw180    64 ticks: looking about -x at her front.
+#   yaw270    96 ticks: looking about -y at her right side.
+#   pitch_up  then the stick held up 12 ticks: the view raised toward +z.
+# Run with --fixed-step 0.016666666666666667 and --dump.
+0 mark yaw0
+1 set PadRightX 1
+32 mark yaw90
+64 mark yaw180
+96 mark yaw270
+97 set PadRightX 0
+97 set PadRightY 1
+108 mark pitch_up
+109 set PadRightY 0
+109 end

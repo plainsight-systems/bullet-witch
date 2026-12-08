@@ -167,6 +167,7 @@ flowchart TD
 |---|---|---|
 | Profile set | per profile: near and far radius per channel, weight, transmission tint, extinction, the second specular lobe's roughness ratio and mix | lighting pass, scattering pass |
 | Eye mesh | a frontal-projection UV set and the cornea bulge in the geometry | eye template |
+| Costume images | color linear half floats, decoded from sRGB once; packed occlusion and reflectance linear half floats; normals 8-bit unsigned with all four channels, Z rebuilt by the normal sampler (content.md, invariant 13) | the costume materials' templates |
 | Hair card mesh | masked cards with a fibre direction per vertex, as the tangent; the converter keeps the geometry as authored, so a card the content doubled in reverse winding draws both copies under the two-sided template | hair template |
 
 ## Components and ownership

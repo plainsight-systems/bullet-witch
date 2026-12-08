@@ -54,6 +54,8 @@ void attribute_table() {
       {C::Masked, C::Masked, C::Masked, C::Masked}, // opacity mask
       {Y, Y, Y, Y},                                 // world position offset
       {C::OpaqueAndMasked, C::OpaqueAndMasked, C::OpaqueAndMasked, C::OpaqueAndMasked}, // pdo
+      {N, Y, Y, Y}, // specular occlusion
+      {N, Y, Y, Y}, // environment
   }};
   for (std::uint32_t model = 0; model < m::kShadingModelCount; ++model) {
     std::uint32_t mask = 0;

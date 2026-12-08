@@ -179,12 +179,6 @@ void rejections_named() {
                 d.initial_access == rhi::Access::Unknown && d.debug_name.empty(),
             "cube description, its subresource count the payload's");
   }
-  {
-    Bytes normal = flat;
-    patch_header(normal, [](r::TexturePayloadHeader& h) { h.flags = r::kTwoChannelNormal; });
-    r::TextureAssetView view;
-    require(r::decode_texture_asset(normal, view).error == E::None, "a known flag decodes");
-  }
 
   using H = r::TexturePayloadHeader;
   struct Row {
@@ -224,6 +218,8 @@ void rejections_named() {
           E::RowPitchMismatch, 2},
       Row{"an unknown flag", &flat, [](Bytes& b) { patch_header(b, [](H& h) { h.flags = 2; }); },
           E::FlagsUnknown, 0},
+      Row{"the retired flag", &flat, [](Bytes& b) { patch_header(b, [](H& h) { h.flags = 1; }); },
+          E::TwoChannelNormalRetired, 0},
   };
   for (std::size_t i = 0; i < rows.size(); ++i) {
     Bytes bytes = *rows[i].base;

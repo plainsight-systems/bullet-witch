@@ -1,0 +1,42 @@
+# Secondary motion in the game: game_host's scripted capture of a costume's
+# skirt, hair and accessory bodies (bw/rendering/model_scene.hpp, contract
+# 1h) with the development trace, through the world's follow camera behind
+# her. The rig is made at rest at the first evaluated pose (tick 0, a
+# spawn); the clip given with --clip plays from there. A gust given with
+# --gust starts at its tick and lasts the asset's gust duration; a reset
+# given with --secondary-reset puts the rig at rest at that tick's pose, as
+# a teleport does. Each mark's trace line carries every body's world place,
+# its velocities and the place the drive gave it, and the bones' model
+# transforms. --secondary off makes no rig (the no-simulation baseline) and
+# nowind runs without the wind (the diagnostic). It needs a build with
+# BW_CAPTURE_TRACE. Run with the costume, clip and directory of the capture:
+#   game_host --cache <cooked secondary cache> --asset model.pwN.mesh
+#     --clip model.pw0.motion.compress.pw0_<stand|walk|dash>_l
+#     --fixed-step 0.016666666666666667 --script <this file> --dump DIR
+#     --trace DIR/trace.jsonl --gust 150,0,-1,0,30 --secondary-reset 200
+# The final-surface probes take two runs of the same costume, clip and
+# script: the baseline with --secondary off --surface BASE, then the
+# simulated run with --surface-baseline BASE, whose mark lines carry
+# "surface" (region displacement, new penetrations, crossings, leg
+# crossings and open seams against the animated pose).
+# The four views, her object at the origin facing +x, each with
+# --trace-view: back -3,0,1.1,0,0; front 3,0,1.1,180,0; her left
+# 0,-3,1.1,90,0; her right 0,3,1.1,270,0.
+# Stage collision with the rig present: the same run on a stage, adding
+#     --stage <stage package> --place X,Y,Z,D
+# on a cache imported with `import-slice --set all` (stage 01:
+# --stage stage.01.default --place -313.162,-236.097,37.15,5), so her rig's
+# bodies meet the stage's bodies as well as the rig's floor.
+# Without --place or --spawn her object is still; on a stage her clip's
+# root motion moves her. Turns, start and stop, a teleport and a costume
+# replacement are the character viewer's
+# (tools/scenarios/completion/secondary-viewer.txt).
+0 mark t000
+30 mark t030
+60 mark t060
+120 mark t120
+180 mark t180-gust
+200 mark t200-reset
+201 mark t201-after-reset
+240 mark t240
+241 end

@@ -1,0 +1,21 @@
+# Chain: pw0_dash_l looping on the base for 120 ticks (2 s) with her
+# secondary rig simulated (character_viewer script.hpp, contract 8), then a
+# gust along -y (her left) at the game's gust strength of 30 for the
+# asset's gust time, dumped 60 ticks (1 s) after it starts, then a teleport
+# 0.3 m to her right, turned a quarter to her right, which puts the rig at
+# rest at the pose of the next tick there, dumped at that tick. A gust or
+# a teleport on a model whose skeleton names no secondary rig ends the run
+# with exit 1. The frames after the gust's dump and after the teleport's
+# export the pose and palette the frame drew (chain_gust, chain_teleport).
+# A dump or export frame is a drawn frame and ticks like the others.
+# Dumps and exports are written relative to the working directory.
+play base model.pw0.motion.compress.pw0_dash_l loop
+tick 119
+dump chain_120.png
+gust 0 -1 0 30
+tick 59
+dump chain_gust.png
+export chain_gust
+teleport 0 0.3 0 90
+dump chain_teleport.png
+export chain_teleport

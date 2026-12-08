@@ -5,12 +5,15 @@
 // samples at a fixed step, read through the world's publication.
 #include "bw/camera/evaluator.hpp"
 #include "bw/camera/pose.hpp"
+#include "bw/camera/scene_sweep.hpp"
 #include "bw/characters/player_controller.hpp"
 #include "bw/game/characters/alicia/view.hpp"
 #include "bw/game/input/actions.hpp"
 #include "bw/input/key_state.hpp"
 #include "bw/input/player_input.hpp"
 #include "bw/math/vector/vector3.hpp"
+#include "bw/memory/allocator.hpp"
+#include "bw/physics/scene.hpp"
 #include "bw/platform/input/scripted_device.hpp"
 #include "bw/testing/harness.hpp"
 #include "bw/world/object.hpp"
@@ -22,8 +25,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -31,16 +36,19 @@ namespace alicia = bw::game::alicia;
 using bw::testing::require;
 
 // The composition game_host makes with --asset, without the renderer
-// (world.md, invariant 16).
+// (world.md, invariant 16). Her rigs' CollisionPush nodes ask an empty
+// physics scene, as the host's is without --collision, so they meet nothing.
 class Composition {
 public:
   Composition()
-      : world_(bw::world::World::create({})), input_(bw::input::PlayerInput::create({})),
+      : physics_backend_(started_backend()),
+        physics_scene_(bw::physics::Scene::create(*physics_backend_, {})), sweep_(*physics_scene_),
+        world_(bw::world::World::create({})), input_(bw::input::PlayerInput::create({})),
         evaluator_(bw::camera::Evaluator::create({})),
         controller_(std::make_unique<bw::characters::PlayerController>(*world_, *input_, keys_)) {
     // Her object at her place, kBodyBelowPlace above her feet on the origin.
     bw::world::Transform place{};
-    place.location = bw::math::Vector3f{0.0F, alicia::kBodyBelowPlace, 0.0F};
+    place.location = bw::math::Vector3f{0.0F, 0.0F, alicia::kBodyBelowPlace};
     const bw::world::ObjectResult object = world_->create_object(place);
     require(object.ok(), "the object is made");
     require(bw::game::load_game_input(*input_).ok(), "the game's input loads");
@@ -50,6 +58,7 @@ public:
                 .ok(),
             "the controller registers");
     controller_->possess(object.id);
+    evaluator_->set_sweep_query(&sweep_);
     require(view_.setup(*input_, *controller_, *evaluator_).ok(), "the view sets up");
     require(world_->set_camera(*evaluator_, object.id) == bw::world::WorldError::None,
             "the camera is set");
@@ -80,6 +89,16 @@ public:
   [[nodiscard]] const bw::camera::Evaluator& evaluator() const noexcept { return *evaluator_; }
 
 private:
+  static std::unique_ptr<bw::physics::Backend> started_backend() {
+    bw::physics::BackendResult started =
+        bw::physics::Backend::start(bw::memory::general_allocator());
+    require(started.ok(), "the physics backend starts");
+    return std::move(started.backend);
+  }
+
+  std::unique_ptr<bw::physics::Backend> physics_backend_;
+  std::unique_ptr<bw::physics::Scene> physics_scene_;
+  bw::camera::SceneSweep sweep_;
   std::unique_ptr<bw::world::World> world_;
   bw::input::KeyState keys_{};
   std::unique_ptr<bw::input::PlayerInput> input_;
@@ -126,7 +145,7 @@ void player_view_headless() {
             return;
           }
           const bw::math::Vector3f expected =
-              bw::math::Vector3f{0.0F, alicia::kBodyBelowPlace + alicia::kPivotHeight, 0.0F} +
+              bw::math::Vector3f{0.0F, 0.0F, alicia::kBodyBelowPlace + alicia::kPivotHeight} +
               bw::camera::right(0.0F) * alicia::kShoulder +
               bw::camera::forward(0.0F, 0.0F) * -alicia::kBehind;
           near(published.camera.location.x, expected.x, 1.0e-5F, "x");

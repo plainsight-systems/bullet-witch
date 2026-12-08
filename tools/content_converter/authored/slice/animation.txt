@@ -1,0 +1,30 @@
+# The closed manifest of `content_converter import-slice --set animation`
+# (bw/content_converter/slice_manifest.hpp): the six costumes and M20 with
+# their rigs, PW0's and M20's clip tables, and every face, shape and
+# material clip; the clip locator names each clip's file.
+set animation
+model pw0 out/PW0/export SK_PW0.glb materials.json rig.json SK_PW0_sockets.glb out/clips/PW0/export/clips.json
+model pw1 out/PW1/export SK_PW1.glb materials.json rig.json SK_PW1_sockets.glb out/clips/PW0/export/clips.json
+model pw2 out/PW2/export SK_PW2.glb materials.json rig.json SK_PW2_sockets.glb out/clips/PW0/export/clips.json
+model pw3 out/PW3/export SK_PW3.glb materials.json rig.json SK_PW3_sockets.glb out/clips/PW0/export/clips.json
+model pw4 out/PW4/export SK_PW4.glb materials.json rig.json SK_PW4_sockets.glb out/clips/PW0/export/clips.json
+model pw5 out/PW5/export SK_PW5.glb materials.json rig.json SK_PW5_sockets.glb out/clips/PW0/export/clips.json
+model m20 out/m20/export SK_m20.glb materials.json rig.json - out/clips/m20/export/clips.json
+clips model.pw0.motion.compress out/clips/PW0/export/clips.json mask
+clips model.m20.motion.nocompress out/clips/m20/export/clips.json
+curves model.pw0.shape.nocompress.pw0_1 pw0
+curves model.pw0.shape.nocompress.pw0_2 pw0
+curves model.pw0.shape.nocompress.pw0_4 pw0
+curves model.pw0.shape.nocompress.pw0_5 pw0
+curves model.pw0.shape.nocompress.pw0_6 pw0
+curves model.pw0.shape.nocompress.pw0_7 pw0
+curves model.pw1.shape.nocompress.pw0_1 pw1
+curves model.pw1.shape.nocompress.pw0_2 pw1
+curves model.pw1.shape.nocompress.pw0_4 pw1
+curves model.pw1.shape.nocompress.pw0_5 pw1
+curves model.pw1.shape.nocompress.pw0_6 pw1
+curves model.pw1.shape.nocompress.pw0_7 pw1
+curves model.m20.shape.nocompress.shape_m20_make m20
+curves model.m20.shape.nocompress.shape_m20_rotation_l m20
+curves model.m20.matanim.nocompress.matanim_m20_rotation_l m20
+locator out/completion/P3/bindings.json

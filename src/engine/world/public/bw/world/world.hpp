@@ -25,7 +25,13 @@
 //   1. Objects. create_object(transform) makes an object with that
 //      transform; ObjectsFull when the description's capacity is used;
 //      TickInProgress, and nothing made, when called from inside tick().
-//      transform(id) reads it. Nothing outside the world writes a
+//      transform(id) reads it. A movement part moves its object through
+//      contract 8; teleport(id, transform), between frames, puts the object
+//      at `transform` at once, with nothing swept, and the next publication
+//      (6), a paused frame's included, holds it; UnknownObject for an
+//      object the world did not make, TickInProgress, and nothing moved,
+//      from inside tick(). Precondition: the rotation is a unit quaternion
+//      and the location finite. Nothing else outside the world writes a
 //      transform.
 //   2. Tick functions. register_tick_function(name, stage, function)
 //      registers `function` (observed, tick_function.hpp contract 3) to
@@ -71,6 +77,48 @@
 //      objects as created and no valid camera.
 //   7. Failures are WorldError by name; no call falls back. A world is
 //      created into a unique_ptr and is neither copied nor moved.
+//   8. Movement. register_movement(name, stage, object, movement)
+//      registers `movement` (observed, tick_function.hpp's
+//      MovementFunction) for `object` as a tick function of `stage`: when
+//      it runs, in its place in the order of contract 4, the world calls
+//      movement.move(context, the object's transform) and makes the
+//      returned transform the object's. Its id is a TickFunctionId, for
+//      add_prerequisite and set_enabled. UnknownObject for an object the
+//      world did not make; FunctionsFull at capacity; TickInProgress, and
+//      nothing registered, from inside tick(). Precondition: the returned
+//      rotation is a unit quaternion and the location finite.
+//   9. Playback. frame(real_delta, controls) is one presented frame under
+//      the world's pause, time dilation and one-step controls; tick(step)
+//      is frame(step, {}) with every control at its default (running,
+//      dilation 1, no step), so a caller of tick sees no change. With r
+//      the real delta and d the dilation, in each case the clocks advance
+//      (clocks.hpp, contract 3) and then:
+//        Running (not paused, no step): one tick of r * d as contract 3,
+//          every enabled tick function called with clocks.step r * d; its
+//          clock advance is the one above, not made twice.
+//        Paused, no step: no tick function runs and nothing is queued;
+//          the camera is updated as contract 5 states but evaluated with
+//          r (camera and inspection stay live while the simulation
+//          stands); the publication is made again (contract 6) with the
+//          objects' transforms unchanged. clocks.step is 0. No tick
+//          function is called with a step of 0.
+//        Paused with a step of quantum q: one tick of q as contract 3
+//          (the clock advance again the one above), the world stays paused
+//          afterwards. The quantum is the step's
+//          own, independent of d.
+//      The report says whether a simulation tick ran and the step it ran
+//      with (`simulation_step`, 0 when none ran), and carries that tick's
+//      TickReport (empty cycles and the camera's error when none ran).
+//      Failures, each changing nothing: ControlsInvalid when real_delta is
+//      not finite or is negative, d is not finite or not in (0, 1], or the
+//      step is not finite or is negative; StepRequiresPause for a step
+//      above 0 while not paused (a step never pauses the world nor runs a
+//      second tick); TickInProgress from inside tick() or frame(). The
+//      controls are the caller's each frame: the world keeps no pause or
+//      dilation state of its own between frames.
+//
+// The one-step control is taken as a tick of its own quantum, and audio does not advance
+// during it (clocks.hpp, contract 3).
 //
 // Core guidelines read: I.11 and R.1 (created into a unique_ptr), R.3 and
 // F.7 (tick functions and the evaluator are observed), E.27 (named
@@ -93,7 +141,13 @@ enum class WorldError : std::uint8_t {
   UnknownFunction,
   UnknownObject,
   TickInProgress,
+  // Contract 9.
+  ControlsInvalid,
+  StepRequiresPause,
 };
+
+// The error's name, as its enumerator is spelled.
+[[nodiscard]] std::string_view world_error_name(WorldError error) noexcept;
 
 struct ObjectResult {
   ObjectId id{};
@@ -121,6 +175,25 @@ struct TickReport {
   camera::CameraError camera_error{camera::CameraError::None};
 };
 
+// Contract 9: one frame's playback controls, the caller's each frame.
+struct PlaybackControls {
+  bool paused{};
+  // Multiplies the real delta while running; finite, above 0, at most 1.
+  double dilation{1.0};
+  // Seconds of the one simulation tick a paused frame runs; 0 for none.
+  double step{};
+};
+
+// Contract 9.
+struct FrameReport {
+  TickReport tick{};
+  // Whether a simulation tick ran, and its step (0 when none ran).
+  bool simulated{};
+  double simulation_step{};
+  WorldError error{WorldError::None};
+  [[nodiscard]] bool ok() const noexcept { return error == WorldError::None; }
+};
+
 struct PublishedObject {
   ObjectId id{};
   Transform transform{};
@@ -143,9 +216,14 @@ public:
   [[nodiscard]] ObjectResult create_object(const Transform& transform);
   // Precondition: `id` is an object of this world.
   [[nodiscard]] const Transform& transform(ObjectId id) const noexcept;
+  // Contract 1.
+  [[nodiscard]] WorldError teleport(ObjectId id, const Transform& transform);
 
   [[nodiscard]] TickFunctionResult register_tick_function(std::string_view name, Stage stage,
                                                           TickFunction& function);
+  // Contract 8.
+  [[nodiscard]] TickFunctionResult register_movement(std::string_view name, Stage stage,
+                                                     ObjectId object, MovementFunction& movement);
   // `earlier_function` is the prerequisite of `later_function`.
   [[nodiscard]] WorldError add_prerequisite(TickFunctionId later_function,
                                             TickFunctionId earlier_function);
@@ -155,6 +233,8 @@ public:
 
   // Contract 3. The report views storage the next tick reuses.
   TickReport tick(double step);
+  // Contract 9. The report views storage the next frame or tick reuses.
+  FrameReport frame(double real_delta, const PlaybackControls& controls);
 
   [[nodiscard]] const Clocks& clocks() const noexcept;
   [[nodiscard]] Publication publication() const noexcept;

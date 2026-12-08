@@ -5,6 +5,7 @@
 #include "bw/rendering/materials/material.hpp"
 #include "bw/rendering/materials/material_buffer.hpp"
 #include "bw/rendering/materials/shading.hpp"
+#include "bw/rendering/materials/track_binding.hpp"
 #include "bw/rendering/model_resources.hpp"
 #include "bw/rendering/rhi/command_list.hpp"
 #include "bw/rendering/rhi/device.hpp"
@@ -45,7 +46,8 @@
 //      a. every draw of the mesh names a material (DrawWithoutMaterial,
 //         index the draw);
 //      b. for each material of the model, in index order: each texture
-//         the model holds for it is 2D (TextureNotTexture2D, index the
+//         the model holds for it is 2D, and its environment texture a cube
+//         (materials::kEnvironmentTexture; TextureNotTexture2D, index the
 //         material, name the parameter); create_material from its asset,
 //         those textures and the one sampler (MaterialFailed, index the
 //         material, material_error and name from create_material); an
@@ -61,7 +63,10 @@
 //         the two forward lit artifacts of that
 //         permutation are read from `shader_directory` (ArtifactFailed,
 //         detail artifact_file_failure_text) and one pipeline is made and
-//         precompiled before it is created: no cull; one color target of
+//         precompiled before it is created: back faces culled
+//         (rhi::CullMode::Clockwise, the mesh asset's front faces being
+//         counter-clockwise), the depth pass's state, so the Equal test
+//         meets the triangles that pass drew; one color target of
 //         `color_format`, which is the format of the texture the forward
 //         pass draws into, scene colour's for a model on the post chain
 //         (bw/rendering/postprocess/exposure.hpp, kSceneColorFormat);
@@ -77,8 +82,24 @@
 //                           added (SourceAlpha, One)
 //         with the same factors for the alpha channel as for color
 //         (StateFailed, PipelineFailed).
+//         A material is one-sided: no material of the game's models
+//         states two sides, and each surface that shows two is drawn as
+//         two opposite-wound layers, each with its own normals and, where
+//         the sides differ, its own texture region (a garment's outside
+//         and its lining). With no cull either layer of such a pair can
+//         win a pixel; on a garment the inner layer's normals point
+//         inward, and on hair the back sheet often keeps the front's.
 //      The one sampler is made before the materials of b, since each
 //      material takes its index; its failure is StateFailed with index 0.
+//      e. track bindings (materials/track_binding.hpp;
+//         docs/architecture/materials.md, invariant 10): for each of
+//         `copies` placed copies of the model and each draw the mesh's
+//         bindings name, a material instance of that copy's own, made
+//         from the draw's material and added to `material_buffer`
+//         (MaterialBufferFailed), and each binding of that draw bound to
+//         it (TrackBindingFailed, index the binding, name the parameter,
+//         when the template declares no such scalar). A draw no binding
+//         names shares its material's one instance among every copy.
 //      pipelines holds one entry per distinct pair, in first-use order by
 //      draw; draw_pipelines has one entry per model.mesh.draws, the index
 //      of the draw's pipeline. No vertex layout enters a pipeline.
@@ -118,6 +139,35 @@
 //      failure `blocks` is unchanged. bind_scene_blocks records
 //      set_static_block(scene::kViewSlot) and
 //      set_static_block(scene::kFixtureLightSlot) with those buffers.
+//   4a. draw_slot(draw, copy, d) is the range in the material buffer of
+//      draw d of that copy: its own instance's when a binding names the
+//      draw, its material's otherwise.
+//      apply_model_tracks(draw, track_names, track_values,
+//      material_buffer), once a frame before the frame's material upload
+//      is declared, applies the bindings of every copy to the published
+//      tracks (track_binding.hpp, contract 2) and queues each changed
+//      instance's block (material_buffer.hpp, contract 5a). A model with
+//      no binding does nothing.
+//   2f. create_models_draw(device, models, ...) is create_model_draw over
+//      several models drawn as one scene (a stage's meshes): a, b and c for
+//      each model in order, every material an instance of its own in
+//      `material_buffer` (instances and slots hold model 0's materials,
+//      then model 1's, ...); one pipeline per distinct (permutation, blend
+//      mode) over all of them, so each table index is recorded once; and
+//      draw_pipelines and draw_materials over every model's draws in order,
+//      model k's first at model_first_draw[k]; then e for every model with
+//      one copy, the bound draws and draw_slot's d counted over every
+//      model's draws (model k's draw d is model_first_draw[k] + d), models
+//      in order. The models listed in `background` draw background
+//      instances (scene/instance.hpp, kInstanceBackground): their draws
+//      take pipelines of their own, keyed by (permutation, blend mode,
+//      background), with no table index, no face culled (a background is
+//      seen from inside) and depth tested LessEqual and not written,
+//      whatever the blend mode, since no depth draw meets them;
+//      record_model_draw issues a background record with such a pipeline.
+//      A failure
+//      names the model's mesh id in its detail and its index is the draw
+//      or material counted over all the models.
 //   5. On a failure of create_model_draw `out` is left empty. The detail
 //      text is for a person; its wording is not part of the contract.
 //
@@ -137,6 +187,8 @@ struct ModelPipeline {
   // blended mode, whose draws the CPU issues.
   std::uint32_t table_index{};
   rhi::Ref<rhi::GraphicsPipeline> pipeline{};
+  // Contract 2f: a background model's pipeline.
+  bool background{};
 };
 
 struct ModelDraw {
@@ -148,8 +200,13 @@ struct ModelDraw {
   std::vector<ModelPipeline> pipelines{};
   // One per model.mesh.draws: the index into pipelines.
   std::vector<std::uint32_t> draw_pipelines{};
+  // One per model.mesh.draws: the draw's material, the index into
+  // instances and slots.
+  std::vector<std::uint32_t> draw_materials{};
   rhi::Ref<rhi::Sampler> sampler{};
   rhi::Ref<rhi::RasterizerState> rasterizer{};
+  // Contract 2f: no face culled, for a background's pipelines.
+  rhi::Ref<rhi::RasterizerState> rasterizer_inside{};
   // Depth tested Equal, and tested LessEqual; neither written.
   rhi::Ref<rhi::DepthStencilState> depth_equal{};
   rhi::Ref<rhi::DepthStencilState> depth_read{};
@@ -159,6 +216,19 @@ struct ModelDraw {
   rhi::Ref<rhi::BlendState> blend_add{};
   // The buffer the slots are ranges of; observed, not owned.
   const materials::MaterialBuffer* material_buffer{};
+  // Contract 2e. The bound draws, ascending; for copy c and bound draw k
+  // the copy's own instance and its range at c * bound_draws.size() + k;
+  // and every copy's bindings, whose instance indices are into
+  // bound_instances.
+  std::vector<std::uint32_t> bound_draws{};
+  std::vector<materials::MaterialInstance> bound_instances{};
+  std::vector<materials::MaterialSlot> bound_slots{};
+  materials::TrackBindings bindings{};
+  // The indices apply_model_tracks' last call changed; storage kept.
+  std::vector<std::uint32_t> changed_instances{};
+  // Contract 2f: for each model, the index of its first draw in
+  // draw_pipelines and draw_materials; empty for create_model_draw.
+  std::vector<std::uint32_t> model_first_draw{};
 };
 
 enum class ModelDrawError : std::uint8_t {
@@ -169,6 +239,7 @@ enum class ModelDrawError : std::uint8_t {
   MaterialBufferFailed,
   VertexAttributeMissing,
   PipelineTableFull,
+  TrackBindingFailed,
   ArtifactFailed,
   StateFailed,
   PipelineFailed,
@@ -192,7 +263,25 @@ struct ModelDrawFailure {
                                                  const std::filesystem::path& shader_directory,
                                                  materials::MaterialBuffer& material_buffer,
                                                  scene::PipelineTable& table,
-                                                 rhi::Format color_format, ModelDraw& out);
+                                                 rhi::Format color_format, std::uint32_t copies,
+                                                 ModelDraw& out);
+
+[[nodiscard]] ModelDrawFailure create_models_draw(rhi::Device& device,
+                                                  std::span<const ModelResources* const> models,
+                                                  const std::filesystem::path& shader_directory,
+                                                  materials::MaterialBuffer& material_buffer,
+                                                  scene::PipelineTable& table,
+                                                  rhi::Format color_format, ModelDraw& out,
+                                                  std::span<const std::uint32_t> background = {});
+
+// Preconditions: copy is below the copies `draw` was created with and d is
+// below the model's draw count.
+[[nodiscard]] materials::MaterialSlot draw_slot(const ModelDraw& draw, std::uint32_t copy,
+                                                std::uint32_t d) noexcept;
+
+[[nodiscard]] materials::MaterialBufferFailure
+apply_model_tracks(ModelDraw& draw, std::span<const std::string_view> track_names,
+                   std::span<const float> track_values, materials::MaterialBuffer& material_buffer);
 
 // What record_model_draw draws from: the frame's lists, resolved to the
 // frame's buffers, and the scene's buffers. Observers. The record buffer's
@@ -211,6 +300,9 @@ struct ModelDrawFrame {
   const scene::InstanceSet* instances{};
   const scene::SceneGeometry* geometry{};
   shaders::BufferIndex cpu_records_index{};
+  // The geometry feed's bone buffer for RecordDraw::bones, or 0 when the
+  // scene holds no skinned instance.
+  shaders::BufferIndex bones_index{};
 };
 
 void record_model_draw(rhi::CommandList& list, const ModelDraw& draw, const ModelDrawFrame& frame);

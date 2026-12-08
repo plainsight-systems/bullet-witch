@@ -1,0 +1,27 @@
+# Her secondary rig's dense replay runs in game_host (development trace,
+# --replay; surface_probe/replay_trace.hpp): marks every 30 ticks to 360,
+# so a gust at tick 150 lasts its two seconds and the rig settles after
+# it. Run per costume with the dash clip and the back view, adding one of
+# nothing (the idle wind), --gust 150,0,-1,0,30, --gust 150,0,-1,0,60 or
+# --secondary nowind:
+#   game_host --cache <cooked secondary cache> --asset model.pwN.mesh
+#     --clip model.pw0.motion.compress.pw0_dash_l
+#     --fixed-step 0.016666666666666667 --script <this file> --dump DIR
+#     --trace DIR/trace.jsonl --trace-view -3,0,1.1,0,0 --replay DIR/replay.jsonl
+# The paired run without the simulation that each step's skin is checked
+# against takes --secondary off, --surface and a mark at every tick (the
+# same marks every tick from 0 to 361).
+0 mark t000
+30 mark t030
+60 mark t060
+90 mark t090
+120 mark t120
+150 mark t150
+180 mark t180
+210 mark t210
+240 mark t240
+270 mark t270
+300 mark t300
+330 mark t330
+360 mark t360
+361 end

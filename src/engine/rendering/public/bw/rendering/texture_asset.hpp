@@ -34,8 +34,11 @@
 //      to 1x1 (the converter generates it; no partial chains).
 //   4. Each subresource's size is slice_bytes(format, mip_extent(...)) and
 //      its row_pitch is row_bytes(format, mip width): rows are tight.
-//   5. flags holds only known bits. kTwoChannelNormal marks a BC5 normal
-//      map whose Z the shader reconstructs.
+//   5. flags holds only known bits, and not kTwoChannelNormal, the retired
+//      mark of a BC5 normal map holding X and Y only: no converter path
+//      writes it (imported normal maps are R8G8B8A8Unorm with all four
+//      exported channels), so a cache written before is refused by name
+//      (TwoChannelNormalRetired).
 //   TextureFormat values are fixed numbers in the file, independent of the
 //   RHI enumeration's order; to_rhi_format maps each. sRGB is a property
 //   of the format, as in the RHI.
@@ -173,6 +176,8 @@ enum class TextureAssetError : std::uint8_t {
   SubresourceSizeMismatch,
   RowPitchMismatch,
   FlagsUnknown,
+  // flags carries kTwoChannelNormal (contract 5).
+  TwoChannelNormalRetired,
 };
 
 struct TextureAssetFailure {

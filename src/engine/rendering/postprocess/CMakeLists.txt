@@ -6,6 +6,11 @@
 bw_header_interface(bw_postprocess_headers "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(bw_postprocess_headers INTERFACE bw_shaders_headers bw_rhi_headers
   bw_graph_headers)
+# The development trace (BW_CAPTURE_TRACE, declared at the top level): the
+# exposure's capture functions (exposure.hpp, contract 11) exist only with
+# it, so every includer of these headers sees one value.
+target_compile_definitions(bw_postprocess_headers INTERFACE
+  BW_CAPTURE_TRACE=$<BOOL:${BW_CAPTURE_TRACE}>)
 
 # The module library. It holds the pure functions the headers declare: the
 # exposure relations, the meter and the adaptation (exposure.cpp), the

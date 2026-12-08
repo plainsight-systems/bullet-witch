@@ -61,7 +61,8 @@ flowchart LR
    and the count is reported.
 9. Ambient occlusion attenuates indirect light and never direct light.
 10. Indirect diffuse light on a rasterized target is baked data, read and
-    never computed. A mesh that carries baked light is lit by it. A mover is lit by
+    never computed. A draw whose mesh carries baked light and whose material
+    reads it is lit by it; a material that does not read it gets none. A mover is lit by
     the probe grids at each pixel's own world position and normal, never by
     one value for the whole draw.
 11. Baked data is content addressed by id. The lighting system cannot tell
@@ -86,8 +87,14 @@ flowchart LR
     scene reads the sky textures as its miss. The sky and fog pass writes
     far depth and the camera's rotation as the motion vector for every sky
     pixel, so the temporal stage and motion blur treat the sky as a surface.
-15. Fog is one volume aligned to the view. Opaque pixels, blended surfaces
-    and particles all read that volume, and nothing else fogs a pixel.
+15. Fog is the published exponential height fog: an inscattering colour,
+    a density at a height and its falloff with height, the distance it
+    starts at, a distance beyond which nothing is fogged, and its largest
+    opacity. Every lit pixel, opaque or blended, takes its transmittance
+    and inscattering along the ray from the eye; the volume aligned to the
+    view carries the light the sun, the probes and the local lights
+    scatter into the same density. Nothing else fogs a pixel, and a sky
+    pixel takes none of it.
 16. In the fog volume the sun's light and the probes' light are filtered
     over time; the kept history is pre-exposed, reused by the ratio of the
     two frames' exposure factors, and dropped on a camera cut. Light from
@@ -186,14 +193,14 @@ flowchart TD
     TF --> AD
     DN --> AD
     AD --> IN["Integrate from the camera outward: light scattered toward the camera and how much passes through"]
-    IN --> OP["Opaque pixels and the sky, in the sky and fog pass"]
+    IN --> OP["Opaque pixels, in the sky and fog pass; a sky pixel takes no fog"]
     IN --> BL["Blended draws, in the forward pass"]
     IN --> PA["Particles, which take their light from the volume"]
 ```
 
 | Part | Rule |
 |---|---|
-| Sky | sky textures drawn as an unlit dome wherever no opaque surface covers the pixel |
+| Sky | sky textures drawn as an unlit dome wherever no opaque surface covers the pixel; a stage's sky is its sky mesh around the camera, at the far depth, its texture as an emissive, its texture coordinates moved by the stage's material clips |
 | Fog density | from the published fog values. There is no second fog. |
 | Volume | cells follow the view, thinner near the camera, sampled with a per-frame jitter |
 | History | the filtered part alone is kept for the next frame, pre-exposed, reused by the exposure ratio. A cell with no history takes more samples. |
@@ -203,9 +210,11 @@ flowchart TD
 
 | Data | Form | Read by |
 |---|---|---|
-| Baked light of a mesh | a vertex stream of the mesh, holding linear light values | surface pass |
+| Baked light of a mesh | a vertex stream of the mesh in shared-exponent form, decoded per vertex to linear light in the content's units before it is interpolated; a material says whether its draws read it | surface pass |
 | Probe set | the probe grids of one stage, each an oriented box, a lattice size and spherical harmonic coefficients per probe | surface pass for movers, forward pass, fog |
 | Environment map | a cube texture with a mip chain by roughness | reflections |
+| Reflection captures | a stage package's captures: a default, then spheres or oriented boxes in priority order, each a cube texture of six faces in the engine's frame (+X, -X, +Y, -Y, +Z, -Z) holding half-float radiance, values above 1 kept, or one colour where the stage names no cube; each lit pixel reflects the first capture whose volume holds its own world position (inside a sphere's radius, or on or inside a box's faces), else the default, along its reflected direction at a mip from its roughness, in the content's units; a material's own cube (its environment texture) replaces it for that material; a cube the stage or a material names and the cache lacks fails the stage's load | the forward pass, per pixel |
+| Environment set | a stage capture's: one directional light (the direction it travels, its illuminance), a uniform sky luminance, the height fog, the camera's far distance and the exposure values; the set of the capture that holds the camera is the frame's sun, sky, fog and far distance | the game's stage policy, which selects it by the camera's position; the forward pass; post-processing for the exposure |
 | Sky | sky textures | sky |
 
 ## Components and ownership

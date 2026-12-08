@@ -77,9 +77,14 @@ struct GeometryFailure {
   [[nodiscard]] bool ok() const noexcept { return error == GeometryError::None; }
 };
 
-// One entry per draw of the mesh, in draw order.
+// One entry per draw of the mesh, in draw order, and the index in the
+// cluster table of the mesh's first cluster: cluster c of the payload is
+// table entry first_cluster + c (contract 2 appends them in payload
+// order), which is what the geometry feed's per-cluster boxes are placed
+// by (bw/rendering/geometry/skinned_instances.hpp, contract 7).
 struct SceneMesh {
   std::vector<InstanceGeometry> draws{};
+  std::uint32_t first_cluster{};
 };
 
 class SceneGeometry {

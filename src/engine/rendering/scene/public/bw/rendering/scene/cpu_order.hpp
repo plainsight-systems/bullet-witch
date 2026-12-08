@@ -39,7 +39,10 @@
 //      Preconditions: a considered record's level range lies within
 //      `levels` and its level_count is at most kMaxDetailLevels; a broken
 //      one stops the process with a line on stderr.
-//   3. out.blended holds the instances of kind Mesh and Emitter, ordered by
+//   3. out.blended holds the instances of kind Mesh and Emitter: first
+//      the background instances (instance.hpp, kInstanceBackground) by
+//      instance index ascending, so a background reaches colour after the
+//      opaque draws and before any blended one; then the others ordered by
 //      sort_priority ascending, then by the squared distance of contract 2
 //      descending, then by instance index ascending. out.decals holds the
 //      instances of kind Decal, ordered by sort_priority ascending, then by

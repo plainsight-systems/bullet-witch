@@ -15,6 +15,7 @@ foreach(math_case IN ITEMS math_vector math_register quaternion_register quatern
   add_test(NAME unit.${math_case} COMMAND ${math_case}_tests ${math_case})
   set_tests_properties(unit.${math_case} PROPERTIES TIMEOUT 15)
 endforeach()
+add_test(NAME unit.math.frame.engine_frame_commutes COMMAND quaternion_tests engine_frame_commutes)
 
 # Unit: memory policy and alignment arithmetic (header only).
 foreach(memory_case IN ITEMS alignment new_request)
@@ -203,22 +204,43 @@ add_subdirectory(unit/platform/os/macos)
 # tracked file; empty registers the scenarios that need it DISABLED.
 set(BW_GAME_DATA "" CACHE PATH
   "Root of the player's Bullet Witch install for the integration scenarios that read it")
-# The PW0 cache the fixture pw0_cache converts once
-# (integration/tools/content_converter); the scenarios that read converted
-# PW0 assets require the fixture and are given this path.
+# The export root of the characters (holding out/PW0 .. out/PW5 and
+# out/clips/PW0), given on the configure command line and never written into
+# a tracked file; empty registers the scenarios that need the imported
+# characters DISABLED.
+set(BW_CHARACTER_EXPORTS "" CACHE PATH
+  "Root of the exported character files the fixture pw0_cache imports")
+# The cache of the six imported costumes the fixture pw0_cache writes once
+# (integration/tools/content_converter); the scenarios that read imported
+# assets require the fixture and are given this path.
 set(BW_PW0_TEST_CACHE "${CMAKE_BINARY_DIR}/tests/pw0_cache")
-# A PNG the character viewer dumped of the PW0 asset at 320 by 180 points
+# The st01_a collision asset the fixture st01_a_collision converts once
+# (integration/tools/content_converter/collision), read by the game's and
+# the host's scenarios.
+set(BW_ST01A_COLLISION_CACHE "${CMAKE_BINARY_DIR}/tests/st01a_collision")
+# A PNG the dev viewer dumped of the PW0 asset at 320 by 180 points
 # at an earlier run of this path, given on the configure command line and
 # never written into a tracked file; empty registers the image comparison
-# DISABLED (integration/tools/character_viewer).
+# DISABLED (integration/tools/dev_viewer).
 set(BW_SCENE_REFERENCE_FRAME "" CACHE PATH
-  "Reference frame of the PW0 asset for the character viewer's image comparison")
+  "Reference frame of the PW0 asset for the dev viewer's image comparison")
+# A directory of the PNGs the scenario scripts of tools/scenarios/animation
+# dumped at 320 by 180 points at an earlier run, by file name, given on the
+# configure command line and never written into a tracked file; empty
+# makes each script's entry check its run alone, with no comparison
+# (integration/tools/dev_viewer).
+set(BW_ANIMATION_REFERENCE_FRAMES "" CACHE PATH
+  "Reference frames of the animation scenario scripts for the dev viewer's comparison")
 add_subdirectory(unit/content)
 add_subdirectory(unit/tools/content_converter)
 add_subdirectory(unit/tools/capture)
-add_subdirectory(unit/tools/character_viewer)
+if(BW_DEVELOPMENT_ENABLED)
+  add_subdirectory(unit/development)
+  add_subdirectory(unit/tools/dev_viewer)
+endif()
 add_subdirectory(integration/content)
 add_subdirectory(integration/tools/content_converter)
+add_subdirectory(integration/animation)
 # game_host's command line, the pure parse the Apple host links.
 if(APPLE)
   add_subdirectory(unit/hosts)
@@ -238,7 +260,9 @@ add_subdirectory(integration/platform/window)
 if(APPLE AND BW_SHADER_TOOLCHAIN)
   add_subdirectory(integration/hosts)
   add_subdirectory(integration/rendering)
-  add_subdirectory(integration/tools/character_viewer)
+  if(BW_DEVELOPMENT_ENABLED)
+    add_subdirectory(integration/tools/dev_viewer)
+  endif()
 endif()
 
 # Integration: memory.
@@ -279,3 +303,17 @@ add_subdirectory(unit/camera)
 add_subdirectory(unit/characters)
 add_subdirectory(unit/game)
 add_subdirectory(integration/game)
+# Physics: its pure parts (unit) and the scene through the solver library
+# (integration).
+add_subdirectory(unit/physics)
+add_subdirectory(integration/physics)
+add_subdirectory(integration/characters)
+# The hit reader and the collision payload's writer (unit), and the st01_a
+# collision asset converted once by its fixture (integration).
+add_subdirectory(unit/tools/content_converter/hit)
+add_subdirectory(integration/tools/content_converter/collision)
+# The camera's sweep over a physics scene (integration).
+add_subdirectory(integration/camera)
+# The stage piece's collision with the game's profiles and her rigs
+# (integration), on the asset the st01_a_collision fixture converts.
+add_subdirectory(integration/game/stage)

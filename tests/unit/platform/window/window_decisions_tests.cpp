@@ -89,7 +89,7 @@ void mode_request_decision() {
 }
 
 // (macos/window.hpp, key_from_virtual_code, pixel_point_from_view,
-// scroll_lines): the fifteen codes and one other; the view's top-left and
+// scroll_lines): the twenty-eight codes and one other; the view's top-left and
 // bottom-right corners at scale 2, a point left of and above the view, and
 // halves rounded away from zero both ways; a precise delta divided into
 // lines and a coarse one taken as lines.
@@ -102,12 +102,16 @@ void macos_input_conversions() {
     Key key;
   };
   constexpr std::array keys{
-      KeyRow{0x35, Key::Escape}, KeyRow{0x0F, Key::R},           KeyRow{0x23, Key::P},
-      KeyRow{0x0D, Key::W},      KeyRow{0x00, Key::A},           KeyRow{0x01, Key::S},
-      KeyRow{0x02, Key::D},      KeyRow{0x7B, Key::Left},        KeyRow{0x7C, Key::Right},
-      KeyRow{0x7E, Key::Up},     KeyRow{0x7D, Key::Down},        KeyRow{0x18, Key::Equal},
-      KeyRow{0x1B, Key::Minus},  KeyRow{0x21, Key::LeftBracket}, KeyRow{0x1E, Key::RightBracket},
-      KeyRow{0x24, Key::Other},
+      KeyRow{0x35, Key::Escape},    KeyRow{0x0F, Key::R},           KeyRow{0x23, Key::P},
+      KeyRow{0x0D, Key::W},         KeyRow{0x00, Key::A},           KeyRow{0x01, Key::S},
+      KeyRow{0x02, Key::D},         KeyRow{0x7B, Key::Left},        KeyRow{0x7C, Key::Right},
+      KeyRow{0x7E, Key::Up},        KeyRow{0x7D, Key::Down},        KeyRow{0x18, Key::Equal},
+      KeyRow{0x1B, Key::Minus},     KeyRow{0x21, Key::LeftBracket}, KeyRow{0x1E, Key::RightBracket},
+      KeyRow{0x03, Key::F},         KeyRow{0x0C, Key::Q},           KeyRow{0x0E, Key::E},
+      KeyRow{0x29, Key::Semicolon}, KeyRow{0x31, Key::Space},       KeyRow{0x38, Key::LeftShift},
+      KeyRow{0x7A, Key::F1},        KeyRow{0x78, Key::F2},          KeyRow{0x63, Key::F3},
+      KeyRow{0x76, Key::F4},        KeyRow{0x60, Key::F5},          KeyRow{0x62, Key::F7},
+      KeyRow{0x64, Key::F8},        KeyRow{0x24, Key::Other},
   };
   for (std::size_t i = 0; i < keys.size(); ++i) {
     require(macos::key_from_virtual_code(keys[i].code) == keys[i].key, i, "the key of the code");

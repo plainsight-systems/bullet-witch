@@ -116,9 +116,59 @@ void ids_and_previous_transform() {
   require(set.changed().empty(), "a frame with no move lists nothing");
 }
 
+// (instance_set.hpp, contract 4a; instance.hpp, contract 2): a record no
+// feed stated holds the nine feed fields' none values; set_deformation
+// writes them and marks the record only when one differs; set_local_bounds
+// makes the current world box from the new box and leaves the previous one
+// to begin_frame; both are IdStale like move.
+void feed_fields() {
+  s::InstanceDescription description{};
+  description.geometry.bounds = {Vector3f{-1.0F, -1.0F, -1.0F}, Vector3f{1.0F, 1.0F, 1.0F}};
+  description.transform = Matrix4f::translation(Vector3f{10.0F, 0.0F, 0.0F});
+  s::InstanceSet set(1);
+  s::InstanceId id{};
+  require(set.enter(description, id) == s::InstanceError::None, "enter");
+  const s::InstanceRecord& record = set.records()[id.index];
+  const bw::geometry::DrawDeformation none{};
+  const bw::geometry::DrawDeformation entered{
+      record.deformed_current, record.deformed_previous,   record.bone_first,
+      record.bone_count,       record.bone_slot,           record.box_current,
+      record.box_previous,     record.cluster_box_current, record.cluster_box_previous};
+  require(entered == none && record.deformed_current == s::kNone && record.bone_count == 0U,
+          "a record no feed stated holds kNone, kNone, kNone, 0, 0 and four kNone");
+
+  set.clear_changed();
+  const bw::geometry::DrawDeformation stated{7, 7, 32, 16, 1, 3, 4, 100, 120};
+  require(set.set_deformation(id, stated) == s::InstanceError::None, "set_deformation");
+  require(record.deformed_current == 7U && record.bone_first == 32U && record.bone_count == 16U &&
+              record.bone_slot == 1U && record.box_previous == 4U &&
+              record.cluster_box_previous == 120U,
+          "the nine fields are the feed's");
+  require(changed(set) == std::vector<std::uint32_t>{id.index}, "a changed field marks it");
+  set.clear_changed();
+  require(set.set_deformation(id, stated) == s::InstanceError::None && set.changed().empty(),
+          "the same fields again mark nothing");
+
+  require(set.set_local_bounds(id, {Vector3f{0.0F, 0.0F, 0.0F}, Vector3f{2.0F, 4.0F, 6.0F}}) ==
+              s::InstanceError::None,
+          "set_local_bounds");
+  require(same(record.bounds_center, 11.0F, 2.0F, 3.0F) &&
+              same(record.bounds_extent, 1.0F, 2.0F, 3.0F) &&
+              same(record.previous_bounds_center, 10.0F, 0.0F, 0.0F),
+          "the current world box is the new box under the transform; the previous waits");
+  set.begin_frame();
+  require(same(record.previous_bounds_center, 11.0F, 2.0F, 3.0F) &&
+              same(record.previous_bounds_extent, 1.0F, 2.0F, 3.0F),
+          "the frame start rolls the new box into the previous one");
+  require(set.remove(id) == s::InstanceError::None &&
+              set.set_deformation(id, stated) == s::InstanceError::IdStale &&
+              set.set_local_bounds(id, description.geometry.bounds) == s::InstanceError::IdStale,
+          "a removed id is stale for both");
+}
+
 using Scenario = bw::testing::Scenario<void>;
-constexpr std::array kScenarios{
-    Scenario{"ids_and_previous_transform", &ids_and_previous_transform}};
+constexpr std::array kScenarios{Scenario{"ids_and_previous_transform", &ids_and_previous_transform},
+                                Scenario{"feed_fields", &feed_fields}};
 
 } // namespace
 

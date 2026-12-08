@@ -30,7 +30,9 @@
 #include "bw/rendering/materials/material_buffer.hpp"
 #include "bw/rendering/model_draw.hpp"
 #include "bw/rendering/model_resources.hpp"
+#include "bw/rendering/model_scene.hpp"
 #include "bw/rendering/postprocess/exposure.hpp"
+#include "bw/rendering/postprocess/post_chain.hpp"
 #include "bw/rendering/postprocess/post_shaders.hpp"
 #include "bw/rendering/rhi/access.hpp"
 #include "bw/rendering/rhi/command_list.hpp"
@@ -110,6 +112,11 @@ constexpr std::string_view kMeshId = "model.fixture.mesh";
 constexpr std::string_view kTextureId = "model.fixture.texture.base";
 constexpr std::string_view kNormalTextureId = "model.fixture.texture.normal";
 constexpr std::string_view kPackedTextureId = "model.fixture.texture.packed";
+constexpr std::string_view kCubeId = "model.fixture.texture.cube";
+// The labelled cube: face k (+X, -X, +Y, -Y, +Z, -Z of the engine's frame)
+// is (0.25 * (k + 1), 2 + k, 0.5, 1) in every texel, its green above 1.
+constexpr std::array<std::uint16_t, 6> kFaceLabels{0x3400, 0x3800, 0x3A00, 0x3C00, 0x3D00, 0x3E00};
+constexpr std::array<std::uint16_t, 6> kFaceGreens{0x4000, 0x4200, 0x4400, 0x4500, 0x4600, 0x4700};
 constexpr std::uint32_t kColumns = 5;
 constexpr std::uint32_t kRows = 5;
 constexpr std::uint32_t kCellPixels = 4;
@@ -144,12 +151,21 @@ struct Quad {
   bool reversed{};
   // Authored this many cells to the right of its cell.
   float shift{};
+  // The normal's y, 0 but where a scenario turns it out of the xz plane.
+  float normal_y{};
+  // With SyntheticModel::light, the Color2 bytes of its left (x0) and right
+  // (x1) corners.
+  std::array<std::array<std::uint8_t, 4>, 2> light{};
 };
 
 struct SyntheticModel {
   std::vector<cc::MaterialAssetData> materials{};
   std::vector<Quad> quads{};
   bool tangent{true};
+  // The mesh carries Color2, each quad's Quad::light.
+  bool light{};
+  // The mesh's track bindings (mesh_asset.hpp, rule 14).
+  std::vector<cc::MeshTrackBindingData> track_bindings{};
 };
 
 // A lit material asset under the table of material_asset.hpp; the defaults
@@ -170,6 +186,8 @@ struct LitSpec {
   float opacity_grazing{1.0F};
   float opacity_fresnel_exponent{1.0F};
   float reflectance_base_luminance{};
+  bool environment{};
+  bool vertex_light{};
   std::string_view extra_switch{};
 };
 cc::MaterialAssetData lit_asset(const LitSpec& s) {
@@ -177,7 +195,11 @@ cc::MaterialAssetData lit_asset(const LitSpec& s) {
   a.template_name = std::string(m::kLitTemplate);
   a.switches = {{std::string(m::kBaseColorMapSwitch), s.base_color_map},
                 {std::string(m::kNormalMapSwitch), s.normal_map},
-                {std::string(m::kOcclusionReflectanceMapSwitch), s.occlusion_reflectance_map}};
+                {std::string(m::kOcclusionReflectanceMapSwitch), s.occlusion_reflectance_map},
+                {std::string(m::kBaseColor1MapSwitch), false},
+                {std::string(m::kVertexColorSwitch), false},
+                {std::string(m::kEnvironmentMapSwitch), s.environment},
+                {std::string(m::kVertexLightSwitch), s.vertex_light}};
   if (!s.extra_switch.empty()) {
     a.switches.push_back({std::string(s.extra_switch), true});
   }
@@ -201,6 +223,9 @@ cc::MaterialAssetData lit_asset(const LitSpec& s) {
   if (s.occlusion_reflectance_map) {
     a.textures.push_back(
         {std::string(m::kOcclusionReflectanceTexture), std::string(kPackedTextureId)});
+  }
+  if (s.environment) {
+    a.textures.push_back({std::string(m::kEnvironmentTexture), std::string(kCubeId)});
   }
   return a;
 }
@@ -238,6 +263,9 @@ cc::MeshAssetData mesh_of(const SyntheticModel& model) {
     add(VertexAttribute::Tangent, VertexElementType::Short4Norm, 8);
   }
   add(VertexAttribute::TexCoord0, VertexElementType::Half2, 4);
+  if (model.light) {
+    add(VertexAttribute::Color2, VertexElementType::UByte4Norm, 4);
+  }
   layout.streams[0].stride = offset;
   layout.stream_count = 1;
   cc::MeshAssetData mesh;
@@ -255,13 +283,16 @@ cc::MeshAssetData mesh_of(const SyntheticModel& model) {
     }
     for (const auto& [x, y, u] : corners) {
       append(group.stream0, std::array{x + dx, y, quad.z});
-      append(group.stream0,
-             std::array<std::int16_t, 4>{snorm(quad.normal[0]), 0, snorm(quad.normal[1]), 0});
+      append(group.stream0, std::array<std::int16_t, 4>{snorm(quad.normal[0]), snorm(quad.normal_y),
+                                                        snorm(quad.normal[1]), 0});
       if (model.tangent) {
         append(group.stream0,
                std::array<std::int16_t, 4>{sign, 0, 0, static_cast<std::int16_t>(-sign)});
       }
       append(group.stream0, std::array<std::uint16_t, 2>{u, 0x3800});
+      if (model.light) {
+        append(group.stream0, quad.light[x == x0 ? 0 : 1]);
+      }
     }
     mesh.draws.push_back(geometry::MeshDrawRecord{.base_vertex = 4 * q,
                                                   .vertex_count = 4,
@@ -278,6 +309,7 @@ cc::MeshAssetData mesh_of(const SyntheticModel& model) {
   mesh.bounds_min = {-1.0F, -1.0F, 0.25F};
   mesh.center = {0.0F, 0.0F, 0.5F};
   mesh.radius = 1.5F;
+  mesh.track_bindings = model.track_bindings;
   return mesh;
 }
 
@@ -335,8 +367,27 @@ void load_synthetic(rhi::Device& device, const SyntheticModel& model, const fs::
   write_texture(root, kTextureId, kTexels, kMip1);
   write_texture(root, kNormalTextureId, both(kNormalTexel), kNormalTexel);
   write_texture(root, kPackedTextureId, both(kPackedTexel), kPackedTexel);
-  const std::string record =
-      content::encode_converted_cache_record({content::kCookedFormatVersion, "synthetic", 0});
+  // 4 by 4 faces, so a filtered sample near a face's centre reads that
+  // face alone, with their 2 by 2 and 1 by 1 mips.
+  cc::TextureAssetData cube{.width = 4,
+                            .height = 4,
+                            .faces = 6,
+                            .mip_levels = 3,
+                            .format = rendering::TextureFormat::R16G16B16A16Float,
+                            .dimension = rendering::TextureAssetDimension::Cube};
+  for (std::size_t k = 0; k < 6U; ++k) {
+    for (const std::uint32_t edge : {4U, 2U, 1U}) {
+      cube.subresources.push_back({edge * 8U, {}});
+      for (std::uint32_t t = 0; t < edge * edge; ++t) {
+        append(cube.subresources.back().bytes,
+               std::array<std::uint16_t, 4>{kFaceLabels[k], kFaceGreens[k], 0x3800, 0x3C00});
+      }
+    }
+  }
+  write_asset(root, content::AssetKind::Texture, kCubeId, cc::encode_texture_asset(cube, failure),
+              failure);
+  const std::string record = content::encode_converted_cache_record(
+      {content::kCookedFormatVersion, "synthetic", 0, "import-characters"});
   std::ofstream(root / content::kConvertedCacheRecordFile) << record;
   const content::OpenLayersResult opened = content::open_layers(std::nullopt, std::nullopt, root);
   require(opened.ok(), "the synthetic layer opens: " + opened.detail);
@@ -653,8 +704,11 @@ Attributes template_attributes(const LitSpec& s, const Quad& quad, const V3& v) 
   }
   a.f90 = a.f0;
   a.roughness = s.roughness;
-  a.opacity =
-      saturate(base[3] * curve(s.opacity_facing, s.opacity_grazing, s.opacity_fresnel_exponent));
+  // The opacity's view factor takes the shading normal's dot, unsaturated,
+  // and is clamped after scale and bias.
+  a.opacity = base[3] * saturate(s.opacity_facing + ((s.opacity_grazing - s.opacity_facing) *
+                                                     std::pow(std::abs(1.0F - dot(a.normal, v)),
+                                                              s.opacity_fresnel_exponent)));
   return a;
 }
 
@@ -701,9 +755,10 @@ V3 shade(const Attributes& a, const V3& v, const bw::scene::FixtureLight& light)
     };
     const float sky =
         (a.diffuse_albedo[c] * bounced(a.diffuse_albedo[c])) + (e[c] * bounced(a.f0[c]));
-    const float white = (color[c] / pi) + ambient[c];
+    const V3 content{light.content_luminance.x, light.content_luminance.y,
+                     light.content_luminance.z};
     out[c] = ((diffuse / pi) + (d * vis * f)) * color[c] * n_l + (ambient[c] * sky) +
-             (a.emissive[c] * white);
+             (a.emissive[c] * content[c]);
   }
   return out;
 }
@@ -746,11 +801,12 @@ Texel texel_at(const Frame& frame, std::uint32_t cell, std::uint32_t column) {
 // the view mirrored about the quad's normal (the grazing fade), the
 // additive blend over the clear color, the depth (a far opaque quad entered
 // after a near one is hidden; a translucent quad in front of an opaque one
-// blends over it, since blended draws follow every opaque one), a quad wound the other way (no
-// cull), and a dark base masking its reflectance by its luminance. The tinted reflection's quad is
-// authored one cell to the right and read in a third frame whose object_to_world, a 90-degree turn
-// about the view axis then a translation, brings it back (the vertex stage's row-vector transform).
-// Each reads its LitMaterial through the generated loader on the GPU.
+// blends over it, since blended draws follow every opaque one), a quad wound the other way (its
+// back face culled: its pixel stays the clear color), and a dark base masking its reflectance by
+// its luminance. The tinted reflection's quad is authored one cell to the right and read in a third
+// frame whose object_to_world, a 90-degree turn about the view axis then a translation, brings it
+// back (the vertex stage's row-vector transform). Each reads its LitMaterial through the generated
+// loader on the GPU.
 void forward_lit_pixels(const Arguments& args) {
   using B = m::BlendMode;
   // Vertex normals tilted toward +x, so that n.v is about 0.7 and 0.2.
@@ -786,6 +842,7 @@ void forward_lit_pixels(const Arguments& args) {
        .grazing_reflectance = 0.3F,
        .specular_tint = 0.5F},
       {.blend = B::Translucent,
+       .normal_map = true,
        .tint = {0.3F, 0.8F, 0.5F, 1.0F},
        .opacity_facing = 0.2F,
        .opacity_grazing = 0.6F,
@@ -840,7 +897,7 @@ void forward_lit_pixels(const Arguments& args) {
   rendering::ModelDraw draw;
   bw::scene::PipelineTable table;
   const rendering::ModelDrawFailure made = rendering::create_model_draw(
-      *device, resources, args.shaders, buffer, table, postprocess::kSceneColorFormat, draw);
+      *device, resources, args.shaders, buffer, table, postprocess::kSceneColorFormat, 1, draw);
   require(made.ok(), "the draw is made: " + made.detail);
   // A factor of order one and not one, exact in binary, so the tolerance
   // below still separates a missing or doubled multiply.
@@ -855,6 +912,7 @@ void forward_lit_pixels(const Arguments& args) {
   light.direction = {l[0], l[1], l[2]};
   light.color = {2.0F, 2.0F, 2.0F};
   light.ambient = {0.1F, 0.2F, 0.3F};
+  light.content_luminance = {0.5F, 0.7F, 0.9F};
   const Frame frame =
       draw_frame(*device, args.shaders, resources, draw, table, postprocess::kSceneColorFormat,
                  kTarget, view, kIdentity, light, kIdentity, kFactor);
@@ -929,7 +987,7 @@ void forward_lit_pixels(const Arguments& args) {
        {{kCenter}},
        std::nullopt,
        kCells + 1},
-      {"back-facing quad drawn", {{kCenter}}},
+      {"back-facing quad culled", {{kCenter, false}}},
       {"reflectance masked by base luminance", {{kCenter}}},
   }};
   for (std::uint32_t cell = 0; cell < rows.size(); ++cell) {
@@ -942,10 +1000,10 @@ void forward_lit_pixels(const Arguments& args) {
       const V3 v =
           normalized({eye[0] - texel.world[0], eye[1] - texel.world[1], eye[2] - texel.world[2]});
       V3 expected{kClear[0], kClear[1], kClear[2]};
-      if (rows[cell].under.has_value()) {
+      if (const std::optional<std::uint32_t> under = rows[cell].under; under.has_value()) {
         // The opaque quad behind, drawn before every blended draw
         // (model_draw.hpp, contract 3).
-        const Quad& behind = model.quads[*rows[cell].under];
+        const Quad& behind = model.quads[*under];
         const V3 lit = shade(template_attributes(specs[behind.material], behind, v), v, light);
         for (std::size_t c = 0; c < 3; ++c) {
           expected[c] = lit[c] * kFactor;
@@ -972,6 +1030,167 @@ void forward_lit_pixels(const Arguments& args) {
   }
 }
 
+// (lit_template.hpp, contract 5, environment; forward_pass.hpp, contract
+// 3; texture_asset.hpp, cube face order): one quad per face of the
+// labelled cube, each a black mirror whose material names the cube, its
+// normal turned so the view's reflection at the cell's centre is that
+// face's axis; under no key light, an ambient of 1 and a content
+// luminance of 1, its texel
+// is that face's texel times E and M of a mirror and the frame's factor:
+// each label lands on its own face's direction, and values above 1 stay.
+void environment_cube_direction_hdr(const Arguments& args) {
+  constexpr std::array<std::array<float, 3>, 6> kAxes{
+      {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+  constexpr float kFactor = 0.5F;
+  const V3 eye{0.0F, 0.0F, 10.0F};
+  SyntheticModel model;
+  model.materials.push_back(lit_asset({.tint = {0.0F, 0.0F, 0.0F, 1.0F},
+                                       .roughness = 0.001F,
+                                       .reflectance = 1.0F,
+                                       .grazing_reflectance = 1.0F,
+                                       .environment = true}));
+  for (std::uint32_t k = 0; k < kAxes.size(); ++k) {
+    const auto [x0, y0, x1, y1] = cell_rect(k);
+    const V3 v =
+        normalized({eye[0] - ((x0 + x1) / 2.0F), eye[1] - ((y0 + y1) / 2.0F), eye[2] - 0.5F});
+    const V3 n = normalized({v[0] + kAxes[k][0], v[1] + kAxes[k][1], v[2] + kAxes[k][2]});
+    model.quads.push_back({.cell = k, .normal = {n[0], n[2]}, .normal_y = n[1]});
+  }
+  const std::unique_ptr<rhi::Device> device = metal_device();
+  rendering::ModelResources resources;
+  load_synthetic(*device, model, args.scratch / "environment_cube", resources);
+  m::MaterialBuffer buffer;
+  require(m::create_material_buffer(*device, m::kMaxMaterialBlockBytes, "model draw", buffer).ok(),
+          "the material buffer");
+  rendering::ModelDraw draw;
+  bw::scene::PipelineTable table;
+  require(rendering::create_model_draw(*device, resources, args.shaders, buffer, table,
+                                       postprocess::kSceneColorFormat, 1, draw)
+              .ok(),
+          "the draw is made with the cube");
+  const bw::scene::View view =
+      bw::scene::make_view(kIdentity, {eye[0], eye[1], eye[2]}, static_cast<float>(kTarget.width),
+                           static_cast<float>(kTarget.height));
+  bw::scene::FixtureLight light{};
+  light.direction = {0.0F, 0.0F, 1.0F};
+  light.ambient = {1.0F, 1.0F, 1.0F};
+  light.content_luminance = {1.0F, 1.0F, 1.0F};
+  const Frame frame =
+      draw_frame(*device, args.shaders, resources, draw, table, postprocess::kSceneColorFormat,
+                 kTarget, view, kIdentity, light, kIdentity, kFactor);
+  // A mirror: f0 = f90 = 1 and roughness clamped to 0.04, so E = q.z + q.w
+  // = 1 - 0.55 * 0.04, and M(1, 1) = 1.0001.
+  const float scale = (1.0F - (0.55F * 0.04F)) * 1.0001F * kFactor;
+  for (std::uint32_t k = 0; k < kAxes.size(); ++k) {
+    const Texel texel = texel_at(frame, k, kCellPixels / 2U);
+    const std::array<std::uint16_t, 2> halves{kFaceLabels[k], kFaceGreens[k]};
+    const std::vector<float> face = to_floats(std::as_bytes(std::span(halves)));
+    for (std::size_t c = 0; c < 2U; ++c) {
+      const float expected = face[c] * scale;
+      require(std::abs(texel.color[c] - expected) <= 0.004F + (0.004F * expected), k,
+              "face " + std::to_string(k) + " channel " + std::to_string(c) + " is " +
+                  std::to_string(texel.color[c]) + ", the cube gives " + std::to_string(expected));
+    }
+  }
+}
+
+// (forward_pass.hpp, contracts 2 and 3, B; lit_template.hpp, contracts 1
+// and 2, vertex_light): quads whose mesh carries Color2 in shared-exponent
+// form, under no key light and no ambient, a content luminance of 2 and a
+// pre-exposure factor of kFactor. The vertex-light quad's left corners hold
+// one exponent and its right corners another, so the decode of interpolated
+// bytes differs from the interpolation of decoded light: each of its four
+// columns is lerp(left, right, its fraction across the quad) times the
+// content luminance, the albedo, M(albedo, 1) and the factor. The same quad
+// with vertex_light clear is black: the bytes it carries give no light. A
+// masked and a translucent quad, each with and without vertex_light: the
+// masked pair discards the same pixels and draws the same ones, and the
+// translucent pair blends over the clear colour by the same opacity.
+void precomputed_diffuse_light(const Arguments& args) {
+  using B = m::BlendMode;
+  constexpr float kFactor = 0.5F;
+  constexpr float kWhite = 2.0F;
+  constexpr std::array<std::uint8_t, 4> kLeft{64, 128, 255, 129};
+  constexpr std::array<std::uint8_t, 4> kRight{255, 128, 64, 126};
+  const auto decode = [](const std::array<std::uint8_t, 4>& b) {
+    const float scale = std::ldexp(1.0F, static_cast<int>(b[3]) - 128) / 255.0F;
+    return V3{static_cast<float>(b[0]) * scale, static_cast<float>(b[1]) * scale,
+              static_cast<float>(b[2]) * scale};
+  };
+  const std::vector<LitSpec> specs{
+      {.tint = {0.8F, 0.6F, 0.4F, 1.0F}, .vertex_light = true},
+      {.tint = {0.8F, 0.6F, 0.4F, 1.0F}},
+      {.blend = B::Masked, .base_color_map = true, .vertex_light = true},
+      {.blend = B::Masked, .base_color_map = true},
+      {.blend = B::Translucent, .tint = {0.8F, 0.6F, 0.4F, 0.5F}, .vertex_light = true},
+      {.blend = B::Translucent, .tint = {0.8F, 0.6F, 0.4F, 0.5F}},
+  };
+  SyntheticModel model;
+  model.light = true;
+  for (std::uint32_t i = 0; i < specs.size(); ++i) {
+    model.materials.push_back(lit_asset(specs[i]));
+    model.quads.push_back({.cell = i, .material = i, .light = {kLeft, kRight}});
+  }
+  const std::unique_ptr<rhi::Device> device = metal_device();
+  rendering::ModelResources resources;
+  load_synthetic(*device, model, args.scratch / "precomputed_diffuse_light", resources);
+  m::MaterialBuffer buffer;
+  require(m::create_material_buffer(
+              *device, static_cast<std::uint32_t>(specs.size()) * m::kMaxMaterialBlockBytes,
+              "model draw", buffer)
+              .ok(),
+          "the material buffer");
+  rendering::ModelDraw draw;
+  bw::scene::PipelineTable table;
+  const rendering::ModelDrawFailure made = rendering::create_model_draw(
+      *device, resources, args.shaders, buffer, table, postprocess::kSceneColorFormat, 1, draw);
+  require(made.ok(), "the draw is made: " + made.detail);
+  const V3 eye{0.0F, 0.0F, 10.0F};
+  const bw::scene::View view =
+      bw::scene::make_view(kIdentity, {eye[0], eye[1], eye[2]}, static_cast<float>(kTarget.width),
+                           static_cast<float>(kTarget.height));
+  bw::scene::FixtureLight light{};
+  light.direction = {0.0F, 0.0F, 1.0F};
+  light.content_luminance = {kWhite, kWhite, kWhite};
+  const Frame frame =
+      draw_frame(*device, args.shaders, resources, draw, table, postprocess::kSceneColorFormat,
+                 kTarget, view, kIdentity, light, kIdentity, kFactor);
+  const V3 left = decode(kLeft);
+  const V3 right = decode(kRight);
+  for (std::uint32_t cell = 0; cell < specs.size(); ++cell) {
+    const LitSpec& spec = specs[cell];
+    const auto [x0, y0, x1, y1] = cell_rect(cell);
+    for (std::uint32_t column = 0; column < kCellPixels; ++column) {
+      const Texel texel = texel_at(frame, cell, column);
+      // The base texture's alpha is 0.25 at the left two columns' centres
+      // and 0.75 at the right two (kTexels, sampled with wrap).
+      const bool discarded = spec.blend == B::Masked && column < kCellPixels / 2U;
+      V3 expected{kClear[0], kClear[1], kClear[2]};
+      if (!discarded) {
+        const V3 v =
+            normalized({eye[0] - texel.world[0], eye[1] - texel.world[1], eye[2] - texel.world[2]});
+        const Attributes a = template_attributes(spec, model.quads[cell], v);
+        const float f = (texel.world[0] - x0) / (x1 - x0);
+        const float opacity = spec.blend == B::Translucent ? a.opacity : 1.0F;
+        for (std::size_t c = 0; c < 3; ++c) {
+          const float p = spec.vertex_light ? left[c] + ((right[c] - left[c]) * f) : 0.0F;
+          // M(albedo, 1) = max(1, 0.9996 + 0.0005 * albedo).
+          const float bounce = std::max(1.0F, 0.9996F + (0.0005F * a.diffuse_albedo[c]));
+          const float lit = p * kWhite * a.diffuse_albedo[c] * bounce * kFactor;
+          expected[c] = (lit * opacity) + (expected[c] * (1.0F - opacity));
+        }
+      }
+      for (std::size_t c = 0; c < 3; ++c) {
+        require(std::abs(texel.color[c] - expected[c]) <= 0.004F + (0.004F * std::abs(expected[c])),
+                cell,
+                "column " + std::to_string(column) + " channel " + std::to_string(c) + " is " +
+                    std::to_string(texel.color[c]) + ", the stated light gives " +
+                    std::to_string(expected[c]));
+      }
+    }
+  }
+}
+
 // (model_draw.hpp, contract 2): one row per error name the content and the
 // caller can cause, each a two-quad model with two materials that creates
 // but for one change to the second draw or material, whose index is named;
@@ -987,17 +1206,17 @@ void failures_named(const Arguments& args) {
     // and not its spelling.
     std::optional<std::string_view> name;
   };
-  const std::array<Row, 5> rows{{
+  const std::array<Row, 6> rows{{
       {"a draw with no material",
        [](SyntheticModel& s, std::uint32_t&, fs::path&) {
          s.quads[1].material = geometry::kNoMaterial;
        },
        E::DrawWithoutMaterial, 1, ""},
-      {"an environment map switch",
+      {"an illuminance map switch",
        [](SyntheticModel& s, std::uint32_t&, fs::path&) {
-         s.materials[1] = lit_asset({.extra_switch = "environment_map"});
+         s.materials[1] = lit_asset({.extra_switch = "illuminance_map"});
        },
-       E::MaterialFailed, 1, "environment_map"},
+       E::MaterialFailed, 1, "illuminance_map"},
       {"a buffer with room for one block",
        [](SyntheticModel&, std::uint32_t& capacity, fs::path&) { capacity = m::kLitMaterialBytes; },
        E::MaterialBufferFailed, 1, ""},
@@ -1007,6 +1226,11 @@ void failures_named(const Arguments& args) {
          s.tangent = false;
        },
        E::VertexAttributeMissing, 1, std::nullopt},
+      {"a track binding to a scalar the template does not declare",
+       [](SyntheticModel& s, std::uint32_t&, fs::path&) {
+         s.track_bindings = {{"track.u", "no_such_scalar", 1}};
+       },
+       E::TrackBindingFailed, 0, "no_such_scalar"},
       {"no artifacts in the shader directory",
        [](SyntheticModel&, std::uint32_t&, fs::path& shaders) { shaders /= "absent"; },
        E::ArtifactFailed, 0, ""},
@@ -1028,7 +1252,7 @@ void failures_named(const Arguments& args) {
     rendering::ModelDraw draw;
     bw::scene::PipelineTable table;
     const rendering::ModelDrawFailure failure = rendering::create_model_draw(
-        *device, resources, shaders, buffer, table, rhi::Format::R16G16B16A16Float, draw);
+        *device, resources, shaders, buffer, table, rhi::Format::R16G16B16A16Float, 1, draw);
     const std::optional<std::string_view> name = rows[i].name;
     const bool named = name.has_value() ? failure.name == *name : !failure.name.empty();
     const bool material_error = rows[i].error != E::MaterialFailed ||
@@ -1058,13 +1282,17 @@ void pw0_draws_with_materials(const Arguments& args) {
                             rendering::model_texture_parameters(), model);
   require(loaded.ok(), "model.pw0.mesh loads: " + loaded.id + ": " + loaded.detail);
   m::MaterialBuffer buffer;
-  require(m::create_material_buffer(*device, 16 * m::kMaxMaterialBlockBytes, "pw0", buffer).ok(),
-          "the material buffer");
+  require(m::create_material_buffer(*device,
+                                    static_cast<std::uint32_t>(model.materials.size()) *
+                                        m::kMaxMaterialBlockBytes,
+                                    "pw0", buffer)
+              .ok(),
+          "a material buffer with room for every material");
   constexpr rhi::Format kColor = postprocess::kSceneColorFormat;
   rendering::ModelDraw draw;
   bw::scene::PipelineTable table;
   const rendering::ModelDrawFailure made =
-      rendering::create_model_draw(*device, model, args.shaders, buffer, table, kColor, draw);
+      rendering::create_model_draw(*device, model, args.shaders, buffer, table, kColor, 1, draw);
   require(made.ok(), "PW0's draw is made: index " + std::to_string(made.index) + " " + made.name +
                          ": " + made.detail);
   require(draw.instances.size() == model.materials.size() &&
@@ -1123,6 +1351,8 @@ using Scenario = bw::testing::Scenario<Arguments>;
 constexpr std::array kScenarios{
     Scenario{"forward_lit_pixels", &forward_lit_pixels},
     Scenario{"failures_named", &failures_named},
+    Scenario{"environment_cube_direction_hdr", &environment_cube_direction_hdr},
+    Scenario{"precomputed_diffuse_light", &precomputed_diffuse_light},
     Scenario{"pw0_draws_with_materials", &pw0_draws_with_materials},
 };
 

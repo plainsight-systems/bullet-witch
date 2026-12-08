@@ -38,10 +38,25 @@
 //      transition weight of detail_level.hpp, contract 3.
 //   2. RecordDraw is the per-draw block of every shader that draws
 //      records: the record buffer's index and the byte offset of the list
-//      being drawn, and the instance buffer's index. A vertex shader loads
+//      being drawn, the instance buffer's index, and the bone buffer's
+//      index (bw/rendering/geometry/bone_buffer.hpp; 0 when the scene has
+//      no skinned instance). A vertex shader loads
 //      the DrawRecord at list_offset + draw index * kDrawRecordBytes and
 //      the InstanceRecord its instance names. A draw the CPU issues binds
 //      a list of one record and draws index 0, so one shader serves both.
+//   2a. What a vertex shader of a record does with the geometry feed's
+//      fields (docs/architecture/geometry.md, invariants 1 and 10). It
+//      reads position, normal and tangent from the instance's
+//      deformed_current when that is not kNone and from streams.buffer0
+//      otherwise, at the same stride, base vertex and attribute offsets;
+//      every other attribute from the mesh's own streams. When the record's
+//      bone is not kNone and the instance has a bone range, it applies
+//      the bone's current transform (three rows of four floats, the bone
+//      buffer's transform bone_first + current slot * bone_count + bone)
+//      to the position, and its three-by-three to the normal and tangent,
+//      before the instance transform; a record with a bone in an instance
+//      with no bone range is drawn with no bone applied. No shader of a
+//      record blends bone weights.
 //   3. PipelineTable. index_of(key) is the key's index, the same for equal
 //      keys, assigned in first-use order from 0; no value when the table
 //      holds kMaxPipelines other keys. keys() is the keys by index.
@@ -87,7 +102,7 @@ struct alignas(shaders::kBlockAlignment) RecordDraw {
   shaders::BufferIndex records{};
   std::uint32_t list_offset{};
   shaders::BufferIndex instances{};
-  std::uint32_t reserved{};
+  shaders::BufferIndex bones{};
 };
 inline constexpr std::uint32_t kRecordDrawBytes = 16;
 static_assert(sizeof(RecordDraw) == kRecordDrawBytes);
@@ -154,6 +169,6 @@ using RecordDraw = bw::scene::RecordDraw;
 BW_PARAMETER_BLOCK_LAYOUT(RecordDraw, BW_PARAMETER_MEMBER(RecordDraw, records),
                           BW_PARAMETER_MEMBER(RecordDraw, list_offset),
                           BW_PARAMETER_MEMBER(RecordDraw, instances),
-                          BW_PARAMETER_MEMBER(RecordDraw, reserved));
+                          BW_PARAMETER_MEMBER(RecordDraw, bones));
 
 #endif

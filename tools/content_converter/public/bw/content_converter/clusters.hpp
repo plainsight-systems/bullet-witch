@@ -30,7 +30,8 @@
 //      draw's group.
 //   3. A cluster's bone: when the draw has a bone map and its group
 //      carries BoneSlots and BoneWeights, and every vertex the draw's
-//      indices name has its whole weight (255) on one slot and that slot is
+//      indices name has its whole weight (65535, BoneWeights as
+//      UShort4Norm) on one slot and that slot is
 //      the same for all of them, the bone is the draw's bone map entry for
 //      that slot, the same in every cluster of the draw; otherwise
 //      kNoClusterBone.

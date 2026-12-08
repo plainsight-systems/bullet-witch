@@ -21,8 +21,9 @@
 // stay hardware index buffers, 16-bit, bound with command_list.hpp.
 //
 // Contract.
-//   Element types: five: float3, short4n, half2, ubyte4, ubyte4n.
-//   element_bytes gives 12, 8, 4, 4, 4.
+//   Element types: six: float3, short4n, half2, ubyte4, ubyte4n, ushort4n.
+//   element_bytes gives 12, 8, 4, 4, 4, 8. ushort4n is four little-endian
+//   16-bit unsigned integers, each c / 65535.
 //   Attributes: one slot per VertexAttribute, each at most once in a
 //   layout; the slot numbers are the shader's
 //   (vertex_fetch.hlsli, BW_ATTRIBUTE_*), and a change on either side is a
@@ -79,14 +80,16 @@ enum class VertexElementType : std::uint8_t {
   Half2,
   UByte4,
   UByte4Norm,
+  UShort4Norm,
 };
-inline constexpr std::uint32_t kVertexElementTypeCount = 5;
+inline constexpr std::uint32_t kVertexElementTypeCount = 6;
 
 [[nodiscard]] constexpr std::uint32_t element_bytes(VertexElementType type) noexcept {
   switch (type) {
   case VertexElementType::Float3:
     return 12;
   case VertexElementType::Short4Norm:
+  case VertexElementType::UShort4Norm:
     return 8;
   case VertexElementType::Half2:
   case VertexElementType::UByte4:

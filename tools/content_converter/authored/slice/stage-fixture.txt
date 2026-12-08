@@ -1,0 +1,10 @@
+# The closed manifest of `content_converter import-slice --set
+# stage-fixture` (bw/content_converter/slice_manifest.hpp): one small real
+# stage package of the stage export, with its sky, and only what it draws,
+# preloads and collides with; the tests' stage (tests/integration/hosts,
+# stage_line).
+set stage-fixture
+generation out/completion/generation/stages.json
+materials out/stages/export/materials.json
+subset
+package stage.03_e.default

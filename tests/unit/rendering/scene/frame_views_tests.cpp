@@ -27,7 +27,7 @@ s::SceneView view_at(const Vector3f& eye, float width) {
   s::SceneViewDescription d{};
   d.view_to_clip = Matrix4f::perspective(std::numbers::pi_v<float> / 2.0F, 1.0F, 1.0F, 100.0F);
   d.world_to_clip =
-      Matrix4f::look_at(eye, eye - Vector3f{0.0F, 0.0F, 1.0F}, Vector3f{0.0F, 1.0F, 0.0F}) *
+      Matrix4f::look_at(eye, eye - Vector3f{-1.0F, 0.0F, 0.0F}, Vector3f{0.0F, 0.0F, 1.0F}) *
       d.view_to_clip;
   d.eye = eye;
   d.viewport_width = width;
@@ -44,12 +44,12 @@ void planes_and_previous() {
   const Vector3f origin{0.0F, 0.0F, 0.0F};
   const s::SceneView view = view_at(origin, 100.0F);
   const std::array<Vector3f, s::kFrustumPlanes> outside{
-      Vector3f{-20.0F, 0.0F, -10.0F}, Vector3f{20.0F, 0.0F, -10.0F}, Vector3f{0.0F, -20.0F, -10.0F},
-      Vector3f{0.0F, 20.0F, -10.0F},  Vector3f{0.0F, 0.0F, -0.5F},   Vector3f{0.0F, 0.0F, -200.0F}};
+      Vector3f{10.0F, -20.0F, 0.0F}, Vector3f{10.0F, 20.0F, 0.0F}, Vector3f{10.0F, 0.0F, -20.0F},
+      Vector3f{10.0F, 0.0F, 20.0F},  Vector3f{0.5F, 0.0F, 0.0F},   Vector3f{200.0F, 0.0F, 0.0F}};
   for (std::size_t i = 0; i < s::kFrustumPlanes; ++i) {
     const s::Plane& p = view.planes[i];
     require(std::fabs((p.a * p.a) + (p.b * p.b) + (p.c * p.c) - 1.0F) < 1.0e-5F, i, "unit normal");
-    require(side(p, Vector3f{0.0F, 0.0F, -10.0F}) > 0.0F, i, "the centre is inside");
+    require(side(p, Vector3f{10.0F, 0.0F, 0.0F}) > 0.0F, i, "the centre is inside");
     for (std::size_t j = 0; j < s::kFrustumPlanes; ++j) {
       require((side(view.planes[j], outside[i]) < 0.0F) == (i == j), i,
               "outside this plane alone, in the stated order");
@@ -57,18 +57,18 @@ void planes_and_previous() {
   }
 
   s::FrameViews views;
-  views.begin_frame(view_at(Vector3f{1.0F, 0.0F, 0.0F}, 100.0F), false, 0.0);
+  views.begin_frame(view_at(Vector3f{0.0F, 1.0F, 0.0F}, 100.0F), false, 0.0);
   require(views.previous_main() == nullptr, "no frame before");
-  views.begin_frame(view_at(Vector3f{2.0F, 0.0F, 0.0F}, 100.0F), false, 0.3);
-  require(views.previous_main() != nullptr && views.previous_main()->eye.x == 1.0F,
+  views.begin_frame(view_at(Vector3f{0.0F, 2.0F, 0.0F}, 100.0F), false, 0.3);
+  require(views.previous_main() != nullptr && views.previous_main()->eye.y == 1.0F,
           "the frame before's main view is kept");
-  views.begin_frame(view_at(Vector3f{3.0F, 0.0F, 0.0F}, 100.0F), true, 0.4);
+  views.begin_frame(view_at(Vector3f{0.0F, 3.0F, 0.0F}, 100.0F), true, 0.4);
   require(views.previous_main() == nullptr, "a cut drops it");
-  views.begin_frame(view_at(Vector3f{4.0F, 0.0F, 0.0F}, 50.0F), false, 0.5);
+  views.begin_frame(view_at(Vector3f{0.0F, 4.0F, 0.0F}, 50.0F), false, 0.5);
   require(views.previous_main() == nullptr, "a size change drops it");
 
-  // After the cut at 0.4 both samples are (eye 3, 0.4). Rows: time, eye x,
-  // older and newer origin x, transition.
+  // After the cut at 0.4 both samples are (eye 3, 0.4). Rows: time, eye y,
+  // older and newer origin y, transition.
   struct Row {
     double seconds;
     float eye, older, newer, transition;
@@ -77,9 +77,9 @@ void planes_and_previous() {
                         Row{1.4, 7.0F, 3.0F, 6.0F, 5.0F / 6.0F},
                         Row{1.75, 8.0F, 6.0F, 8.0F, 1.0F / 3.0F}};
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    views.begin_frame(view_at(Vector3f{rows[i].eye, 0.0F, 0.0F}, 50.0F), false, rows[i].seconds);
+    views.begin_frame(view_at(Vector3f{0.0F, rows[i].eye, 0.0F}, 50.0F), false, rows[i].seconds);
     const s::SceneView& main = views.main();
-    require(main.detail_origins[0].x == rows[i].older && main.detail_origins[1].x == rows[i].newer,
+    require(main.detail_origins[0].y == rows[i].older && main.detail_origins[1].y == rows[i].newer,
             i, "the two samples");
     require(std::fabs(main.detail_transition - rows[i].transition) < 1.0e-5F, i, "the transition");
   }

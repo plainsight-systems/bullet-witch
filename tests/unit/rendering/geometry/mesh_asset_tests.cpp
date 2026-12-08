@@ -65,16 +65,19 @@ g::MeshAttributeRecord attribute(g::VertexAttribute a, g::VertexElementType t, s
   return {static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(t), stream, 0, offset};
 }
 
-// The minimal mesh: group 0 has two streams (position float3 in stream 0 at
-// stride 12; normal short4n at 0 and texture coordinate 1 half2 at 8 in
-// stream 1 at stride 12), 4 vertices, 6 indices, one draw with material 0
-// and bone map 0, morph set 0. Group 1 has one stream (position float3,
-// bone slots ubyte4 at 12, bone weights ubyte4n at 16, stride 20), 3
-// vertices, 3 indices, and two draws: material 1 with bone map 1, and no
-// material and no bone map at base vertex 1 ending exactly at the group's
-// last vertex. Two bone maps over three entries; skeleton
+// The minimal mesh, both groups deformable (rule 12): group 0 has position
+// float3 at 0 and normal short4n at 12 in stream 0 (stride 20) and
+// texture coordinate 1 half2 at 0 in stream 1 (stride 4), 4 vertices, 6
+// indices, one draw with material 0 and bone map 0, morph set 0. Group 1
+// has position float3 at 0 and normal short4n at 12 in stream 0 (stride
+// 20) and bone slots ubyte4 at 0, bone weights ubyte4n at 4 in stream 1
+// (stride 8), 3 vertices, 3 indices, and two draws with disjoint vertex
+// ranges (rule 13): material 1 with bone map 1 over vertices 0 and 1, and
+// no material and no bone map at base vertex 2 ending exactly at the
+// group's last vertex. Two bone maps over three entries; skeleton
 // "model.pw0.mesh.skeleton". Four clusters: draw 0's two triangles, draw 1
 // rigid to bone 7, draw 2; level 0 holds the first three, level 1 the last.
+// One track binding: "eye.u" to "texcoord0_offset_u" on draw 0.
 struct Mesh {
   std::vector<g::MeshGroupRecord> groups;
   std::vector<g::MeshDrawRecord> draws;
@@ -82,9 +85,10 @@ struct Mesh {
   std::vector<std::uint32_t> entries;
   std::vector<g::MeshClusterRecord> clusters;
   std::vector<g::MeshLevelRecord> levels;
-  std::array<Bytes, 3> streams;
+  std::array<Bytes, 4> streams;
   std::array<Bytes, 2> indices;
   std::string skeleton;
+  std::vector<g::MeshTrackBindingRecord> bindings;
   Bytes bytes;
 };
 
@@ -96,12 +100,12 @@ Mesh make_mesh() {
   Mesh m;
   g::MeshGroupRecord g0{};
   g0.attributes[0] = attribute(A::Position, T::Float3, 0, 0);
-  g0.attributes[1] = attribute(A::Normal, T::Short4Norm, 1, 0);
-  g0.attributes[2] = attribute(A::TexCoord0, T::Half2, 1, 8);
+  g0.attributes[1] = attribute(A::Normal, T::Short4Norm, 0, 12);
+  g0.attributes[2] = attribute(A::TexCoord0, T::Half2, 1, 0);
   g0.attribute_count = 3;
   g0.stream_count = 2;
-  g0.stride0 = 12;
-  g0.stride1 = 12;
+  g0.stride0 = 20;
+  g0.stride1 = 4;
   g0.vertex_count = 4;
   g0.index_count = 6;
   g0.first_draw = 0;
@@ -109,11 +113,13 @@ Mesh make_mesh() {
   g0.morph_set = 0;
   g::MeshGroupRecord g1{};
   g1.attributes[0] = attribute(A::Position, T::Float3, 0, 0);
-  g1.attributes[1] = attribute(A::BoneSlots, T::UByte4, 0, 12);
-  g1.attributes[2] = attribute(A::BoneWeights, T::UByte4Norm, 0, 16);
-  g1.attribute_count = 3;
-  g1.stream_count = 1;
+  g1.attributes[1] = attribute(A::Normal, T::Short4Norm, 0, 12);
+  g1.attributes[2] = attribute(A::BoneSlots, T::UByte4, 1, 0);
+  g1.attributes[3] = attribute(A::BoneWeights, T::UByte4Norm, 1, 4);
+  g1.attribute_count = 4;
+  g1.stream_count = 2;
   g1.stride0 = 20;
+  g1.stride1 = 8;
   g1.vertex_count = 3;
   g1.index_count = 3;
   g1.first_draw = 1;
@@ -122,8 +128,8 @@ Mesh make_mesh() {
   m.groups = {g0, g1};
   m.draws = {
       g::MeshDrawRecord{0, 0, 4, 0, 6, 0, 0, 0},
-      g::MeshDrawRecord{0, 0, 3, 0, 3, 1, 1, 0},
-      g::MeshDrawRecord{1, 0, 2, 0, 3, g::kNoMaterial, g::kNoBoneMap, 0},
+      g::MeshDrawRecord{0, 0, 2, 0, 3, 1, 1, 0},
+      g::MeshDrawRecord{2, 0, 1, 0, 3, g::kNoMaterial, g::kNoBoneMap, 0},
   };
   m.maps = {g::MeshBoneMapRecord{0, 2}, g::MeshBoneMapRecord{2, 1}};
   m.entries = {5, 7, 9};
@@ -134,15 +140,18 @@ Mesh make_mesh() {
       g::MeshClusterRecord{0, 3, 2, g::kNoClusterBone, {-4.0F, -5.0F, -6.0F}, {4.0F, 5.0F, 6.0F}},
   };
   m.levels = {g::MeshLevelRecord{0, 3, 1.0F, 0}, g::MeshLevelRecord{3, 1, 0.25F, 0}};
-  m.streams = {filled(48, 1), filled(48, 64), filled(60, 128)};
+  m.streams = {filled(80, 1), filled(16, 64), filled(60, 128), filled(24, 160)};
   m.indices = {filled(12, 200), filled(6, 220)};
-  m.skeleton = std::string(kSkeleton);
+  m.skeleton = std::string(kSkeleton) + "eye.utexcoord0_offset_u";
+  m.bindings = {g::MeshTrackBindingRecord{static_cast<std::uint32_t>(kSkeleton.size()), 5,
+                                          static_cast<std::uint32_t>(kSkeleton.size()) + 5U, 18, 0,
+                                          0}};
   return m;
 }
 
 // Header at 0, then groups, draws, bone maps, bone entries, the string
-// table, clusters, levels, and each group's stream and index bytes, each at the next 16-byte
-// boundary; the records' offsets and the header's counts are filled here.
+// table, clusters, levels, track bindings, and each group's stream and index bytes, each at the
+// next 16-byte boundary; the records' offsets and the header's counts are filled here.
 void lay_out(Mesh& m) {
   g::MeshPayloadHeader h{};
   h.group_count = static_cast<std::uint32_t>(m.groups.size());
@@ -152,13 +161,14 @@ void lay_out(Mesh& m) {
   h.bone_entry_count = static_cast<std::uint32_t>(m.entries.size());
   h.string_bytes = static_cast<std::uint32_t>(m.skeleton.size());
   h.skeleton_id_offset = 0;
-  h.skeleton_id_length = h.string_bytes;
+  h.skeleton_id_length = static_cast<std::uint32_t>(kSkeleton.size());
   h.bounds_max = {1.0F, 2.0F, 3.0F};
   h.bounds_min = {-1.0F, -2.0F, -3.0F};
   h.center = {0.0F, 0.5F, 0.0F};
   h.radius = 4.0F;
   h.cluster_count = static_cast<std::uint32_t>(m.clusters.size());
   h.level_count = static_cast<std::uint32_t>(m.levels.size());
+  h.track_binding_count = static_cast<std::uint32_t>(m.bindings.size());
   Bytes& b = m.bytes;
   b.assign(sizeof(g::MeshPayloadHeader), std::byte{});
   h.groups_offset = append_records(b, m.groups);
@@ -168,12 +178,15 @@ void lay_out(Mesh& m) {
   h.strings_offset = append(b, std::as_bytes(std::span(m.skeleton)));
   h.clusters_offset = append_records(b, m.clusters);
   h.levels_offset = append_records(b, m.levels);
+  h.track_bindings_offset = append_records(b, m.bindings);
   m.groups[0].stream0_offset = append(b, m.streams[0]);
   m.groups[0].stream0_size = static_cast<std::uint32_t>(m.streams[0].size());
   m.groups[0].stream1_offset = append(b, m.streams[1]);
   m.groups[0].stream1_size = static_cast<std::uint32_t>(m.streams[1].size());
   m.groups[1].stream0_offset = append(b, m.streams[2]);
   m.groups[1].stream0_size = static_cast<std::uint32_t>(m.streams[2].size());
+  m.groups[1].stream1_offset = append(b, m.streams[3]);
+  m.groups[1].stream1_size = static_cast<std::uint32_t>(m.streams[3].size());
   m.groups[0].index_offset = append(b, m.indices[0]);
   m.groups[1].index_offset = append(b, m.indices[1]);
   pad16(b);
@@ -229,14 +242,18 @@ void require_mesh_reads_back(const Mesh& m) {
   require(view.bone_entry(0) == 5U && view.bone_entry(1) == 7U && view.bone_entry(2) == 9U,
           "bone entries read back");
   require(view.skeleton_id() == kSkeleton, "skeleton id reads back");
+  require(view.track_binding_count() == 1U && view.track_binding(0).draw == 0U &&
+              view.track_binding_track(0) == "eye.u" &&
+              view.track_binding_parameter(0) == "texcoord0_offset_u",
+          "the track binding reads back");
 
   using A = g::VertexAttribute;
   using T = g::VertexElementType;
   g::VertexStreamLayout expected{};
   expected.attributes[0] = {A::Position, T::Float3, 0, 0};
-  expected.attributes[1] = {A::Normal, T::Short4Norm, 1, 0};
-  expected.attributes[2] = {A::TexCoord0, T::Half2, 1, 8};
-  expected.streams = {g::VertexStreamDescription{12}, g::VertexStreamDescription{12}};
+  expected.attributes[1] = {A::Normal, T::Short4Norm, 0, 12};
+  expected.attributes[2] = {A::TexCoord0, T::Half2, 1, 0};
+  expected.streams = {g::VertexStreamDescription{20}, g::VertexStreamDescription{4}};
   expected.attribute_count = 3;
   expected.stream_count = 2;
   require(view.layout(view.group(0)) == expected, "group 0's layout is its record's");
@@ -244,7 +261,7 @@ void require_mesh_reads_back(const Mesh& m) {
   const g::MeshGroupRecord g0 = view.group(0);
   const g::MeshGroupRecord g1 = view.group(1);
   const std::array streams{view.stream_bytes(g0, 0), view.stream_bytes(g0, 1),
-                           view.stream_bytes(g1, 0)};
+                           view.stream_bytes(g1, 0), view.stream_bytes(g1, 1)};
   for (std::size_t s = 0; s < streams.size(); ++s) {
     require(same_bytes(streams[s], m.streams[s]) && views_into(streams[s], m.bytes), s,
             "stream bytes view the payload's own bytes");
@@ -300,8 +317,8 @@ void rejections_named() {
           E::SectionOutOfBounds, 0, V::None},
       Row{"no groups", [](Bytes& b) { patch_header(b, [](H& h) { h.group_count = 0; }); },
           E::NoGroups, 0, V::None},
-      Row{"group 0 names element type 5",
-          [](Bytes& b) { patch_group(b, 0, [](G& r) { r.attributes[2].type = 5; }); },
+      Row{"group 0 names element type 6",
+          [](Bytes& b) { patch_group(b, 0, [](G& r) { r.attributes[2].type = 6; }); },
           E::AttributeUnknown, 0, V::None},
       Row{"group 0 names normal twice",
           [](Bytes& b) {
@@ -332,7 +349,7 @@ void rejections_named() {
           [](Bytes& b) { patch_draw(b, 2, [](D& r) { r.first_index = 3; }); },
           E::DrawIndexRangeInvalid, 2, V::None},
       Row{"draw 2's vertices past its group's",
-          [](Bytes& b) { patch_draw(b, 2, [](D& r) { r.base_vertex = 2; }); },
+          [](Bytes& b) { patch_draw(b, 2, [](D& r) { r.base_vertex = 3; }); },
           E::DrawVertexRangeInvalid, 2, V::None},
       Row{"draw 1's material at material_count",
           [](Bytes& b) { patch_draw(b, 1, [](D& r) { r.material = 2; }); }, E::MaterialOutOfRange,
@@ -340,6 +357,9 @@ void rejections_named() {
       Row{"draw 0's bone map at bone_map_count",
           [](Bytes& b) { patch_draw(b, 0, [](D& r) { r.bone_map = 2; }); }, E::BoneMapOutOfRange, 0,
           V::None},
+      Row{"draw 1's visibility at kVisibilityNumbers",
+          [](Bytes& b) { patch_draw(b, 1, [](D& r) { r.visibility = g::kVisibilityNumbers; }); },
+          E::DrawVisibilityInvalid, 1, V::None},
       Row{"bone map 1 past the entries",
           [](Bytes& b) {
             patch<g::MeshBoneMapRecord>(b, &H::bone_maps_offset, 1,
@@ -349,6 +369,34 @@ void rejections_named() {
       Row{"a skeleton id that does not validate (trailing separator)",
           [](Bytes& b) { patch_header(b, [](H& h) { h.skeleton_id_length = 15; }); },
           E::SkeletonIdInvalid, 0, V::None},
+      Row{"group 1's normal moved to stream 1",
+          [](Bytes& b) {
+            patch_group(b, 1, [](G& r) {
+              r.attributes[1].stream = 1;
+              r.attributes[1].offset = 8;
+              r.stride0 = 12;
+              r.stride1 = 16;
+              r.stream0_size = 36;
+              r.stream1_size = 48;
+            });
+          },
+          E::DeformableStreamsInvalid, 1, V::None},
+      Row{"draw 2 starting at group 1's vertex 1, inside draw 1",
+          [](Bytes& b) { patch_draw(b, 2, [](D& r) { r.base_vertex = 1; }); },
+          E::DrawVertexRangesOverlap, 2, V::None},
+      Row{"the track binding names draw 2, which has no material",
+          [](Bytes& b) {
+            patch<g::MeshTrackBindingRecord>(b, &H::track_bindings_offset, 0,
+                                             [](g::MeshTrackBindingRecord& r) { r.draw = 2; });
+          },
+          E::TrackBindingDrawInvalid, 0, V::None},
+      Row{"the track binding's parameter name is empty",
+          [](Bytes& b) {
+            patch<g::MeshTrackBindingRecord>(
+                b, &H::track_bindings_offset, 0,
+                [](g::MeshTrackBindingRecord& r) { r.parameter_length = 0; });
+          },
+          E::TrackBindingNameInvalid, 0, V::None},
   };
   for (std::size_t i = 0; i < rows.size(); ++i) {
     Bytes bytes = mesh.bytes;
@@ -428,8 +476,8 @@ void cluster_tables() {
   }
 }
 
-// Morph targets: group 3, 2 vertices, targets "blink" and "smile", each 16
-// delta bytes; header, records, deltas, strings at 16-byte boundaries.
+// Morph targets: group 3, 2 vertices, targets "blink" and "smile", each
+// 2 * kMorphDeltaBytes delta bytes; header, records, deltas, strings at 16-byte boundaries.
 struct Morphs {
   Bytes bytes;
   std::array<Bytes, 2> deltas;
@@ -437,7 +485,8 @@ struct Morphs {
 
 Morphs make_morphs() {
   Morphs m;
-  m.deltas = {filled(16, 1), filled(16, 100)};
+  m.deltas = {filled(std::size_t{2} * g::kMorphDeltaBytes, 1),
+              filled(std::size_t{2} * g::kMorphDeltaBytes, 100)};
   const std::string strings = "blinksmile";
   g::MorphTargetsPayloadHeader h{};
   h.group = 3;

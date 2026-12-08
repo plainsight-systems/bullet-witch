@@ -1,0 +1,40 @@
+# Aim: pw0_shoot_walk_fr_l looping on the base, with the aim `shoot` given a
+# point in world space (the engine's frame: her front is +x, her right +y,
+# up +z, metres) and
+# swept from ahead and to her left, to straight ahead, to her right and up,
+# then taken away. The aim's weight moves over its blend time, 0.25 s; a
+# dump frame is a drawn frame and ticks like the others, so "tick 3" then a
+# dump is the fourth tick after the request. Dumps: 4 and 19 ticks after
+# the first point (the weight fading in, then whole), then 15 ticks after
+# each later request.
+# Then, the base frozen at rate 0 so that only the aim moves bones, the
+# pose is exported with the aim at no weight, at full weight on the point
+# ahead and 16 ticks after the aim is taken away (script.hpp, contract 6).
+# Dumps and exports are written relative to the working directory.
+play base model.pw0.motion.compress.pw0_shoot_walk_fr_l loop
+tick 30
+aim shoot 10 -3 1.3
+tick 3
+dump left_fade.png
+tick 14
+dump left.png
+aim shoot 10 0 1.3
+tick 14
+dump ahead.png
+aim shoot 10 3 1.3
+tick 14
+dump right.png
+aim shoot 10 0 6
+tick 14
+dump up.png
+aim shoot off
+tick 14
+dump release.png
+rate base 0
+export aim_before
+aim shoot 10 0 1.3
+tick 15
+export aim_reached
+aim shoot off
+tick 15
+export aim_released

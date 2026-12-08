@@ -33,7 +33,11 @@ constexpr bw::shaders::SamplerIndex kSampler{3};
 mp::PayloadSpec masked_spec() {
   return {.switches = {{m::kBaseColorMapSwitch, 1},
                        {m::kNormalMapSwitch, 0},
-                       {m::kOcclusionReflectanceMapSwitch, 0}},
+                       {m::kOcclusionReflectanceMapSwitch, 0},
+                       {m::kBaseColor1MapSwitch, 0},
+                       {m::kVertexColorSwitch, 0},
+                       {m::kEnvironmentMapSwitch, 0},
+                       {m::kVertexLightSwitch, 0}},
           .scalars = {{m::kBlendModeParameter, 1.0F}, {m::kRoughness, 0.25F}},
           .vectors = {{m::kBaseColorTint, {0.5F, 0.25F, 0.125F, 1.0F}},
                       {m::kEmissive, {1.0F, 2.0F, 3.0F, 9.0F}}},
@@ -123,17 +127,21 @@ void mismatches_named() {
       {"no such template", [](mp::PayloadSpec& s, Bindings&) { s.template_name = "glass"; },
        E::TemplateUnknown, "glass"},
       {"a switch no template declares",
-       [](mp::PayloadSpec& s, Bindings&) { s.switches.emplace_back("environment_map", 1); },
-       E::SwitchUnknown, "environment_map"},
+       [](mp::PayloadSpec& s, Bindings&) { s.switches.emplace_back("illuminance_map", 1); },
+       E::SwitchUnknown, "illuminance_map"},
       {"a declared switch absent", [](mp::PayloadSpec& s, Bindings&) { s.switches.pop_back(); },
-       E::SwitchMissing, m::kOcclusionReflectanceMapSwitch},
+       E::SwitchMissing, m::kVertexLightSwitch},
       {"modulate is not drawn", [](mp::PayloadSpec& s, Bindings&) { s.scalars[0].second = 4.0F; },
        E::BlendModeUnsupported, std::nullopt},
       {"an occlusion and reflectance map without a base color map",
        [](mp::PayloadSpec& s, Bindings&) {
          s.switches = {{m::kBaseColorMapSwitch, 0},
                        {m::kNormalMapSwitch, 0},
-                       {m::kOcclusionReflectanceMapSwitch, 1}};
+                       {m::kOcclusionReflectanceMapSwitch, 1},
+                       {m::kBaseColor1MapSwitch, 0},
+                       {m::kVertexColorSwitch, 0},
+                       {m::kEnvironmentMapSwitch, 0},
+                       {m::kVertexLightSwitch, 0}};
          s.scalars[0].second = 0.0F;
          s.textures = {{m::kOcclusionReflectanceTexture, kBaseId}};
        },

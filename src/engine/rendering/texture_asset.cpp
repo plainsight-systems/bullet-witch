@@ -140,6 +140,9 @@ TextureAssetFailure decode_texture_asset(std::span<const std::byte> payload,
       return {E::RowPitchMismatch, i};
     }
   }
+  if ((header.flags & kTwoChannelNormal) != 0U) {
+    return {E::TwoChannelNormalRetired, 0};
+  }
   if ((header.flags & ~kKnownTextureFlags) != 0U) {
     return {E::FlagsUnknown, 0};
   }

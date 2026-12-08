@@ -71,6 +71,22 @@ flowchart LR
     default when contexts are applied, and is kept per profile.
 12. A mapping that names an action or a key that does not exist fails by
     name when its context is loaded.
+13. The window captures the cursor only when its host asks. The host's
+    capture policy is a pure value fed the window's events, in one of two
+    modes:
+
+    | Event | Capture during a press (a viewer) | Permanent capture (the game) |
+    |---|---|---|
+    | first focus | nothing | captures |
+    | press inside the focused window | captures | captures; the press is not the game's |
+    | last button released | releases | keeps |
+    | Escape | releases; a held button latches until all are up and a fresh press | same |
+    | focus lost | releases and forgets held buttons | same |
+    | focus returns | nothing | nothing until a press |
+    | close | releases for good | same |
+
+    The policy keeps what it wants apart from what the window holds, so a
+    refused capture is asked again only while it is still wanted.
 
 ## A frame
 
@@ -111,6 +127,7 @@ flowchart TD
 | Component | Lives in | Consumed by |
 |---|---|---|
 | Device adapters: keyboard, mouse, pads | `src/platform` | key state |
+| Cursor capture policy | `src/platform/window` | hosts |
 | Key state and accumulation | `src/engine/input` | evaluation |
 | Actions, mappings, contexts, modifiers, triggers | `src/engine/input` | controllers, game code |
 | A player's own keys, per profile | `src/engine/input` | contexts |

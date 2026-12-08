@@ -133,8 +133,11 @@ struct Culling::State {
   std::uint32_t pipelines_count{};
   const DepthHierarchy* hierarchy{};
   // The frame's handle of the instance records, which the instance,
-  // survivor and cluster kernels read.
+  // survivor and cluster kernels read, and of the geometry feed's bone and
+  // box buffers when the frame names a feed (invalid otherwise).
   graph::BufferHandle instances{};
+  graph::BufferHandle feed_bones{};
+  graph::BufferHandle feed_boxes{};
   std::array<Pass, kKernelCount + 3> passes{};
 };
 
@@ -147,6 +150,20 @@ namespace {
 
 CullingFailure failed(CullingError error, std::string detail) {
   return CullingFailure{error, std::move(detail)};
+}
+
+// A kernel's uses with the feed's bone and box buffers, Sampled, in its two
+// last slots when the frame names a feed (culling.hpp, CullingInputs::feed),
+// and without those slots otherwise.
+template <std::size_t N>
+std::span<const graph::BufferUse> with_feed(const CullingAccess::State& state,
+                                            std::array<graph::BufferUse, N>& uses) {
+  if (!state.feed_bones.valid()) {
+    return std::span<const graph::BufferUse>(uses).first(N - 2U);
+  }
+  uses[N - 2U] = graph::BufferUse{state.feed_bones, graph::Access::Sampled};
+  uses[N - 1U] = graph::BufferUse{state.feed_boxes, graph::Access::Sampled};
+  return uses;
 }
 
 OwnedBuffer& owned_buffer(CullingAccess::State& state, Owned which) {
@@ -441,6 +458,16 @@ CullingFailure declare_culling_phase_one(Culling& culling, rhi::Device& device,
   block.hierarchy_width = hierarchy.extent.width;
   block.hierarchy_height = hierarchy.extent.height;
   block.hierarchy_levels = hierarchy.levels;
+  // The geometry feed's buffers, read as raw floats (compute_shaders.hpp,
+  // contract 1).
+  state.feed_bones = {};
+  state.feed_boxes = {};
+  if (inputs.feed != nullptr) {
+    block.bones = inputs.feed->bones_index;
+    block.deformed_boxes = inputs.feed->boxes_index;
+    state.feed_bones = inputs.feed->bones;
+    state.feed_boxes = inputs.feed->boxes;
+  }
   state.instance_groups = groups;
   state.views_count = view_count;
   state.pipelines_count = pipeline_count;
@@ -467,28 +494,32 @@ CullingFailure declare_culling_phase_one(Culling& culling, rhi::Device& device,
   state.passes[4] = CullingAccess::State::Pass{&state, Kernel::CountRecords, 0};
   state.passes[5] = CullingAccess::State::Pass{&state, Kernel::WriteRecords, 0};
   const graph::BufferUse instances{state.instances, kRead};
-  const std::array<graph::BufferUse, 3> cull_instances{instances, use(Owned::Candidates, kWrite),
-                                                       use(Owned::InstanceGroups, kWrite)};
+  std::array<graph::BufferUse, 5> cull_instances{
+      instances, use(Owned::Candidates, kWrite), use(Owned::InstanceGroups, kWrite), {}, {}};
   graph.add_pass(graph::PassDeclaration{"culling one: instances", graph::PassKind::Compute, history,
-                                        cull_instances, state.passes[0]});
+                                        with_feed(state, cull_instances), state.passes[0]});
   const std::array<graph::BufferUse, 3> scan{use(Owned::InstanceGroups, kWrite),
                                              use(Owned::Segments, kWrite),
                                              use(Owned::Arguments, kWrite)};
   graph.add_pass(graph::PassDeclaration{
       "culling one: scan", graph::PassKind::Compute, {}, scan, state.passes[1]});
+  // The survivors kernel reads no buffer of the feed (compute_shaders.hpp,
+  // contract 1), so its pass declares none.
   const std::array<graph::BufferUse, 5> survivors{
       instances, use(Owned::Candidates, kRead), use(Owned::InstanceGroups, kRead),
       use(Owned::Segments, kRead), use(Owned::Survivors, kWrite)};
   graph.add_pass(graph::PassDeclaration{
       "culling one: survivors", graph::PassKind::Compute, {}, survivors, state.passes[2]});
-  const std::array<graph::BufferUse, 6> clusters{instances,
-                                                 use(Owned::Arguments, graph::Access::Arguments),
-                                                 use(Owned::Segments, kRead),
-                                                 use(Owned::Survivors, kRead),
-                                                 use(Owned::ClusterState, kWrite),
-                                                 use(Owned::ClusterGroups, kWrite)};
+  std::array<graph::BufferUse, 8> clusters{instances,
+                                           use(Owned::Arguments, graph::Access::Arguments),
+                                           use(Owned::Segments, kRead),
+                                           use(Owned::Survivors, kRead),
+                                           use(Owned::ClusterState, kWrite),
+                                           use(Owned::ClusterGroups, kWrite),
+                                           {},
+                                           {}};
   graph.add_pass(graph::PassDeclaration{"culling one: clusters", graph::PassKind::Compute, history,
-                                        clusters, state.passes[3]});
+                                        with_feed(state, clusters), state.passes[3]});
   const std::array<graph::BufferUse, 3> count{
       use(Owned::Segments, kRead), use(Owned::ClusterGroups, kWrite), use(Owned::Counts, kWrite)};
   graph.add_pass(graph::PassDeclaration{
@@ -523,14 +554,16 @@ void declare_culling_phase_two(Culling& culling, graph::FrameGraph& graph,
   state.passes[8] = CullingAccess::State::Pass{&state, Kernel::WriteRecords, kTwo};
   const std::array<graph::TextureUse, 1> hierarchy{
       graph::TextureUse{first_build, kRead, graph::Contents::Keep, 0}};
-  const std::array<graph::BufferUse, 6> clusters{graph::BufferUse{state.instances, kRead},
-                                                 use(Owned::Arguments, graph::Access::Arguments),
-                                                 use(Owned::Segments, kRead),
-                                                 use(Owned::Survivors, kRead),
-                                                 use(Owned::ClusterState, kWrite),
-                                                 use(Owned::ClusterGroups, kWrite)};
+  std::array<graph::BufferUse, 8> clusters{graph::BufferUse{state.instances, kRead},
+                                           use(Owned::Arguments, graph::Access::Arguments),
+                                           use(Owned::Segments, kRead),
+                                           use(Owned::Survivors, kRead),
+                                           use(Owned::ClusterState, kWrite),
+                                           use(Owned::ClusterGroups, kWrite),
+                                           {},
+                                           {}};
   graph.add_pass(graph::PassDeclaration{"culling two: clusters", graph::PassKind::Compute,
-                                        hierarchy, clusters, state.passes[6]});
+                                        hierarchy, with_feed(state, clusters), state.passes[6]});
   const std::array<graph::BufferUse, 3> count{
       use(Owned::Segments, kRead), use(Owned::ClusterGroups, kWrite), use(Owned::Counts, kWrite)};
   graph.add_pass(graph::PassDeclaration{

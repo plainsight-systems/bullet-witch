@@ -91,6 +91,14 @@ void order_cpu_draws(const SceneView& view, std::span<const InstanceRecord> reco
   std::sort(out.blended.begin(), out.blended.end(), [&](const CpuDraw& a, const CpuDraw& b) {
     const InstanceRecord& x = records[a.instance];
     const InstanceRecord& y = records[b.instance];
+    const bool x_background = (x.kind_and_flags & kInstanceBackground) != 0U;
+    const bool y_background = (y.kind_and_flags & kInstanceBackground) != 0U;
+    if (x_background != y_background) {
+      return x_background;
+    }
+    if (x_background) {
+      return a.instance < b.instance;
+    }
     if (x.sort_priority != y.sort_priority) {
       return x.sort_priority < y.sort_priority;
     }

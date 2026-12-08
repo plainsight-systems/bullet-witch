@@ -45,6 +45,9 @@ struct LoadedRig {
   // The rig's one Boom node, whose slot the rig's entry keeps; kNoBoom for
   // a rig without one.
   std::uint32_t boom{kNoBoom};
+  // How many CollisionPush nodes the rig holds, at most
+  // kMaxCollisionPushNodes; each keeps a PushState in the rig's entry.
+  std::uint32_t push_count{};
 };
 
 // A node with its slot's action resolved; the copied Node holds no view of
@@ -64,6 +67,9 @@ struct Speed {
   float pitch{};
 };
 
+// One state per CollisionPush node of a rig, in node order (contract 9).
+using PushStates = std::array<PushState, kMaxCollisionPushNodes>;
+
 struct MainEntry {
   std::uint32_t rig{};
   Blend blend{};
@@ -72,6 +78,7 @@ struct MainEntry {
   SlotValue slot{};
   bool first{true};
   Pose pose{};
+  PushStates push{};
 };
 
 struct LayerRig {
@@ -107,10 +114,31 @@ float wrap_then_clamp(float value, float wrap, const AxisClamp& clamp) noexcept 
   return value;
 }
 
-// Location moved by (x, y, z) along the pose's right, up and forward.
+// Location moved by (x, y, z) along the pose's forward, right and up.
 math::Vector3f move_in_pose(const math::Vector3f& location, float yaw, float pitch,
                             const Offset3& by) noexcept {
-  return location + right(yaw) * by.x + up(yaw, pitch) * by.y + forward(yaw, pitch) * by.z;
+  return location + forward(yaw, pitch) * by.x + right(yaw) * by.y + up(yaw, pitch) * by.z;
+}
+
+// One CollisionPush node on `location` (contract 9): the sweep from `safe`,
+// the factor of the hit, the state advanced and the location moved toward
+// `safe` by the damped factor. Returns the location the pose takes.
+math::Vector3f push_location(SweepQuery& query, const CollisionPushValues& values,
+                             const math::Vector3f& safe, const math::Vector3f& location,
+                             PushState& state, double step) {
+  if ((location - safe).length() <= 0.0F) {
+    return location;
+  }
+  const SweepHit hit = query.sweep_sphere(safe, location, values.radius, values.channel);
+  float factor = 0.0F;
+  if (hit.blocked) {
+    factor = (location - hit.location).length() / (location - safe).length();
+  }
+  state = advance_push(state, values, PushSample{hit.blocked, factor}, static_cast<float>(step));
+  if (state.damped > 0.0F) {
+    return location + (safe - location) * state.damped;
+  }
+  return location;
 }
 
 } // namespace
@@ -120,6 +148,7 @@ struct Evaluator::State {
   const input::PlayerInput* input{};
   Director* director{};
   ControlRotationSink* sink{};
+  SweepQuery* sweep{};
   Context context{};
   std::vector<LoadedRig> rigs{};
   std::vector<LoadedNode> nodes{};
@@ -162,9 +191,17 @@ struct Evaluator::State {
                                      settings.wrap_pitch, settings.clamp_pitch)};
   }
 
-  // A rig's nodes in order on `pose`, its booms reading `slot`.
-  [[nodiscard]] Pose run_rig(std::uint32_t rig_index, Pose pose, SlotValue slot) const noexcept {
+  // A rig's nodes in order on `pose`, its booms reading `slot`, its
+  // CollisionPush nodes keeping `push` (one state each, in node order) and
+  // advancing it by `step`. The pivot is the location a Boom rotated about.
+  // `push` is null for a rig of a persistent layer, which holds no
+  // CollisionPush node (evaluator.hpp, contract 9: such a rig is requested
+  // on the Main layer); a node met there is not run.
+  [[nodiscard]] Pose run_rig(std::uint32_t rig_index, Pose pose, SlotValue slot, PushStates* push,
+                             double step) const {
     const LoadedRig& rig = rigs[rig_index];
+    std::optional<math::Vector3f> pivot;
+    std::size_t push_index = 0;
     for (std::uint32_t index = 0; index < rig.node_count; ++index) {
       const Node& node = nodes[rig.first_node + index].node;
       switch (node.kind) {
@@ -183,6 +220,7 @@ struct Evaluator::State {
                 : move_in_pose(pose.location, pose.yaw_degrees, pose.pitch_degrees, node.offset);
         break;
       case NodeKind::Boom:
+        pivot = pose.location;
         pose.yaw_degrees = slot.yaw;
         pose.pitch_degrees = slot.pitch;
         pose.location =
@@ -195,6 +233,20 @@ struct Evaluator::State {
         pose.near_plane = node.lens.near_plane;
         pose.far_plane = node.lens.far_plane;
         break;
+      case NodeKind::CollisionPush: {
+        // Loading checked the count and that a sweep query is set
+        // (contract 1).
+        if (push == nullptr) {
+          break;
+        }
+        const math::Vector3f safe = node.collision.safe == SafePosition::Pivot && pivot.has_value()
+                                        ? *pivot
+                                        : context.owner_location;
+        pose.location =
+            push_location(*sweep, node.collision, safe, pose.location, (*push)[push_index], step);
+        ++push_index;
+        break;
+      }
       }
     }
     return pose;
@@ -212,11 +264,11 @@ struct Evaluator::State {
     MainEntry entry{};
     entry.rig = rig;
     entry.blend = Blend{};
+    // The first view starts where its owner faces.
+    entry.slot = SlotValue{facing_yaw_degrees(context.owner_rotation), 0.0F};
     if (entry_count > 0) {
       const MainEntry& top = entries[entry_count - 1];
-      if (rigs[top.rig].boom != kNoBoom) {
-        entry.slot = top.slot;
-      }
+      entry.slot = rigs[top.rig].boom != kNoBoom ? top.slot : SlotValue{};
       if (request.transition != nullptr) {
         entry.blend = request.transition->blend;
       } else if (const std::optional<Blend> found = find_transition(top.rig, rig);
@@ -258,7 +310,7 @@ struct Evaluator::State {
         entry.slot = turn(boom, entry.slot,
                           Speed{boom.node.slot.speed_yaw, boom.node.slot.speed_pitch}, step);
       }
-      pose = run_rig(entry.rig, pose, entry.slot);
+      pose = run_rig(entry.rig, pose, entry.slot, nullptr, step);
     }
     return pose;
   }
@@ -345,7 +397,17 @@ CameraFailure Evaluator::load_rigs(std::span<const RigDescription> rigs,
       }
     }
     std::size_t booms = 0;
+    std::size_t pushes = 0;
     for (const Node& node : rig.nodes) {
+      if (node.kind == NodeKind::CollisionPush) {
+        if (++pushes > kMaxCollisionPushNodes) {
+          return CameraFailure{CameraError::CollisionNodesFull, std::string(rig.name)};
+        }
+        if (state.sweep == nullptr) {
+          return CameraFailure{CameraError::NoSweepQuery, std::string(rig.name)};
+        }
+        continue;
+      }
       if (node.kind != NodeKind::Boom) {
         continue;
       }
@@ -369,6 +431,9 @@ CameraFailure Evaluator::load_rigs(std::span<const RigDescription> rigs,
       if (node.kind == NodeKind::Boom) {
         loaded.action = input.find_action(node.slot.action);
         rig.boom = static_cast<std::uint32_t>(state.nodes.size());
+      }
+      if (node.kind == NodeKind::CollisionPush) {
+        ++rig.push_count;
       }
       state.nodes.push_back(loaded);
     }
@@ -404,6 +469,8 @@ void Evaluator::set_director(Director* director) noexcept { state_->director = d
 void Evaluator::set_control_rotation_sink(ControlRotationSink* sink) noexcept {
   state_->sink = sink;
 }
+
+void Evaluator::set_sweep_query(SweepQuery* query) noexcept { state_->sweep = query; }
 
 Context& Evaluator::context() noexcept { return state_->context; }
 
@@ -484,7 +551,7 @@ const Evaluation& Evaluator::evaluate(double step) {
       if (rig.boom != kNoBoom) {
         entry.slot = state.turn(state.nodes[rig.boom], entry.slot, speed, step);
       }
-      entry.pose = state.run_rig(entry.rig, pose, entry.slot);
+      entry.pose = state.run_rig(entry.rig, pose, entry.slot, &entry.push, step);
     }
     Pose blended = state.entries[0].pose;
     for (std::size_t index = 0; index < count; ++index) {
@@ -516,7 +583,16 @@ const Evaluation& Evaluator::evaluate(double step) {
   const Pose pre_visual = pose;
   pose = state.run_layer(state.visual, pose, step);
 
-  state.evaluation = Evaluation{pose, pre_visual, cut, state.entry_count > 0, error};
+  state.evaluation = Evaluation{pose, pre_visual, cut, state.entry_count > 0, error, {}, 0};
+  // Contract 9: the top entry's damped factors, in node order.
+  if (state.entry_count > 0) {
+    const MainEntry& top = state.entries[state.entry_count - 1];
+    const std::uint32_t pushes = state.rigs[top.rig].push_count;
+    for (std::uint32_t index = 0; index < pushes; ++index) {
+      state.evaluation.push_factors[index] = top.push[index].damped;
+    }
+    state.evaluation.push_factor_count = pushes;
+  }
   if (state.sink != nullptr && state.evaluation.valid) {
     state.sink->set_control_rotation(pose.yaw_degrees, pose.pitch_degrees);
   }

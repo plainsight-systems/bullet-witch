@@ -39,7 +39,12 @@
 //   receives into the contract's events through the three pure functions
 //   below, each a unit test; the adapter keeps the held buttons from the
 //   down and up events it saw, reports button numbers 0, 1 and 2 only, and
-//   drops the OS's key auto-repeats.
+//   drops the OS's key auto-repeats. It keeps the named keys that are down
+//   from their events and the left shift's modifier changes, and reports
+//   each released when the window stops being key.
+//   set_title copies the title into a new string, which the OS refuses
+//   for bytes that are not UTF-8, and sets it as the window's title
+//   (window.hpp, Title).
 //   The destructor detaches the delegate, closes the window and releases
 //   it; the layer stays alive while a viewport retains it.
 //
@@ -67,8 +72,25 @@ inline constexpr std::uint16_t kVirtualKeyEqual = 0x18;
 inline constexpr std::uint16_t kVirtualKeyMinus = 0x1B;
 inline constexpr std::uint16_t kVirtualKeyLeftBracket = 0x21;
 inline constexpr std::uint16_t kVirtualKeyRightBracket = 0x1E;
+inline constexpr std::uint16_t kVirtualKeyF = 0x03;
+inline constexpr std::uint16_t kVirtualKeyQ = 0x0C;
+inline constexpr std::uint16_t kVirtualKeyE = 0x0E;
+inline constexpr std::uint16_t kVirtualKeySemicolon = 0x29;
+// Layout-independent: Space, the left shift (a modifier, which sends no key
+// down or up, only a modifier change carrying its code) and the function
+// keys, by their physical key.
+inline constexpr std::uint16_t kVirtualKeySpace = 0x31;
+inline constexpr std::uint16_t kVirtualKeyLeftShift = 0x38;
+inline constexpr std::uint16_t kVirtualKeyF1 = 0x7A;
+inline constexpr std::uint16_t kVirtualKeyF2 = 0x78;
+inline constexpr std::uint16_t kVirtualKeyF3 = 0x63;
+inline constexpr std::uint16_t kVirtualKeyF4 = 0x76;
+inline constexpr std::uint16_t kVirtualKeyF5 = 0x60;
+inline constexpr std::uint16_t kVirtualKeyF7 = 0x62;
+inline constexpr std::uint16_t kVirtualKeyF8 = 0x64;
 
-// The fifteen codes above to their Key; any other code is Key::Other.
+// The twenty-eight codes above to their Key; any other code is Key::Other.
+// The left shift's code names LeftShift for its modifier change.
 [[nodiscard]] constexpr Key key_from_virtual_code(std::uint16_t code) noexcept {
   switch (code) {
   case kVirtualKeyEscape:
@@ -101,6 +123,32 @@ inline constexpr std::uint16_t kVirtualKeyRightBracket = 0x1E;
     return Key::LeftBracket;
   case kVirtualKeyRightBracket:
     return Key::RightBracket;
+  case kVirtualKeyF:
+    return Key::F;
+  case kVirtualKeyQ:
+    return Key::Q;
+  case kVirtualKeyE:
+    return Key::E;
+  case kVirtualKeySemicolon:
+    return Key::Semicolon;
+  case kVirtualKeySpace:
+    return Key::Space;
+  case kVirtualKeyLeftShift:
+    return Key::LeftShift;
+  case kVirtualKeyF1:
+    return Key::F1;
+  case kVirtualKeyF2:
+    return Key::F2;
+  case kVirtualKeyF3:
+    return Key::F3;
+  case kVirtualKeyF4:
+    return Key::F4;
+  case kVirtualKeyF5:
+    return Key::F5;
+  case kVirtualKeyF7:
+    return Key::F7;
+  case kVirtualKeyF8:
+    return Key::F8;
   default:
     return Key::Other;
   }

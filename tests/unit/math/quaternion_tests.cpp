@@ -1,4 +1,5 @@
 // Unit test: public contracts of bw/math/rotation/quaternion.hpp.
+#include "bw/math/frame/basis.hpp"
 #include "bw/math/rotation/quaternion.hpp"
 
 #include "bw/testing/harness.hpp"
@@ -123,8 +124,34 @@ void contracts() {
   precision_contracts();
 }
 
+// (frame/basis.hpp, 1-5), (-z, x, y): Gram axes, det -1; rotations, transforms commute.
+void engine_frame_commutes() {
+  namespace m = bw::math;
+  const m::AxisBasis c{{2, 0, 1}, {-1, 1, 1}};
+  const std::array x{m::forward_axis<float>(), m::right_axis<float>(), m::up_axis<float>()};
+  const m::Vector3f t{0.3F, -1.2F, 2.5F}, a{1.0F, 2.0F, 0.5F}, b{-0.3F, 0.7F, 1.4F};
+  const Quaternion4f q = Quaternion4f::from_axis_angle(a.safe_normal(), 0.9F);
+  const Quaternion4f qe = m::to_engine_rotation(c, q), back{-q.x, -q.y, -q.z, q.w};
+  const m::Matrix4f me = m::to_engine_matrix(c, m::Matrix4f::rotation_translation(q, t));
+  const m::Matrix4f mq = m::Matrix4f::rotation_translation(qe, m::to_engine_point(c, t));
+  const m::Matrix4f id =
+      m::to_engine_matrix(c, m::Matrix4f::rotation_translation(back, back.rotate(-t))) * me;
+  float worst =
+      (m::to_engine_point(c, q.rotate(a)) - qe.rotate(m::to_engine_point(c, a))).length() +
+      (m::to_engine_axial(c, a.cross(b)) - m::to_engine_point(c, a).cross(m::to_engine_point(c, b)))
+          .length() +
+      std::fabs(x[0].cross(x[1]).dot(x[2]) - 1.0F) + static_cast<float>(m::determinant(c) + 1);
+  for (std::size_t i = 0; i < 16; ++i) {
+    worst += std::fabs(me.m[i / 4][i % 4] - mq.m[i / 4][i % 4]) +
+             std::fabs(id.m[i / 4][i % 4] - (i % 5 == 0 ? 1.0F : 0.0F)) +
+             (i < 9 ? std::fabs(x.at(i / 3).dot(x.at(i % 3)) - (i % 4 == 0 ? 1.0F : 0.0F)) : 0.0F);
+  }
+  require(worst <= 4.0e-6F, "Gram, det, commutation, inverse bind, axial sign");
+}
+
 using Scenario = bw::testing::Scenario<void>;
-constexpr std::array scenarios{Scenario{"quaternion", contracts}};
+constexpr std::array scenarios{Scenario{"quaternion", contracts},
+                               Scenario{"engine_frame_commutes", engine_frame_commutes}};
 } // namespace
 
 int main(int argc, char** argv) { return bw::testing::run_scenario(argc, argv, scenarios); }

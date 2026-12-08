@@ -1,0 +1,126 @@
+# The rig of the player character, Alicia (bw/content_converter/rig_text.hpp).
+# The values are the game's, except where a comment says they are ours.
+character pw0 pw1 pw2 pw3 pw4
+
+# The garment: the lower garment (on pw0 two side panels open at the front
+# and the back, on pw1 to pw3 a skirt), every bone its columns drive on these
+# models (the column roots zcp_0 to zcp_5 and the rows zr_00 to zr_25),
+# simulated as cloth. Ours: which geometry is cloth. The hair's bones, the
+# ones under the head (zr_60 to zr_87), stay on the chain below. The cone and
+# the block's gravity, damping and world damping are the game's, the chain's
+# own.
+garment skirt cone 60 zcp_ zr_0 zr_1 zr_2
+gravity 0 -6.125 0
+damping 0.25
+world_damping 0.3 0.45 0.3 0.7 0.5
+# Ours: the minimum bone size of the models' bodies, the middle of the
+# window in which every model gets its pelvis, thighs, shins and feet.
+body_min_size 0.17
+# The cloth's own wind: the chain's idle wind direction at unit length, at
+# the speed the game's idle strength of 4 stands for, 0.907 metres a second
+# (its gust strength of 30 is a wind of 6.8 metres a second, so 4 is 4 / 30
+# of 6.8).
+cloth_wind -0.834 0 0.357
+
+# The layer stack: the base; the upper body over it; an additive layer; and
+# the two additive face layers, one per shape pool of the character.
+layer base base
+layer upper override upper
+layer additive additive
+layer face1 additive
+layer face2 additive
+
+# The upper body: every bone whose per-bone flag in PW0's motion clips has
+# bit 1 set, which is the same in all 161 clips: the Spine subtree, less the
+# hair bones under the head, plus RightWeapon_b (65 bones).
+mask upper
+branch Spine 1
+bone zr_60 0
+bone zr_61 0
+bone zr_62 0
+bone zr_63 0
+bone zr_64 0
+bone zr_65 0
+bone zr_66 0
+bone zr_67 0
+bone zr_68 0
+bone zr_70 0
+bone zr_71 0
+bone zr_72 0
+bone zr_75 0
+bone zr_77 0
+bone zr_80 0
+bone zr_87 0
+bone RightWeapon_b 1
+
+chain hair
+step 0.0333333333 4
+gravity 0 -6.125 0
+cone 60
+idle_wind -0.7 0 0.3 4
+# A gust's speed in metres a second times 30 / 6.8 is the game's gust
+# strength on this chain's scale.
+gust_scale 4.4117647
+world_damping 0.3 0.45 0.3 0.7 0.5
+damping 0.25
+stiffness_per_length 0.125
+wind_per_length 0.0625
+link_per_length 0.25
+capsule Head 0.05 0.028 0 1 0 0 0.06 0.072
+capsule Spine3 0.02 0.01 0 0 0 1 0.1 0.12
+floor 0.03
+root 0 6
+root 1 7
+root 2 8
+root 3 9
+root 4 10
+root 5 11
+root 6 12
+root 7 13
+root 8 14
+node 0 - at 0 mask 4
+node 1 - at 1 mask 4
+node 2 - at 2 mask 4
+node 3 - at 3 mask 4
+node 4 - at 4 mask 4
+node 5 - at 5 mask 4
+node 6 - at 6 mask 4
+node 7 - at 7 mask 4
+node 8 - at 8 mask 4
+node 9 0 mid 0 18 mask 7
+node 10 1 mid 1 19 mask 7
+node 11 2 mid 2 20 mask 7
+node 12 3 mid 3 21 mask 7
+node 13 4 mid 4 22 mask 7
+node 14 5 mid 5 23 mask 7
+node 15 6 mid 6 24 mask 7
+node 16 7 mid 7 25 mask 7
+node 17 8 mid 8 26 mask 7
+node 18 9 bone bone zr_60 mask 7
+node 19 10 bone bone zr_61 mask 7
+node 20 11 bone bone zr_62 mask 7
+node 21 12 bone bone zr_63 mask 7
+node 22 13 bone bone zr_64 mask 7
+node 23 14 bone bone zr_65 mask 7
+node 24 15 bone bone zr_66 mask 7
+node 25 16 bone bone zr_67 mask 7
+node 26 17 bone bone zr_68 mask 7
+node 27 18 mid 18 32 mask 7
+node 28 19 mid 19 33 mask 7
+node 29 20 mid 20 34 mask 7
+node 30 23 mid 23 35 mask 7
+node 31 25 mid 25 36 mask 7
+node 32 27 bone bone zr_70 mask 7
+node 33 28 bone bone zr_71 mask 7
+node 34 29 bone bone zr_72 mask 7
+node 35 30 bone bone zr_75 mask 7
+node 36 31 bone bone zr_77 mask 7
+node 37 32 mid 32 39 mask 7
+node 38 36 mid 36 40 mask 7
+node 39 37 bone bone zr_80 mask 7
+node 40 38 bone bone zr_87 mask 7
+aim shoot Shoots_direction 0 0 -1 0.25 0
+turn Spine 0.25
+turn Spine1 0.25
+turn Spine2 0.25
+turn Spine3 0.25

@@ -21,7 +21,7 @@
 // (parameter_block.hpp, Float4x4).
 //
 // Shading, which the cube test's reference repeats exactly:
-//   shade = 0.25 + 0.75 * saturate(dot(normal.xyz, normalize(float3(0.4, 0.8, 0.45))))
+//   shade = 0.25 + 0.75 * saturate(dot(normal.xyz, normalize(float3(-0.45, 0.4, 0.8))))
 //   COLOR0 = float4(color0.rgb * shade, 1)
 // with the normal in object space as decoded.
 //
@@ -61,8 +61,7 @@ PulledMeshOutput main(uint vertex_id : SV_VertexID) {
   const float4 color = bw_load_ubyte4n(pulled_mesh_stream(streams, color_word), vertex,
                                        bw_attribute_offset(color_word));
 
-  const float shade =
-      0.25 + 0.75 * saturate(dot(normal.xyz, normalize(float3(0.4, 0.8, 0.45))));
+  const float shade = 0.25 + 0.75 * saturate(dot(normal.xyz, normalize(float3(-0.45, 0.4, 0.8))));
 
   PulledMeshOutput output;
   output.position = mul(float4(position, 1.0), PulledMeshDraw.world_to_clip);

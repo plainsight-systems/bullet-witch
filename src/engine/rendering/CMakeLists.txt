@@ -6,6 +6,11 @@
 # modules of their own under this directory.
 bw_header_interface(bw_texture_asset_headers "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(bw_texture_asset_headers INTERFACE bw_rhi_headers)
+# The development trace (BW_CAPTURE_TRACE, declared at the top level): the
+# stage scene's capture functions (stage_scene.hpp, contract 9) exist only
+# with it, so every includer of these headers sees one value.
+target_compile_definitions(bw_texture_asset_headers INTERFACE
+  BW_CAPTURE_TRACE=$<BOOL:${BW_CAPTURE_TRACE}>)
 add_library(bw_texture_asset texture_asset.cpp)
 target_link_libraries(bw_texture_asset PUBLIC bw_texture_asset_headers)
 # A model as the renderer holds it (public/bw/rendering/model_resources.hpp),
@@ -21,6 +26,7 @@ add_library(bw_model
   model_resources.cpp
   model_draw.cpp
   model_scene.cpp
+  stage_scene.cpp
   pulled_cube_fixture.cpp)
-target_link_libraries(bw_model PUBLIC bw_mesh_resources bw_texture_asset bw_content bw_materials
+target_link_libraries(bw_model PUBLIC bw_mesh_resources bw_geometry_feed bw_texture_asset bw_content bw_materials
   bw_material_buffer bw_scene bw_animation bw_math bw_postprocess bw_graph)

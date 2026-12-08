@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -203,11 +204,86 @@ void clocks_and_publication() {
           "every clock advanced by each step and the step is the last");
 }
 
+// A movement part that moves its object one metre along +x a tick.
+class Mover final : public bw::world::MovementFunction {
+public:
+  bw::world::Transform move(const bw::world::TickContext& /*context*/,
+                            const bw::world::Transform& current) override {
+    bw::world::Transform next = current;
+    next.location = current.location + bw::math::Vector3f{1.0F, 0.0F, 0.0F};
+    return next;
+  }
+};
+
+// (world.hpp, contract 8): the transform a movement part returns is the
+// object's, read and published, and another object is untouched; a
+// movement for an object the world did not make is UnknownObject.
+void movement() {
+  const auto world = bw::world::World::create({});
+  const auto moved = world->create_object({}).id;
+  const auto still = world->create_object({}).id;
+  Mover mover;
+  require(world->register_movement("mover", Stage::BeforeSimulation, moved, mover).ok(),
+          "the movement is registered");
+  require(world->register_movement("mover", Stage::BeforeSimulation, bw::world::ObjectId{9}, mover)
+                  .error == WorldError::UnknownObject,
+          "an unknown object is named");
+  static_cast<void>(world->tick(0.1));
+  static_cast<void>(world->tick(0.1));
+  const bw::world::Publication published = world->publication();
+  require(world->transform(moved).location == bw::math::Vector3f{2.0F, 0.0F, 0.0F} &&
+              published.objects[0].transform.location == bw::math::Vector3f{2.0F, 0.0F, 0.0F} &&
+              world->transform(still).location == bw::math::Vector3f{0.0F, 0.0F, 0.0F},
+          "the world writes what the movement returns");
+}
+
+// A participant and a camera director keeping the steps they are called with.
+struct Viewer final : bw::world::TickFunction, bw::camera::Director {
+  void tick(const bw::world::TickContext& c) override { ticks.push_back(c.clocks.step); }
+  std::size_t run(double step, std::span<bw::camera::RigRequest> /*out*/) override {
+    last = step;
+    return 0;
+  }
+  double last{};
+  std::vector<double> ticks;
+};
+
+// (world.hpp, contract 9; clocks.hpp, contract 3), r = 0.5: per row, the admitted and camera
+// steps, the world, unpaused, audio and real clocks, the participant's last step and its calls.
+void controlled_frames() {
+  using Row = std::pair<bw::world::PlaybackControls, std::array<double, 8>>;
+  const std::array rows{
+      Row{{false, 1.0, 0.0}, {0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.0}},
+      Row{{false, 0.25, 0.0}, {0.125, 0.125, 0.625, 0.625, 1.0, 1.0, 0.125, 1.0}},
+      Row{{true, 0.25, 0.0}, {0.0, 0.5, 0.625, 0.75, 1.0, 1.5, 0.125, 0.0}},
+      Row{{true, 0.25, 0.25}, {0.25, 0.25, 0.875, 0.875, 1.0, 2.0, 0.25, 1.0}},
+      Row{{true, 0.25, 0.0}, {0.0, 0.5, 0.875, 1.0, 1.0, 2.5, 0.25, 0.0}},
+  };
+  Viewer viewer;
+  const auto world = bw::world::World::create({});
+  const auto evaluator = bw::camera::Evaluator::create({});
+  evaluator->set_director(&viewer);
+  static_cast<void>(world->set_camera(*evaluator, world->create_object({}).id));
+  static_cast<void>(world->register_tick_function("participant", Stage::Late, viewer));
+  for (std::size_t r = 0; r < rows.size(); ++r) {
+    const std::size_t calls = viewer.ticks.size();
+    const bw::world::FrameReport report = world->frame(0.5, rows[r].first);
+    const bw::world::Clocks& c = world->clocks();
+    const auto called = static_cast<double>(viewer.ticks.size() - calls);
+    const std::array got{report.simulation_step, viewer.last, c.world, c.unpaused, c.audio, c.real,
+                         viewer.ticks.back(),    called};
+    require(report.ok() && report.simulated == (got[0] > 0.0) && got == rows[r].second, r,
+            "the frame ran, viewed and advanced as its controls say");
+  }
+}
+
 using Scenario = bw::testing::Scenario<void>;
 constexpr std::array kScenarios{
     Scenario{"tick_order", &tick_order},
     Scenario{"errors", &errors},
     Scenario{"clocks_and_publication", &clocks_and_publication},
+    Scenario{"movement", &movement},
+    Scenario{"controlled_frames", &controlled_frames},
 };
 
 } // namespace

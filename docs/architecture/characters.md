@@ -123,6 +123,21 @@ flowchart TD
 | Custom | the character's own rule | the character says |
 | None | no movement | the mode is set |
 
+## Walking, steps and the floor
+
+| Rule | What it does |
+|---|---|
+| Floor band | walking keeps the shape's bottom between a least and a greatest distance above the floor, moved to the band's middle when outside it |
+| Floor search | a downward sweep of the shape, its cylinder shortened, reaching a step height below the band while walking and a step height less the band while falling; an edge hit is swept again narrower; with no sweep hit, a line from the centre |
+| Walkable | a surface whose normal's up part is at least the kind's walkable value |
+| Ramp | a move along a walkable floor that is not level follows the floor's plane |
+| Step up | a blocking surface that is not walkable, met below the top of the shape's lower half and above its floor, is climbed by a sweep up a step height, the move, and a sweep down; the step is undone when it meets a start overlap, a rise above the step height, an unwalkable face toward the move or above the start, or a point outside the shape's edge |
+| Slide | what blocks and is not climbed takes the rest of the move along its surface, level on the ground; a second block slides along the crease of the two |
+| Standing | with no move the floor found before stands; the first tick after the character is put down finds the floor and moves it into the band |
+| Falling and landing | gravity adds to the vertical speed; a blocking walkable surface below the shape's lower half, over a walkable floor, lands it |
+| Facing | the yaw turns toward the asked yaw by at most the kind's rate times the step, the shorter way |
+| A character put down | at its spawn's place and facing; a controller possessing it starts its view behind that facing |
+
 ## Components and ownership
 
 | Component | Lives in | Consumed by |

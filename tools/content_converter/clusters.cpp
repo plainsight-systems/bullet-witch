@@ -22,9 +22,9 @@
 //   A draw whose index count is not a multiple of 3 is split the same way,
 //   the last cluster taking what remains; the encoder names
 //   DrawIndexRangeInvalid for it before it reads a cluster.
-//   "Its whole weight on one slot" is one weight byte 255 and the other
+//   "Its whole weight on one slot" is one 16-bit weight 65535 and the other
 //   three 0, read from BoneSlots of type UByte4 and BoneWeights of type
-//   UByte4Norm; a group whose bone attributes have other types has no
+//   UShort4Norm; a group whose bone attributes have other types has no
 //   rigid draw. A draw whose bone map is not in the mesh's table has no
 //   bone; the encoder names BoneMapOutOfRange for it.
 //   A draw's bone streams are those of a draw that can have a bone (a bone
@@ -37,7 +37,7 @@ namespace {
 using geometry::VertexAttribute;
 using geometry::VertexElementType;
 
-constexpr std::uint32_t kFullWeight = 255;
+constexpr std::uint32_t kFullWeight = 65535;
 constexpr std::uint32_t kBoneSlots = 4;
 
 std::optional<geometry::VertexAttributeDescription> find_attribute(const MeshGroupData& group,
@@ -96,7 +96,7 @@ std::optional<BoneInputs> bone_inputs(const MeshAssetData& mesh, const MeshGroup
   const auto slots = find_attribute(group, VertexAttribute::BoneSlots);
   const auto weights = find_attribute(group, VertexAttribute::BoneWeights);
   if (!slots || !weights || slots->type != VertexElementType::UByte4 ||
-      weights->type != VertexElementType::UByte4Norm) {
+      weights->type != VertexElementType::UShort4Norm) {
     return std::nullopt;
   }
   return BoneInputs{bytes_of(group, *slots), bytes_of(group, *weights)};
@@ -112,7 +112,7 @@ struct BoneBytes {
 std::optional<std::uint32_t> whole_slot(const BoneInputs& in, BoneBytes at) {
   std::optional<std::uint32_t> slot;
   for (std::uint32_t k = 0; k < kBoneSlots; ++k) {
-    const std::uint32_t weight = bytes::u8(in.weights.stream, at.weights + k);
+    const std::uint32_t weight = bytes::u16(in.weights.stream, at.weights + (std::size_t{2} * k));
     if (weight == kFullWeight && !slot) {
       slot = bytes::u8(in.slots.stream, at.slots + k);
     } else if (weight != 0U) {

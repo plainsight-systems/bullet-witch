@@ -170,6 +170,8 @@ inline constexpr std::string_view kLitTemplate = "lit";
 inline constexpr std::string_view kBaseColorTexture = "base_color";
 inline constexpr std::string_view kNormalTexture = "normal";
 inline constexpr std::string_view kOcclusionReflectanceTexture = "occlusion_reflectance";
+inline constexpr std::string_view kBaseColor1Texture = "base_color_1";
+inline constexpr std::string_view kEnvironmentTexture = "environment";
 // Vector records.
 inline constexpr std::string_view kBaseColorTint = "base_color_tint";
 inline constexpr std::string_view kEmissive = "emissive";
@@ -182,6 +184,7 @@ inline constexpr std::string_view kGrazingReflectance = "grazing_reflectance";
 inline constexpr std::string_view kFresnelExponent = "fresnel_exponent";
 inline constexpr std::string_view kSpecularTint = "specular_tint";
 inline constexpr std::string_view kReflectanceBaseLuminance = "reflectance_base_luminance";
+inline constexpr std::string_view kSpecularOcclusion = "specular_occlusion";
 inline constexpr std::string_view kOpacityFacing = "opacity_facing";
 inline constexpr std::string_view kOpacityGrazing = "opacity_grazing";
 inline constexpr std::string_view kOpacityFresnelExponent = "opacity_fresnel_exponent";
@@ -190,6 +193,10 @@ inline constexpr std::string_view kOpacityMaskThreshold = "opacity_mask_threshol
 inline constexpr std::string_view kBaseColorMapSwitch = "base_color_map";
 inline constexpr std::string_view kNormalMapSwitch = "normal_map";
 inline constexpr std::string_view kOcclusionReflectanceMapSwitch = "occlusion_reflectance_map";
+inline constexpr std::string_view kBaseColor1MapSwitch = "base_color_1_map";
+inline constexpr std::string_view kVertexColorSwitch = "vertex_color";
+inline constexpr std::string_view kEnvironmentMapSwitch = "environment_map";
+inline constexpr std::string_view kVertexLightSwitch = "vertex_light";
 
 } // namespace bw::materials
 

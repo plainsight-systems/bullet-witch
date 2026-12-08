@@ -31,8 +31,9 @@
 //   1. The shaders and what each stage computes are depth_shaders.hpp's.
 //   2. prepare(device, table) makes one pipeline per key of the table
 //      that has none: the depth format given at creation, depth tested
-//      LessEqual and written, no color target, no
-//      cull, triangle lists. A missing artifact or a refused pipeline is
+//      LessEqual and written, no color target, back faces culled
+//      (rhi::CullMode::Clockwise; bw/rendering/model_draw.hpp, contract 2,
+//      says why), triangle lists. A missing artifact or a refused pipeline is
 //      returned by name and the pass keeps what it had.
 //   3. declare_depth_draw(pass, graph, inputs) declares one Raster pass
 //      with `inputs.depth` DepthWrite and `inputs.contents`, reading the
@@ -78,6 +79,15 @@ struct DepthDrawInputs {
   const GeometryBuffers* geometry_buffers{};
   // The buffer holding the frame's View block (view.hpp, kViewSlot).
   rhi::Buffer* view_block{};
+  // The geometry feed's frame, or null when the scene holds no skinned
+  // instance: the draw declares its bone and copy buffers Sampled and
+  // names the bone buffer in RecordDraw::bones, so the records' vertex
+  // shader fetches as draw_records.hpp's contract 2a states.
+  const geometry::FeedFrame* feed{};
+  // The material buffer's handle in this frame's graph when the frame
+  // declared a material upload (materials/material_buffer.hpp, contract
+  // 5a), which the draw then declares Sampled; invalid otherwise.
+  graph::BufferHandle materials{};
 };
 
 class DepthPass {

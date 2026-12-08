@@ -19,6 +19,10 @@ endforeach()
 # library.
 add_test(NAME unit.window.input_buffer COMMAND window_event_queue_tests input_buffer)
 set_tests_properties(unit.window.input_buffer PROPERTIES TIMEOUT 10)
+# The host's cursor capture policy (cursor_capture.hpp), one scenario: the
+# policy is in the same platform-neutral library.
+add_test(NAME unit.window.capture_policy COMMAND window_event_queue_tests capture_policy)
+set_tests_properties(unit.window.capture_policy PROPERTIES TIMEOUT 10)
 
 # Unit: the pure window decisions (window.hpp, validate_window_description,
 # decide_mode_request, mode_request_error) and the macOS adapter's pure input

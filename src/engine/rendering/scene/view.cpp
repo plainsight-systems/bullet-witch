@@ -41,7 +41,7 @@ std::optional<PerspectiveView> frame_sphere(const math::Vector3f& center, float 
   }
   PerspectiveView view{};
   view.target = center;
-  view.eye = center + math::Vector3f{0.0F, 0.0F, distance};
+  view.eye = center + math::Vector3f{-distance, 0.0F, 0.0F};
   // look_at needs the eye apart from the target by more than its tolerance;
   // a sphere too small, or too far from the origin for a float to hold the
   // step, does not give that.

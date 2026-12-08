@@ -13,7 +13,7 @@
 // Contract (the header's): the first failure in MorphTargetsError order is
 // named, each check a pass over every target before the next check runs.
 // Records are copied out of the bytes; nothing is read before the bytes it
-// lives in are known to be within the payload. The half values are not
+// lives in are known to be within the payload. The delta floats are not
 // decoded.
 //
 // Readings of the header that the checks encode:

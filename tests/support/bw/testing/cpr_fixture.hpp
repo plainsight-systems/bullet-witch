@@ -356,17 +356,21 @@ struct ModelSpec {
   bool nested_vdcl1 = false;
 };
 
-inline constexpr std::array<float, 16> kBounds{1.0F, 2.0F, 3.0F, 1.0F, -1.0F, -2.0F, -3.0F, 1.0F,
-                                               0.0F, 0.5F, 0.0F, 1.0F, 4.0F,  0.0F,  0.0F,  1.0F};
+// The stored box (max, min, centre, radius), asymmetric in z.
+inline constexpr std::array<float, 16> kBounds{1.0F, 2.0F, 3.0F, 1.0F, -1.0F, -2.0F, -1.0F, 1.0F,
+                                               0.0F, 0.5F, 1.0F, 1.0F, 4.0F,  0.0F,  0.0F,  1.0F};
 
 // Group 0, the first CNKH: position in stream 1 (float3, stride 12); normal
 // short4n at 0, texture coordinate 1 half2 at 8, bone slots ubyte4 at 12,
 // bone weights ubyte4n at 16 in stream 0 (stride 20); 4 vertices, 6
 // indices; a kns2 material with CF1I, TR (BTX0 0, NMAP 1), SSSM and SRS;
-// GENV; a DGRP holding a DVOL with a bone map and a draw, and a DVOL with a
-// draw and no map. Group 1, the second CNKH: position float3 at 0, normal
+// GENV; a DGRP holding a DVOL with a bone map and a draw of vertices 0 to
+// 2, and a DVOL with a draw and no map of vertex 3 alone (its one triangle
+// degenerate), so the skinned group's draw vertex ranges are disjoint
+// (mesh_asset.hpp, rule 13). Group 1, the second CNKH: position float3 at 0, normal
 // short4n at 12, texture coordinate 1 half2 at 20 (stride 24); 3 vertices,
-// 3 indices; a knsC material with no knsS of its own; TANM; a DGRP holding
+// 3 indices; a knsC material with no knsS of its own; a TANM of first word
+// 2, which no track binding takes; a DGRP of number 7 holding
 // one draw directly.
 inline Bytes model_header(const ModelSpec& s) {
   Bytes cnkh0 = join({
@@ -389,8 +393,8 @@ inline Bytes model_header(const ModelSpec& s) {
              {holder("DVOL", 0,
                      {chunk("knsC", mctl({list("CM1R", {{"JINT", words({0, 5, 0})},
                                                         {"JINT", words({0, 9, s.cm1r_slot1})}})})),
-                      dip(4, 0, 4, 0, 1)}),
-              holder("DVOL", 1, {dip(s.dip1_type, 0, 4, 3, 1)})}),
+                      dip(4, 0, 3, 0, 1)}),
+              holder("DVOL", 1, {dip(s.dip1_type, 3, 1, 3, 1)})}),
   });
   const Bytes buffers1 = join({
       vdcl({element({0, 0, 2, 0, 0}), element({0, 12, s.group1_normal_type, 3, 0}),
@@ -404,8 +408,8 @@ inline Bytes model_header(const ModelSpec& s) {
       s.no_materials ? Bytes{}
                      : chunk("knsC", mctl({cf1i({s.cf1i_count1, 20.0F}),
                                            list("TR  ", {{"BTX0", words({0, 2, 0})}})})),
-      chunk("TANM", words({1, 2})),
-      s.nested_vdcl1 ? holder("DGRP", 0, {buffers1, draw1}) : holder("DGRP", 0, {draw1}),
+      chunk("TANM", words({2, 2})),
+      s.nested_vdcl1 ? holder("DGRP", 7, {buffers1, draw1}) : holder("DGRP", 7, {draw1}),
   });
   Bytes h = text_bytes(s.magic);
   append_u32(h, 0x11223344U);
@@ -468,7 +472,7 @@ inline Model build_model(const ModelSpec& s) {
     index1[i] = static_cast<std::byte>(i / 2);
     index1[i + 1] = std::byte{0};
   }
-  const Bytes index0 = words({0x00010000U, 0x00000002U, 0x00030002U});
+  const Bytes index0 = words({0x00010000U, 0x00000002U, 0x00000000U});
   m.records = {
       {"USER", s.header_name, "", model_header(s), Bytes(16), {}, {}},
       {"DXVB", "vertex_000.bin", "", counting(std::size_t{80}, 1), Bytes(32), {}, {}},

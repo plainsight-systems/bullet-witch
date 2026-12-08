@@ -263,6 +263,7 @@ shaders and runs on every target; it is the reference for image comparison.
 |---|---|---|
 | Pass list, surface data layout, term targets, source selection | `src/engine/rendering/passes` | render graph, materials, lighting system |
 | Instances, views, culling, draw records, the depth hierarchy | `src/engine/rendering/scene`, described in [scene](scene.md) | every pass |
+| A stage package as one scene, drawn into the frame's depth and scene colour before the characters on it, which draw onto the same two | `src/engine/rendering`, described in [scene](scene.md) | `game_host` |
 | Deformed copies, bone buffer, boxes of dispatched instances | `src/engine/rendering/geometry`, described in [geometry feed](geometry.md) | culling, every pass |
 | Forward pass: CPU order, sprites, ribbons, mesh particles, distortion | `src/engine/rendering/passes`, described in [transparency](transparency.md) | render graph |
 | Decal pass | `src/engine/rendering/passes`, described in [decals](decals.md) | render graph |

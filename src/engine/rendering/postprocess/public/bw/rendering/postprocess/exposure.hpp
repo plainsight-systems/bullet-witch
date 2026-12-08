@@ -126,6 +126,22 @@
 //      `shader_directory` and makes the texels, their views and blocks and
 //      the pipelines; a failure is returned by name with a detail text and
 //      `out` is left empty.
+//   11. Development capture only (BW_CAPTURE_TRACE; a build without it has
+//      none of this). exposure_histogram(exposure) is the histogram buffer
+//      the last declare_exposure declared, a frame-only buffer of
+//      kHistogramBuckets buckets, bucket i at byte 8i as a low word and a
+//      carry word; histogram_bucket_value(low, carry) is the bucket's
+//      value as the adaptation reads it, carry * 2^32 / 2^19 + low / 2^19
+//      (contract 3's weights in samples). The handle is the frame's, as
+//      every graph handle: a caller marks it for readback before the
+//      graph compiles. create_fixed_exposure(device, shader_directory,
+//      exposure, out) is create_exposure with both texels made holding
+//      `exposure` and an adaptation pass that records nothing, so on every
+//      frame the factor f_N and the adapted texel e_N are both `exposure`:
+//      the manual exposure, applied to the light as it is written and at
+//      the grade alike, with no metering into either. The histogram pass
+//      still records, so the frame's meter can be read. Precondition:
+//      exposure > 0 and finite.
 //
 // Notes. The factor is a texture, not a constant read back (invariant 1).
 // The calibration is 1.2; it places the EV100 scale and the range's ends
@@ -286,6 +302,15 @@ void declare_exposure(Exposure& exposure, graph::FrameGraph& graph, const Exposu
 // a 1 by 1 texel the pass declared Sampled: the frame's, from
 // begin_exposure_frame, for a frame on the chain.
 void bind_pre_exposure(rhi::CommandList& list, const FramePreExposure& pre_exposure);
+
+#if BW_CAPTURE_TRACE
+// Contract 11.
+[[nodiscard]] graph::BufferHandle exposure_histogram(const Exposure& exposure) noexcept;
+[[nodiscard]] float histogram_bucket_value(std::uint32_t low, std::uint32_t carry) noexcept;
+[[nodiscard]] ExposureFailure create_fixed_exposure(rhi::Device& device,
+                                                    const std::filesystem::path& shader_directory,
+                                                    float exposure, Exposure& out);
+#endif // BW_CAPTURE_TRACE
 
 } // namespace bw::postprocess
 

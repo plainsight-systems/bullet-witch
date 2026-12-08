@@ -116,7 +116,10 @@ flowchart LR
     its bounds are computed on the CPU from its pose, as the scene states. A
     dispatched instance's rigid-to-bone clusters follow this rule and its
     weighted clusters the dispatch; the unit of every per-cluster rule is
-    the cluster.
+    the cluster. A rigid-to-bone draw in a group with active shapes takes
+    its shapes from the copy, which holds them before any bone, and its
+    bone from the vertex shader after them, so shapes come before bones
+    for it too.
 11. On a traced target a dispatched instance's acceleration structure is
     built over its current copy; the feed signals refit each frame, and
     rebuild when the summed surface area of the pose-transformed per-bone
@@ -140,9 +143,13 @@ flowchart LR
     dispatched, and over the mesh's stream 0 otherwise, applying a
     rigid-to-bone draw's bone, and writes positions.
 13. Every dispatch is sized from counts the mesh and the instance carry. A
-    copy, a delta buffer, a write-out buffer or a bone range that cannot be
-    allocated fails by name; nothing is skipped or drawn in bind pose in its
-    place.
+    copy, a delta buffer, a write-out buffer or a bone range that cannot
+    be allocated fails by name; nothing is skipped or
+    drawn in bind pose in its place.
+14. A mesh is in the world's frame (world.md, invariant 17). A front face
+    runs counter-clockwise seen from its front; the axes are left-handed,
+    so (b - a) x (c - a) of a front face points to its back. A tangent's
+    sign gives the bitangent as sign times normal x tangent.
 
 ## The frame
 
@@ -188,7 +195,7 @@ flowchart LR
 
 | Datum | Form |
 |---|---|
-| Influence | four bone slots of one byte and four weights of one byte per vertex, as the vertex format stores them |
+| Influence | four bone slots of one byte and four weights of sixteen bits per vertex, each over 65535, as the vertex format stores them |
 | Bone map | per draw, up to thirty-two skeleton bone indices, cooked with the mesh |
 | Skinning transform | three rows of four floats per bone, model space times inverse bind, in skeleton bone order |
 | Bone buffer | one buffer, a range per skinned instance, two slots per range |
@@ -216,7 +223,7 @@ same for the same pose whatever the dispatch order.
 |---|---|---|
 | Deformable stream | stream 0 of a skinned or shaped mesh: position, normal, tangent | the converter |
 | Bone maps | per draw, with the rigid-to-bone mark and bone index where every weight is one | the converter |
-| Shapes | per group, a position delta and a normal delta for every vertex per target, named, as the morph set asset | the converter |
+| Shapes | per group, a position delta and a normal delta for every vertex per target, each three single-precision floats, named, as the morph set asset | the converter |
 | Rest box per bone | per skinned mesh, one box per bone | the converter |
 | Pose | skinning transforms per bone | animation, each frame it changes |
 | Weight tracks | one float per named track | animation, every frame |
@@ -245,5 +252,5 @@ material system, which owns the vertex offset function and declares its
 displacement; content, which cooks the stream split, the maps, the shapes
 and the rest boxes and decides nothing about their use; the ray tracing
 capability, which owns acceleration structures and takes the feed's copy and
-signal. How a pose is produced, how blended draws are ordered, and how
-particles make their vertices are outside this document.
+signal. How a pose is produced and how blended draws are ordered are
+outside this document.

@@ -43,6 +43,7 @@ Bytes mesh_payload() {
     group.stride0 = 12;
     group.vertex_count = 4;
     group.stream0_size = 48;
+    group.morph_set = g::kNoMorphSet;
   }
   groups[0].index_count = 6;
   groups[0].draw_count = 1;

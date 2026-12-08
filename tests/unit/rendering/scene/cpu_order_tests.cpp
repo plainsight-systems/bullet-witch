@@ -37,8 +37,8 @@ std::vector<std::uint32_t> instances(const std::vector<s::CpuDraw>& draws) {
 void key_and_frustum() {
   s::SceneViewDescription d{};
   d.view_to_clip = Matrix4f::perspective(std::numbers::pi_v<float> / 2.0F, 1.0F, 1.0F, 100.0F);
-  d.world_to_clip = Matrix4f::look_at(Vector3f{0.0F, 0.0F, 0.0F}, Vector3f{0.0F, 0.0F, -1.0F},
-                                      Vector3f{0.0F, 1.0F, 0.0F}) *
+  d.world_to_clip = Matrix4f::look_at(Vector3f{0.0F, 0.0F, 0.0F}, Vector3f{1.0F, 0.0F, 0.0F},
+                                      Vector3f{0.0F, 0.0F, 1.0F}) *
                     d.view_to_clip;
   const s::SceneView view = s::make_scene_view(d);
 
@@ -68,7 +68,7 @@ void key_and_frustum() {
     r.kind_and_flags =
         static_cast<std::uint32_t>(rows[i].kind) | (rows[i].live ? s::kInstanceLive : 0U);
     r.sort_priority = rows[i].priority;
-    r.bounds_center = {0.0F, 0.0F, -rows[i].depth};
+    r.bounds_center = {rows[i].depth, 0.0F, 0.0F};
     r.bounds_extent = {1.0F, 1.0F, 1.0F};
   }
   s::CpuOrder order;

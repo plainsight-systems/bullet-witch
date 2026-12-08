@@ -1,5 +1,8 @@
 #include "bw/content_converter/asset_data.hpp"
 
+#include "bw/animation/clip_asset.hpp"
+#include "bw/animation/clip_set_asset.hpp"
+#include "bw/animation/rig_asset.hpp"
 #include "bw/animation/skeleton_asset.hpp"
 #include "bw/content/asset_id.hpp"
 #include "bw/content/cooked_asset.hpp"
@@ -23,7 +26,7 @@
 #include <vector>
 
 // Responsibility: the out-of-line part of bw/content_converter/asset_data.hpp:
-// the five payload encoders and the cooked frame.
+// the payload encoders and the cooked frame.
 //
 // Contract (the header's): each encoder lays the sections out in the order
 // its layout header states, every section at the next 16-byte boundary with
@@ -50,6 +53,23 @@
 //   stops the process.
 //   String tables hold each string once per use, in record order, with no
 //   terminators and no sharing, so equal data gives equal bytes.
+//   Clip: a keyed channel is one whose times are not empty; its values
+//   must be times.size() * key_bytes(encoding) bytes, else the clip is
+//   refused as KeysOutOfBounds for the bone track (or weight track) that
+//   holds it, the layout having no place for the excess. The key block
+//   holds, per keyed channel in record order (bone tracks' rotation,
+//   translation and scale, then weight tracks), its times and then its
+//   values, each at the next 4-byte boundary of the block. A blend time
+//   that is present sets its flag.
+//   Skeleton: a control point whose bones and weights differ in count, or
+//   an absent one with influences, is refused as ControlPointInvalid for
+//   that point, before any byte is written. The rig id, then the secondary
+//   id, are the last strings of the table; an empty one adds no byte.
+//   Rig: names are added to the string table in section order (layers,
+//   mask entries, aims' names and end bones, turns, groups); an empty name
+//   is written as offset 0 and length 0.
+//   Mesh: the string table holds the skeleton id, then the track
+//   bindings' names; an empty id adds no byte.
 namespace bw::content_converter {
 
 namespace {
@@ -130,7 +150,7 @@ std::vector<std::byte> u16_bytes(const std::vector<std::uint16_t>& values) {
 
 // The bytes a mesh needs, checked against the u32 offsets before building.
 std::uint64_t mesh_bytes(const MeshAssetData& data) noexcept {
-  std::uint64_t total = sizeof(geometry::MeshPayloadHeader) + kAlignment * 10U;
+  std::uint64_t total = sizeof(geometry::MeshPayloadHeader) + kAlignment * 11U;
   total += data.groups.size() * sizeof(geometry::MeshGroupRecord);
   total += data.draws.size() * sizeof(geometry::MeshDrawRecord);
   total += data.bone_maps.size() * sizeof(geometry::MeshBoneMapRecord);
@@ -140,8 +160,11 @@ std::uint64_t mesh_bytes(const MeshAssetData& data) noexcept {
   total += data.skeleton_id.size();
   total += data.clusters.size() * sizeof(geometry::MeshClusterRecord);
   total += data.levels.size() * sizeof(geometry::MeshLevelRecord);
+  for (const MeshTrackBindingData& b : data.track_bindings) {
+    total += sizeof(geometry::MeshTrackBindingRecord) + b.track.size() + b.parameter.size();
+  }
   for (const MeshGroupData& g : data.groups) {
-    total += g.stream0.size() + g.stream1.size() + (g.indices.size() * 2U) + (kAlignment * 3U);
+    total += g.stream0.size() + g.stream1.size() + (g.indices.size() * 2U) + (kAlignment * 4U);
   }
   return total;
 }
@@ -175,6 +198,13 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
   h.bone_entry_count = u32(entries.size());
   Strings strings;
   const Strings::Slice skeleton = strings.add(data.skeleton_id);
+  std::vector<geometry::MeshTrackBindingRecord> bindings;
+  for (const MeshTrackBindingData& b : data.track_bindings) {
+    const Strings::Slice track = strings.add(b.track);
+    const Strings::Slice parameter = strings.add(b.parameter);
+    bindings.push_back({track.offset, track.length, parameter.offset, parameter.length, b.draw, 0});
+  }
+  h.track_binding_count = u32(bindings.size());
   h.string_bytes = u32(strings.bytes().size());
   h.skeleton_id_offset = skeleton.offset;
   h.skeleton_id_length = skeleton.length;
@@ -194,6 +224,7 @@ std::vector<std::byte> encode_mesh_asset(const MeshAssetData& data, EncodeFailur
   h.strings_offset = u32(out.append(strings.bytes()));
   h.clusters_offset = u32(out.append(std::as_bytes(std::span(data.clusters))));
   h.levels_offset = u32(out.append(std::as_bytes(std::span(data.levels))));
+  h.track_bindings_offset = u32(out.append(std::as_bytes(std::span(bindings))));
   for (std::size_t g = 0; g < data.groups.size(); ++g) {
     const MeshGroupData& group = data.groups[g];
     const geometry::VertexStreamLayout& layout = group.layout;
@@ -284,17 +315,28 @@ std::vector<std::byte> encode_skeleton_asset(const SkeletonAssetData& data,
                                              EncodeFailure& failure) {
   using E = animation::SkeletonAssetError;
   failure = {};
-  std::uint64_t total = sizeof(animation::SkeletonPayloadHeader) + (kAlignment * 3U);
+  for (std::size_t c = 0; c < data.control_points.size(); ++c) {
+    const ControlPointAssetData& point = data.control_points[c];
+    if (point.bones.size() != point.weights.size() || (!point.present && !point.bones.empty())) {
+      failure = failure_of(E::ControlPointInvalid, u32(c));
+      return {};
+    }
+  }
+  std::uint64_t total = sizeof(animation::SkeletonPayloadHeader) + (kAlignment * 5U);
   for (const BoneData& bone : data.bones) {
     total += sizeof(animation::BoneRecord) + bone.name.size();
   }
+  for (const ControlPointAssetData& point : data.control_points) {
+    total += sizeof(animation::ControlPointRecord) +
+             (point.bones.size() * sizeof(animation::ControlPointInfluenceRecord));
+  }
+  total += data.rig_id.size() + data.secondary_id.size();
   if (total > kMaxPayloadBytes) {
     failure = failure_of(E::SectionOutOfBounds, 0);
     return {};
   }
   animation::SkeletonPayloadHeader h{};
   h.bone_count = u32(data.bones.size());
-  h.bind_block = static_cast<std::uint32_t>(data.bind_block);
   Strings strings;
   std::vector<animation::BoneRecord> records;
   for (const BoneData& bone : data.bones) {
@@ -302,18 +344,41 @@ std::vector<std::byte> encode_skeleton_asset(const SkeletonAssetData& data,
     animation::BoneRecord r{};
     r.name_offset = name.offset;
     r.name_length = name.length;
-    r.id = bone.id;
     r.parent = bone.parent;
-    r.field_12 = bone.field_12;
-    r.field_20 = bone.field_20;
-    r.a = bone.a;
-    r.b = bone.b;
+    r.local_rest = bone.local_rest;
+    r.inverse_bind = bone.inverse_bind;
     records.push_back(r);
   }
+  std::vector<animation::ControlPointRecord> points;
+  points.reserve(data.control_points.size());
+  std::vector<animation::ControlPointInfluenceRecord> influences;
+  for (const ControlPointAssetData& point : data.control_points) {
+    animation::ControlPointRecord r{};
+    r.present = point.present ? 1U : 0U;
+    if (point.present) {
+      r.points = point.points;
+      r.first_influence = u32(influences.size());
+      r.influence_count = u32(point.bones.size());
+      for (std::size_t i = 0; i < point.bones.size(); ++i) {
+        influences.push_back({point.bones[i], point.weights[i]});
+      }
+    }
+    points.push_back(r);
+  }
+  const Strings::Slice rig = strings.add(data.rig_id);
+  h.rig_id_offset = rig.length == 0U ? 0U : rig.offset;
+  h.rig_id_length = rig.length;
+  const Strings::Slice secondary = strings.add(data.secondary_id);
+  h.secondary_id_offset = secondary.length == 0U ? 0U : secondary.offset;
+  h.secondary_id_length = secondary.length;
+  h.control_point_count = u32(points.size());
+  h.control_point_influence_count = u32(influences.size());
   h.string_bytes = u32(strings.bytes().size());
   Builder out;
   const std::size_t header_at = out.reserve(sizeof(h));
   h.bones_offset = u32(out.append(std::as_bytes(std::span(records))));
+  h.control_points_offset = u32(out.append(std::as_bytes(std::span(points))));
+  h.control_point_influences_offset = u32(out.append(std::as_bytes(std::span(influences))));
   h.strings_offset = u32(out.append(strings.bytes()));
   out.write(header_at, h);
   std::vector<std::byte> payload = out.take();
@@ -433,6 +498,310 @@ std::vector<std::byte> encode_material_asset(const MaterialAssetData& data,
   const materials::MaterialAssetFailure decoded = materials::decode_material_asset(payload, view);
   if (decoded.error != E::None) {
     failure = failure_of(decoded.error, decoded.index, decoded.table);
+    return {};
+  }
+  return payload;
+}
+
+namespace {
+
+// A key block under construction: each array at the next 4-byte boundary,
+// offsets relative to the block's start until the block is placed.
+class KeyBlock {
+public:
+  std::uint32_t append(std::span<const std::byte> bytes) {
+    data_.resize((data_.size() + 3U) / 4U * 4U);
+    const auto at = static_cast<std::uint32_t>(data_.size());
+    data_.insert(data_.end(), bytes.begin(), bytes.end());
+    return at;
+  }
+  [[nodiscard]] std::span<const std::byte> bytes() const noexcept { return data_; }
+
+private:
+  std::vector<std::byte> data_{};
+};
+
+// The channel's record, its offsets relative to the key block; false when
+// its values do not fit its key count.
+bool channel_record(const ClipChannelData& data, KeyBlock& keys,
+                    animation::ClipChannelRecord& out) {
+  out = {};
+  out.constant = data.constant;
+  if (data.times.empty()) {
+    return true;
+  }
+  out.key_count = u32(data.times.size());
+  out.encoding = static_cast<std::uint32_t>(data.encoding);
+  if (data.values.size() != data.times.size() * animation::key_bytes(data.encoding)) {
+    return false;
+  }
+  out.times_offset = keys.append(std::as_bytes(std::span(data.times)));
+  out.values_offset = keys.append(data.values);
+  return true;
+}
+
+void place_channel(animation::ClipChannelRecord& record, std::uint32_t keys_offset) noexcept {
+  if (record.key_count != 0U) {
+    record.times_offset += keys_offset;
+    record.values_offset += keys_offset;
+  }
+}
+
+std::uint64_t channel_bytes(const ClipChannelData& c) noexcept {
+  return (c.times.size() * sizeof(float)) + c.values.size() + 8U;
+}
+
+} // namespace
+
+std::vector<std::byte> encode_clip_asset(const ClipAssetData& data, EncodeFailure& failure) {
+  using E = animation::ClipAssetError;
+  failure = {};
+  std::uint64_t total = sizeof(animation::ClipPayloadHeader) + (kAlignment * 6U);
+  total += data.tracks.size() * sizeof(animation::ClipTrackRecord);
+  total += data.weight_tracks.size() * sizeof(animation::ClipWeightTrackRecord);
+  total += data.events.size() * sizeof(animation::ClipEventRecord);
+  for (const ClipTrackData& t : data.tracks) {
+    total += channel_bytes(t.rotation) + channel_bytes(t.translation) + channel_bytes(t.scale);
+  }
+  for (const ClipWeightTrackData& w : data.weight_tracks) {
+    total += channel_bytes(w.channel) + w.name.size();
+  }
+  if (total > kMaxPayloadBytes) {
+    failure = failure_of(E::SectionOutOfBounds, 0);
+    return {};
+  }
+  KeyBlock keys;
+  std::vector<animation::ClipTrackRecord> tracks;
+  for (std::size_t t = 0; t < data.tracks.size(); ++t) {
+    const ClipTrackData& track = data.tracks[t];
+    animation::ClipTrackRecord record{};
+    record.bone = track.bone;
+    if (!channel_record(track.rotation, keys, record.rotation) ||
+        !channel_record(track.translation, keys, record.translation) ||
+        !channel_record(track.scale, keys, record.scale)) {
+      failure = failure_of(E::KeysOutOfBounds, u32(t));
+      return {};
+    }
+    tracks.push_back(record);
+  }
+  Strings strings;
+  std::vector<animation::ClipWeightTrackRecord> weights;
+  for (std::size_t w = 0; w < data.weight_tracks.size(); ++w) {
+    const ClipWeightTrackData& track = data.weight_tracks[w];
+    animation::ClipWeightTrackRecord record{};
+    const Strings::Slice name = strings.add(track.name);
+    record.name_offset = name.offset;
+    record.name_length = name.length;
+    if (!channel_record(track.channel, keys, record.channel)) {
+      failure = failure_of(E::KeysOutOfBounds, u32(w));
+      return {};
+    }
+    weights.push_back(record);
+  }
+  animation::ClipPayloadHeader h{};
+  h.bone_count = data.bone_count;
+  h.track_count = u32(tracks.size());
+  h.weight_track_count = u32(weights.size());
+  h.event_count = u32(data.events.size());
+  h.end = data.end;
+  h.rate = data.rate;
+  h.interpolation = static_cast<std::uint32_t>(data.interpolation);
+  h.flags = (data.loops.has_value() ? animation::kClipLoopKnown : 0U) |
+            (data.loops.value_or(false) ? animation::kClipLoops : 0U) |
+            (data.blend_in_seconds ? animation::kClipHasBlendIn : 0U) |
+            (data.blend_out_seconds ? animation::kClipHasBlendOut : 0U);
+  h.blend_in_seconds = data.blend_in_seconds.value_or(0.0F);
+  h.blend_out_seconds = data.blend_out_seconds.value_or(0.0F);
+  h.skeleton_names_hash_low = static_cast<std::uint32_t>(data.skeleton_names_hash & 0xFFFFFFFFU);
+  h.skeleton_names_hash_high = static_cast<std::uint32_t>(data.skeleton_names_hash >> 32U);
+  h.string_bytes = u32(strings.bytes().size());
+  h.keys_bytes = u32(keys.bytes().size());
+  Builder out;
+  const std::size_t header_at = out.reserve(sizeof(h));
+  h.tracks_offset = u32(out.reserve(tracks.size() * sizeof(animation::ClipTrackRecord)));
+  h.weight_tracks_offset =
+      u32(out.reserve(weights.size() * sizeof(animation::ClipWeightTrackRecord)));
+  h.events_offset = u32(out.append(std::as_bytes(std::span(data.events))));
+  h.strings_offset = u32(out.append(strings.bytes()));
+  h.keys_offset = u32(out.append(keys.bytes()));
+  for (std::size_t t = 0; t < tracks.size(); ++t) {
+    place_channel(tracks[t].rotation, h.keys_offset);
+    place_channel(tracks[t].translation, h.keys_offset);
+    place_channel(tracks[t].scale, h.keys_offset);
+    out.write(h.tracks_offset + (t * sizeof(animation::ClipTrackRecord)), tracks[t]);
+  }
+  for (std::size_t w = 0; w < weights.size(); ++w) {
+    place_channel(weights[w].channel, h.keys_offset);
+    out.write(h.weight_tracks_offset + (w * sizeof(animation::ClipWeightTrackRecord)), weights[w]);
+  }
+  out.write(header_at, h);
+  std::vector<std::byte> payload = out.take();
+  animation::ClipAssetView view;
+  const animation::ClipAssetFailure decoded = animation::decode_clip_asset(payload, view);
+  if (decoded.error != E::None) {
+    failure = failure_of(decoded.error, decoded.index);
+    return {};
+  }
+  return payload;
+}
+
+std::vector<std::byte> encode_clip_set_asset(const ClipSetData& data, EncodeFailure& failure) {
+  using E = animation::ClipSetAssetError;
+  failure = {};
+  std::uint64_t total = sizeof(animation::ClipSetPayloadHeader) + (kAlignment * 4U);
+  for (const ClipSetSampleData& sample : data.samples) {
+    total += sizeof(animation::ClipSetSampleRecord) + sizeof(animation::ClipSetSegmentRecord) +
+             sample.clip_id.size();
+  }
+  if (total > kMaxPayloadBytes) {
+    failure = failure_of(E::SectionOutOfBounds, 0);
+    return {};
+  }
+  animation::ClipSetPayloadHeader h{};
+  h.axis_count = 1;
+  h.axis = {data.minimum, data.maximum, data.wrap ? 1U : 0U, data.smoothing_time};
+  h.weight_speed = data.weight_speed;
+  Strings strings;
+  std::vector<animation::ClipSetSampleRecord> samples;
+  for (const ClipSetSampleData& sample : data.samples) {
+    const Strings::Slice id = strings.add(sample.clip_id);
+    samples.push_back({id.offset, id.length, sample.coordinate, 0});
+  }
+  std::vector<animation::ClipSetSegmentRecord> segments;
+  for (std::size_t i = 0; i + 1U < samples.size(); ++i) {
+    segments.push_back({u32(i), u32(i + 1U)});
+  }
+  h.sample_count = u32(samples.size());
+  h.segment_count = u32(segments.size());
+  h.string_bytes = u32(strings.bytes().size());
+  Builder out;
+  const std::size_t header_at = out.reserve(sizeof(h));
+  h.samples_offset = u32(out.append(std::as_bytes(std::span(samples))));
+  h.segments_offset = u32(out.append(std::as_bytes(std::span(segments))));
+  h.strings_offset = u32(out.append(strings.bytes()));
+  out.write(header_at, h);
+  std::vector<std::byte> payload = out.take();
+  animation::ClipSetAssetView view;
+  const animation::ClipSetAssetFailure decoded = animation::decode_clip_set_asset(payload, view);
+  if (decoded.error != E::None) {
+    failure = failure_of(decoded.error, decoded.index);
+    return {};
+  }
+  return payload;
+}
+
+std::vector<std::byte> encode_rig_asset(const RigData& data, EncodeFailure& failure) {
+  using E = animation::RigAssetError;
+  failure = {};
+  std::uint64_t total = sizeof(animation::RigPayloadHeader) + (kAlignment * 10U);
+  for (const RigFaceSlotData& slot : data.face_slots) {
+    total += sizeof(animation::RigFaceSlotRecord) + slot.clip.size();
+  }
+  total += data.layers.size() * sizeof(animation::RigLayerRecord);
+  total += data.masks.size() * sizeof(animation::RigMaskRecord);
+  total += data.roots.size() * sizeof(animation::RigRootRecord);
+  total += data.aims.size() * sizeof(animation::RigAimRecord);
+  for (const std::string& group : data.groups) {
+    total += sizeof(animation::RigGroupRecord) + group.size();
+  }
+  for (const RigLayerData& layer : data.layers) {
+    total += layer.name.size();
+  }
+  for (const std::vector<RigMaskEntryData>& mask : data.masks) {
+    for (const RigMaskEntryData& entry : mask) {
+      total += sizeof(animation::RigMaskEntryRecord) + entry.bone.size();
+    }
+  }
+  for (const RigAimData& aim : data.aims) {
+    total += aim.name.size() + aim.end_bone.size();
+    for (const RigAimTurnData& turn : aim.turns) {
+      total += sizeof(animation::RigAimTurnRecord) + turn.bone.size();
+    }
+  }
+  if (total > kMaxPayloadBytes) {
+    failure = failure_of(E::SectionOutOfBounds, 0);
+    return {};
+  }
+  Strings strings;
+  const auto name = [&strings](std::string_view text) {
+    const Strings::Slice slice = strings.add(text);
+    // An empty name is no name: offset and length 0.
+    return animation::RigName{slice.length == 0U ? 0U : slice.offset, slice.length};
+  };
+  std::vector<animation::RigLayerRecord> layers;
+  layers.reserve(data.layers.size());
+  for (const RigLayerData& layer : data.layers) {
+    layers.push_back(
+        {name(layer.name), static_cast<std::uint32_t>(layer.kind), layer.mask, layer.group, 0U});
+  }
+  std::vector<animation::RigMaskRecord> masks;
+  masks.reserve(data.masks.size());
+  std::vector<animation::RigMaskEntryRecord> entries;
+  for (const std::vector<RigMaskEntryData>& mask : data.masks) {
+    masks.push_back({u32(entries.size()), u32(mask.size())});
+    for (const RigMaskEntryData& entry : mask) {
+      entries.push_back({name(entry.bone), static_cast<std::uint32_t>(entry.kind), entry.value});
+    }
+  }
+  std::vector<animation::RigAimRecord> aims;
+  aims.reserve(data.aims.size());
+  std::vector<animation::RigAimTurnRecord> turns;
+  for (const RigAimData& aim : data.aims) {
+    animation::RigAimRecord r{};
+    r.name = name(aim.name);
+    r.end_bone = name(aim.end_bone);
+    r.first_turn = u32(turns.size());
+    r.turn_count = u32(aim.turns.size());
+    r.axis = aim.axis;
+    r.blend_seconds = aim.blend_seconds;
+    r.clamp_radians = aim.clamp_radians;
+    for (const RigAimTurnData& turn : aim.turns) {
+      turns.push_back({name(turn.bone), turn.share, 0});
+    }
+    aims.push_back(r);
+  }
+  std::vector<animation::RigGroupRecord> groups;
+  groups.reserve(data.groups.size());
+  for (const std::string& group : data.groups) {
+    groups.push_back({name(group)});
+  }
+  std::vector<animation::RigFaceSlotRecord> face_slots;
+  face_slots.reserve(data.face_slots.size());
+  for (const RigFaceSlotData& slot : data.face_slots) {
+    face_slots.push_back({name(slot.clip), slot.layer, 0U});
+  }
+  animation::RigPayloadHeader h{};
+  h.face_slot_count = u32(face_slots.size());
+  if (data.pitch_limits_degrees) {
+    h.flags = animation::kRigHasPitchLimits;
+    h.pitch_limits_degrees = *data.pitch_limits_degrees;
+    h.pitch_no_clamp_degrees = data.pitch_no_clamp_degrees;
+  }
+  h.layer_count = u32(layers.size());
+  h.mask_count = u32(masks.size());
+  h.mask_entry_count = u32(entries.size());
+  h.root_count = u32(data.roots.size());
+  h.aim_count = u32(aims.size());
+  h.aim_turn_count = u32(turns.size());
+  h.group_count = u32(groups.size());
+  h.string_bytes = u32(strings.bytes().size());
+  Builder out;
+  const std::size_t header_at = out.reserve(sizeof(h));
+  h.layers_offset = u32(out.append(std::as_bytes(std::span(layers))));
+  h.masks_offset = u32(out.append(std::as_bytes(std::span(masks))));
+  h.mask_entries_offset = u32(out.append(std::as_bytes(std::span(entries))));
+  h.roots_offset = u32(out.append(std::as_bytes(std::span(data.roots))));
+  h.aims_offset = u32(out.append(std::as_bytes(std::span(aims))));
+  h.aim_turns_offset = u32(out.append(std::as_bytes(std::span(turns))));
+  h.groups_offset = u32(out.append(std::as_bytes(std::span(groups))));
+  h.face_slots_offset = u32(out.append(std::as_bytes(std::span(face_slots))));
+  h.strings_offset = u32(out.append(strings.bytes()));
+  out.write(header_at, h);
+  std::vector<std::byte> payload = out.take();
+  animation::RigAssetView view;
+  const animation::RigAssetFailure decoded = animation::decode_rig_asset(payload, view);
+  if (decoded.error != E::None) {
+    failure = failure_of(decoded.error, decoded.index);
     return {};
   }
   return payload;

@@ -1,0 +1,107 @@
+# The closed manifest of `content_converter import-slice --set all`
+# (bw/content_converter/slice_manifest.hpp): the secondary set's models,
+# clip tables, curve clips and secondary rigs, which close the characters
+# and the animation set, and the stages set's generation record, materials
+# file and packages; one transaction names them all.
+set all
+model pw0 out/PW0/export SK_PW0.glb materials.json rig.json SK_PW0_sockets.glb out/clips/PW0/export/clips.json
+model pw1 out/PW1/export SK_PW1.glb materials.json rig.json SK_PW1_sockets.glb out/clips/PW0/export/clips.json
+model pw2 out/PW2/export SK_PW2.glb materials.json rig.json SK_PW2_sockets.glb out/clips/PW0/export/clips.json
+model pw3 out/PW3/export SK_PW3.glb materials.json rig.json SK_PW3_sockets.glb out/clips/PW0/export/clips.json
+model pw4 out/PW4/export SK_PW4.glb materials.json rig.json SK_PW4_sockets.glb out/clips/PW0/export/clips.json
+model pw5 out/PW5/export SK_PW5.glb materials.json rig.json SK_PW5_sockets.glb out/clips/PW0/export/clips.json
+model m20 out/m20/export SK_m20.glb materials.json rig.json - out/clips/m20/export/clips.json
+clips model.pw0.motion.compress out/clips/PW0/export/clips.json mask
+clips model.m20.motion.nocompress out/clips/m20/export/clips.json
+curves model.pw0.shape.nocompress.pw0_1 pw0
+curves model.pw0.shape.nocompress.pw0_2 pw0
+curves model.pw0.shape.nocompress.pw0_4 pw0
+curves model.pw0.shape.nocompress.pw0_5 pw0
+curves model.pw0.shape.nocompress.pw0_6 pw0
+curves model.pw0.shape.nocompress.pw0_7 pw0
+curves model.pw1.shape.nocompress.pw0_1 pw1
+curves model.pw1.shape.nocompress.pw0_2 pw1
+curves model.pw1.shape.nocompress.pw0_4 pw1
+curves model.pw1.shape.nocompress.pw0_5 pw1
+curves model.pw1.shape.nocompress.pw0_6 pw1
+curves model.pw1.shape.nocompress.pw0_7 pw1
+curves model.m20.shape.nocompress.shape_m20_make m20
+curves model.m20.shape.nocompress.shape_m20_rotation_l m20
+curves model.m20.matanim.nocompress.matanim_m20_rotation_l m20
+secondary pw0 secondary.json
+secondary pw1 secondary.json
+secondary pw2 secondary.json
+secondary pw3 secondary.json
+secondary pw4 secondary.json
+secondary pw5 secondary.json
+locator out/completion/P3/bindings.json
+generation out/completion/generation/stages.json
+materials out/stages/export/materials.json
+package stage.01.cm04_00
+package stage.01.cm16_00
+package stage.01.cm32_00
+package stage.01.default
+package stage.01.st01_00
+package stage.02.cm02_00
+package stage.02.cm05_00
+package stage.02.cm17_00
+package stage.02.cm33_00
+package stage.02.default
+package stage.02.st02_00
+package stage.02.st02_00_1
+package stage.03_a.cm03_00
+package stage.03_a.cm18_00
+package stage.03_a.cm34_00
+package stage.03_a.default
+package stage.03_a.st03_00
+package stage.03_b.cm03_00
+package stage.03_b.cm18_00
+package stage.03_b.cm34_00
+package stage.03_b.default
+package stage.03_b.st03_00
+package stage.03_b.st03_00_1
+package stage.03_cd.cm03_00
+package stage.03_cd.cm18_00
+package stage.03_cd.cm34_00
+package stage.03_cd.default
+package stage.03_cd.st03_00
+package stage.03_cd.st03_00_2
+package stage.03_e.default
+package stage.03_e.st03_00
+package stage.04_a.cm19_00
+package stage.04_a.cm35_00
+package stage.04_a.default
+package stage.04_a.st04_00
+package stage.04_b.cm19_00
+package stage.04_b.cm35_00
+package stage.04_b.default
+package stage.04_b.st04_00
+package stage.04_b.st04_00_1
+package stage.04_c.cm01_00
+package stage.04_c.cm19_00
+package stage.04_c.cm35_00
+package stage.04_c.default
+package stage.04_c.st04_00
+package stage.04_c.st04_00_2
+package stage.05_a.cm00_00
+package stage.05_a.cm20_00
+package stage.05_a.cm36_00
+package stage.05_a.default
+package stage.05_a.st05_00
+package stage.05_b.cm20_00
+package stage.05_b.cm36_00
+package stage.05_b.default
+package stage.05_b.st05_00
+package stage.05_b.st05_00_1
+package stage.06.cm21_00-st06
+package stage.06.cm21_00-st06_boss
+package stage.06.cm37_00-st06
+package stage.06.cm37_00-st06_boss
+package stage.06.default
+package stage.06.st06_00-st06
+package stage.06.st06_00-st06_boss
+package stage.06.st06_00_1
+package stage.06.st06_00_2-st06
+package stage.06.st06_00_2-st06_boss
+package stage.80.default
+package stage.81.default

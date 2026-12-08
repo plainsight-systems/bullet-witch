@@ -1,0 +1,21 @@
+# Clockwise turn: game_host's scripted positive-yaw turn of the standard
+# view (bw/math/frame/basis.hpp: +x forward, +y right, +z up). Seen from
+# above, a positive yaw turns forward from +x toward +y, clockwise. She
+# stands at the origin facing +x; the view starts behind her and the stick
+# held right from tick 1 (170 degrees a second) turns it, a mark every 8
+# ticks:
+#   turn0  yaw 0, looking +x at her back.
+#   turn1  about 26 degrees.
+#   turn2  about 48 degrees.
+#   turn3  about 71 degrees.
+#   turn4  about 94 degrees, looking about +y at her left side.
+# Each mark's line gives the camera's yaw, which labels its frame.
+# Run with --fixed-step 0.016666666666666667 and --dump.
+0 mark turn0
+1 set PadRightX 1
+9 mark turn1
+17 mark turn2
+25 mark turn3
+33 mark turn4
+34 set PadRightX 0
+34 end

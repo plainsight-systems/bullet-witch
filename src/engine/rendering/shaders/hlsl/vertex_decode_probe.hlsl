@@ -7,7 +7,7 @@
 // VertexDecodeProbe): name vertex_decode_probe, entry point main, vertex
 // stage, one dimension BW_DECODE_TYPE (EnumDimension over
 // bw::geometry::VertexElementType: 0 float3, 1 short4n, 2 half2, 3 ubyte4,
-// 4 ubyte4n), no static block, per-draw block VertexDecodeProbeDraw
+// 4 ubyte4n, 5 ushort4n), no static block, per-draw block VertexDecodeProbeDraw
 // (pulled_mesh_fixture.hpp: the VertexStreams block, the attribute slot to
 // decode, the target width, two reserved words).
 //
@@ -19,7 +19,7 @@
 // column p of a one-row target. Every corner of probe p writes the same
 // COLOR0: the decoded value of vertex p + base_vertex for the slot
 // `attribute`, as float4: a float3 in xyz with w 0, a short4n as decoded, a
-// half2 in xy with zw 0, a ubyte4 as float(uint4), a ubyte4n as decoded.
+// half2 in xy with zw 0, a ubyte4 as float(uint4), a ubyte4n or ushort4n as decoded.
 // The attribute word gives the stream and the byte offset; the element type
 // is the permutation's.
 //
@@ -29,8 +29,8 @@
 #include "bw/generated/vertex_decode_probe.hlsli"
 #include "bw/vertex_fetch.hlsli"
 
-#if !defined(BW_DECODE_TYPE) || BW_DECODE_TYPE < 0 || BW_DECODE_TYPE > 4
-#error "BW_DECODE_TYPE must be a bw::geometry::VertexElementType value, 0 to 4"
+#if !defined(BW_DECODE_TYPE) || BW_DECODE_TYPE < 0 || BW_DECODE_TYPE > 5
+#error "BW_DECODE_TYPE must be a bw::geometry::VertexElementType value, 0 to 5"
 #endif
 
 struct VertexDecodeProbeOutput {
@@ -52,8 +52,10 @@ float4 vertex_decode_probe_value(BwVertexStream stream, uint vertex, uint offset
   return float4(bw_load_half2(stream, vertex, offset), 0.0, 0.0);
 #elif BW_DECODE_TYPE == 3
   return float4(bw_load_ubyte4(stream, vertex, offset));
-#else
+#elif BW_DECODE_TYPE == 4
   return bw_load_ubyte4n(stream, vertex, offset);
+#else
+  return bw_load_ushort4n(stream, vertex, offset);
 #endif
 }
 

@@ -47,7 +47,12 @@
 //        kWriteRecordsShader     CullSurvivor, ClusterRecord, CullingList,
 //                                DrawRecord
 //      Every other buffer a kernel reads or writes is raw words whose
-//      layout is the implementation's.
+//      layout is the implementation's, but two: the geometry feed's bone
+//      buffer, twelve floats a transform, and its box buffer, six floats a
+//      box (bw/rendering/geometry/deformation_shaders.hpp), which
+//      kCullInstancesShader and kCullClustersShader read as raw floats
+//      by the indices `bones` and `deformed_boxes`; no other kernel reads
+//      them, and no other pass declares them.
 //   2. kDepthHierarchyReduceShader is a compute shader with no permutation
 //      and no static or buffer block, entry main, per-draw block
 //      DepthHierarchyReduce, one per level. Level 0 reads the depth
@@ -96,7 +101,9 @@ inline constexpr std::uint32_t kSurvivorOccluded = 1U << 0U;
 // 124, cluster_state 128, cluster_groups 132, arguments 136, records 140,
 // counts 144; instance_capacity 148, view_count 152, pipeline_count 156,
 // phase 160, flags 164, hierarchy_width 168, hierarchy_height 172,
-// hierarchy_levels 176, three reserved words; size 192.
+// hierarchy_levels 176, bones 180, deformed_boxes 184, one reserved word;
+// size 192. bones and deformed_boxes are 0 when the frame's inputs name
+// neither buffer.
 // previous_world_to_clip is the previous main view's, read in phase one
 // with the history; hierarchy is the history in phase one and the first
 // build in phase two.
@@ -131,9 +138,9 @@ struct alignas(shaders::kBlockAlignment) CullingDispatch {
   std::uint32_t hierarchy_width{};
   std::uint32_t hierarchy_height{};
   std::uint32_t hierarchy_levels{};
-  std::uint32_t reserved0{};
-  std::uint32_t reserved1{};
-  std::uint32_t reserved2{};
+  shaders::BufferIndex bones{};
+  shaders::BufferIndex deformed_boxes{};
+  std::uint32_t reserved{};
 };
 inline constexpr std::uint32_t kCullingDispatchBytes = 192;
 static_assert(sizeof(CullingDispatch) == kCullingDispatchBytes);
@@ -249,9 +256,9 @@ BW_PARAMETER_BLOCK_LAYOUT(
     BW_PARAMETER_MEMBER(CullingDispatch, hierarchy_width),
     BW_PARAMETER_MEMBER(CullingDispatch, hierarchy_height),
     BW_PARAMETER_MEMBER(CullingDispatch, hierarchy_levels),
-    BW_PARAMETER_MEMBER(CullingDispatch, reserved0),
-    BW_PARAMETER_MEMBER(CullingDispatch, reserved1),
-    BW_PARAMETER_MEMBER(CullingDispatch, reserved2));
+    BW_PARAMETER_MEMBER(CullingDispatch, bones),
+    BW_PARAMETER_MEMBER(CullingDispatch, deformed_boxes),
+    BW_PARAMETER_MEMBER(CullingDispatch, reserved));
 using CullingView = bw::scene::CullingView;
 BW_PARAMETER_BLOCK_LAYOUT(CullingView, BW_PARAMETER_MEMBER(CullingView, world_to_clip),
                           BW_PARAMETER_MEMBER(CullingView, planes),

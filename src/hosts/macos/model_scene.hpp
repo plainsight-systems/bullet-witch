@@ -3,6 +3,9 @@
 
 #include "host_scene.hpp"
 
+#include "bw/animation/layers.hpp"
+#include "bw/content/layers.hpp"
+#include "bw/content/loader.hpp"
 #include "bw/hosts/game_host_options.hpp"
 #include "bw/math/matrix/matrix4.hpp"
 #include "bw/rendering/graph/builder.hpp"
@@ -12,7 +15,16 @@
 #include "bw/rendering/rhi/device.hpp"
 #include "bw/rendering/rhi/format.hpp"
 #include "bw/rendering/scene/view.hpp"
+#include "bw/world/secondary_rig.hpp"
 
+#if BW_CAPTURE_TRACE
+#include "bw/rendering/pulled_cube_fixture.hpp"
+#include "bw/rendering/shaders/artifact_file.hpp"
+#endif // BW_CAPTURE_TRACE
+
+#include <array>
+#include <memory>
+#include <optional>
 #include <string>
 
 // Responsibility: game_host's draw with --cache and --asset: an adapter over
@@ -52,7 +64,9 @@ namespace bw::hosts {
 // name. None is moved: the scene's record function points at it
 // (model_scene.hpp, contract 3), and HostScene is not movable.
 struct AssetScene : HostScene {
-  rendering::ModelScene scene{};
+  // Behind a unique_ptr, as model_scene.hpp contract 3 asks of a holder
+  // of several.
+  std::unique_ptr<rendering::ModelScene> scene{std::make_unique<rendering::ModelScene>()};
   postprocess::PostChain chain{};
   std::string asset{};
   // The next frame's inputs, set by the shell from the world's publication:
@@ -63,6 +77,34 @@ struct AssetScene : HostScene {
   bool camera_cut{};
   double world_seconds{};
   float step_seconds{};
+  // Set when --clip plays: the shell ticks the model scene once each world
+  // tick (game_host_options.hpp, a played clip).
+  bool animating{};
+  // For a played clip on a rig with her aim: the player's sources of her
+  // posture clips (bw/game/characters/alicia/aim.hpp, contract 3), by
+  // PostureClip.
+  std::array<animation::SourceId, 4> posture{};
+  // Her secondary rig, when her skeleton names one (bw/world/secondary_rig.hpp);
+  // the shell joins it to the world's physics scene.
+  world::SecondaryRig secondary{};
+#if BW_CAPTURE_TRACE
+  // --trace-fixture (game_host_options.hpp): the fixture cube's shaders and
+  // draw, made for the back buffer's format, and its record function.
+  struct FixtureRecord {
+    AssetScene* scene;
+    void operator()(graph::RecordContext& context) const;
+  };
+  bool fixture{};
+  shaders::ArtifactFile fixture_vertex{};
+  shaders::ArtifactFile fixture_pixel{};
+  rendering::PulledCube fixture_cube{};
+  math::Matrix4f fixture_to_clip{};
+  FixtureRecord fixture_record{this};
+  // Whether its frames declare the model scene's geometry feed, so the
+  // model is drawn from its deformation copies and bones; a stage scene's
+  // frames do not, and it is drawn from the cooked streams.
+  bool declares_feed{true};
+#endif // BW_CAPTURE_TRACE
 
   // The model under the shell's view, declared through the model scene
   // into scene colour and through the chain onto `target`. False after a
@@ -79,10 +121,27 @@ struct AssetScene : HostScene {
   void frame_dropped() override;
 };
 
+// The content layers over --cache and --overrides, with no published
+// cache. Prints the failure line, and for a converted layer that is not a
+// cache the converter command that makes one, and gives no value on a
+// failure.
+[[nodiscard]] std::optional<content::LayerDirectories>
+open_asset_layers(const GameHostOptions& options);
+
+// Her character on a built model scene: her face slots' shape clips, her
+// secondary rig when her skeleton names one, and with --clip the clip given
+// and requested with her posture clips (game_host_options.hpp, a played
+// clip). The asset scene and the stage scene each call it after building
+// her model. Prints the failure line and returns false on any failure.
+bool give_character(const content::Loader& loader, const GameHostOptions& options,
+                    AssetScene& scene);
+
 // Opens the layers over --cache and --overrides, checks the --asset id,
 // builds the model scene for scene colour and the post chain for
-// `target_format` from the artifacts in --shaders. Prints the failure line
-// and returns false on any failure.
+// `target_format` from the artifacts in --shaders, and with --clip gives
+// the clip to the scene's player and requests it (game_host_options.hpp,
+// a played clip). Prints the failure line and returns false on any
+// failure.
 bool build_asset_scene(rhi::Device& device, const GameHostOptions& options,
                        rhi::Format target_format, AssetScene& scene);
 

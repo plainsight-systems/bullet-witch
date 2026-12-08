@@ -11,12 +11,10 @@
 #include <functional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace {
 
-using bw::animation::BindBlock;
 using bw::animation::BoneRecord;
 using bw::animation::SkeletonPayloadHeader;
 using bw::testing::require;
@@ -35,8 +33,8 @@ template <class T> void write_at(Bytes& bytes, std::size_t offset, const T& valu
   std::memcpy(bytes.data() + offset, &value, sizeof(T));
 }
 
-// A chain of `count` bones (bone k's parent is k - 1), bind block B, every
-// field distinct per bone so a read-back of the wrong record fails; bone 2
+// A chain of `count` bones (bone k's parent is k - 1), every field
+// distinct per bone so a read-back of the wrong record fails; bone 2
 // carries a name of exactly kMaxBoneNameBytes bytes.
 struct Skeleton {
   std::vector<BoneRecord> bones;
@@ -49,13 +47,12 @@ Skeleton make_skeleton(std::uint32_t count) {
     std::string name =
         k == 2U ? std::string(bw::animation::kMaxBoneNameBytes, 'n') : "bone_" + std::to_string(k);
     BoneRecord bone{};
-    bone.id = 100U + k;
     bone.parent = static_cast<std::int32_t>(k) - 1;
-    bone.field_12 = k % 4U;
-    bone.field_20 = -1 - static_cast<std::int32_t>(k);
     const auto f = static_cast<float>(k);
-    bone.a = {{0.0F, 0.0F, 0.0F, 1.0F}, {f, 2.0F * f, 3.0F * f}, {1.0F, 1.0F, 1.0F}};
-    bone.b = {{0.5F, 0.5F, 0.5F, 0.5F}, {-f, -2.0F * f, -3.0F * f}, {2.0F, 2.0F, 2.0F}};
+    bone.local_rest = {{0.5F, 0.5F, 0.5F, 0.5F}, {f, 2.0F * f, 3.0F * f}, {1.0F, 1.0F, 1.0F}};
+    // A sheared affine matrix with translation, different per bone.
+    bone.inverse_bind = {2.0F, 0.5F,      0.0F, -f,   0.0F, 1.0F,
+                         0.0F, -2.0F * f, 0.0F, 0.0F, 0.5F, -3.0F * f};
     s.bones.push_back(bone);
     s.names.push_back(std::move(name));
   }
@@ -69,10 +66,9 @@ bool same_transform(const bw::animation::BoneTransformRecord& x,
 
 // Header at 0, bone records at the next 16-byte boundary, then the string
 // table; the header's counts and offsets are filled from the layout.
-Bytes lay_out(Skeleton s, BindBlock bind) {
+Bytes lay_out(Skeleton s) {
   SkeletonPayloadHeader header{};
   header.bone_count = static_cast<std::uint32_t>(s.bones.size());
-  header.bind_block = static_cast<std::uint32_t>(bind);
   std::string strings;
   for (std::size_t k = 0; k < s.bones.size(); ++k) {
     s.bones[k].name_offset = static_cast<std::uint32_t>(strings.size());
@@ -110,38 +106,34 @@ void patch_bone(Bytes& bytes, std::uint32_t k, const std::function<void(BoneReco
   write_at(bytes, offset, bone);
 }
 
-// (skeleton_asset.hpp, decode_skeleton_asset, SkeletonAssetError order,
-// SkeletonAssetView): a valid payload reads back every bone record, name and
-// the bind block as stored, including the kMaxBones and kMaxBoneNameBytes
-// bounds and BindBlock::Unknown (an enumerator, read back for the consumer
-// to refuse); each row then breaks one rule, or two where the order decides,
-// and names the first failure in the enumeration's order with its index.
+// (skeleton_asset.hpp, decode_skeleton_asset, rules 1 to 5,
+// SkeletonAssetView): a valid payload reads back every bone record and name
+// as stored, including the kMaxBones and kMaxBoneNameBytes bounds; each row
+// then breaks one rule and names it with its index.
 void rejections_named() {
   const Skeleton skeleton = make_skeleton(3);
-  const Bytes valid = lay_out(skeleton, BindBlock::B);
+  const Bytes valid = lay_out(skeleton);
   {
     bw::animation::SkeletonAssetView view;
     const auto failure = bw::animation::decode_skeleton_asset(valid, view);
     require(failure.error == E::None, "the valid payload decodes");
-    require(view.bone_count() == 3U && view.bind_block() == BindBlock::B,
-            "bone count and bind block read back");
+    require(view.bone_count() == 3U, "bone count reads back");
     for (std::uint32_t k = 0; k < 3U; ++k) {
       const BoneRecord& expected = skeleton.bones[k];
       const BoneRecord actual = view.bone(k);
-      require(actual.id == expected.id && actual.parent == expected.parent &&
-                  actual.field_12 == expected.field_12 && actual.field_20 == expected.field_20 &&
-                  same_transform(actual.a, expected.a) && same_transform(actual.b, expected.b),
-              k, "id, parent, both fields and both transform blocks read back as stored");
+      require(actual.parent == expected.parent &&
+                  same_transform(actual.local_rest, expected.local_rest) &&
+                  actual.inverse_bind == expected.inverse_bind,
+              k, "parent, local rest and inverse bind read back as stored");
       require(view.name(k) == skeleton.names[k], k, "name reads back");
     }
   }
-  for (const auto& [bind, count] :
-       {std::pair{BindBlock::Unknown, 3U}, std::pair{BindBlock::A, bw::animation::kMaxBones}}) {
+  {
     bw::animation::SkeletonAssetView view;
-    const Bytes bytes = lay_out(make_skeleton(count), bind);
+    const Bytes bytes = lay_out(make_skeleton(bw::animation::kMaxBones));
     require(bw::animation::decode_skeleton_asset(bytes, view).error == E::None &&
-                view.bind_block() == bind && view.bone_count() == count,
-            "Unknown and A bind blocks, and kMaxBones bones, decode and read back");
+                view.bone_count() == bw::animation::kMaxBones,
+            "kMaxBones bones decode and read back");
   }
 
   struct Row {
@@ -179,9 +171,14 @@ void rejections_named() {
             });
           },
           E::NameInvalid, 2},
-      Row{"a bind block that is no enumerator",
-          [](Bytes& b) { patch_header(b, [](SkeletonPayloadHeader& h) { h.bind_block = 3; }); },
-          E::BindBlockUnknown, 0},
+      Row{"an inverse bind whose three-by-three part is singular",
+          [](Bytes& b) {
+            patch_bone(b, 2, [](BoneRecord& r) {
+              r.inverse_bind[0] = 0.0F;
+              r.inverse_bind[1] = 0.0F;
+            });
+          },
+          E::TransformInvalid, 2},
   };
   for (std::size_t i = 0; i < rows.size(); ++i) {
     Bytes bytes = valid;

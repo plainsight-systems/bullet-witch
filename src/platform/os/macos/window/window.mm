@@ -54,6 +54,7 @@
 #include "bw/platform/os/macos/window.hpp"
 #include "bw/platform/window/window.hpp"
 
+#include <bitset>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,14 +100,10 @@ namespace {
 
 // The virtual key codes of the keyboard elements (device_input.hpp) that
 // macos/window.hpp does not already name: positions on a US layout, as the
-// OS reports them in a key event's code. Left shift is a modifier: it sends
-// no key down or up, only a modifier change carrying its code.
-constexpr std::uint16_t kVirtualKeyE = 0x0E;
+// OS reports them in a key event's code.
 constexpr std::uint16_t kVirtualKeyZ = 0x06;
 constexpr std::uint16_t kVirtualKeyX = 0x07;
 constexpr std::uint16_t kVirtualKeyC = 0x08;
-constexpr std::uint16_t kVirtualKeySpace = 0x31;
-constexpr std::uint16_t kVirtualKeyLeftShift = 0x38;
 
 // The device-dependent bit of an event's modifier flags that is set while
 // the left shift key, and not the right, is down. The low sixteen bits of
@@ -226,6 +223,7 @@ public:
   [[nodiscard]] bool poll_input(InputSample& sample) noexcept override;
   [[nodiscard]] bool set_cursor_captured(bool captured) override;
   [[nodiscard]] bool cursor_captured() const noexcept override;
+  [[nodiscard]] bool set_title(std::string_view title) override;
 
   // From the delegates.
   void notice_resized();
@@ -295,6 +293,9 @@ private:
   // The buttons held, as mouse_button_bit bits, from the down and up events
   // this view received.
   std::uint8_t buttons_{};
+  // The named keys down, by Key's value, from the key events and the left
+  // shift's modifier changes this view received (window.hpp, Input).
+  std::bitset<kKeyCount> keys_down_{};
   // Device samples for poll_input (window.hpp, Device input).
   WindowInputBuffer input_{};
   // The keyboard and mouse elements down, as held_bit bits, as the samples
@@ -586,8 +587,8 @@ void MacWindow::notice_backing_changed() {
 // The key window is the one that receives keyboard input, which is what
 // focus means to the game; for a single window it is also the main window.
 // window.hpp, Device input and Capture: a window that stops being key
-// reports every held key and button up and releases its capture; the host
-// captures again when it reads the window key. The application's
+// reports every held key and button up and releases its capture; whether
+// to capture again is the host's policy, never focus's return. The application's
 // resignation releases it before that (observe_application); this release
 // covers a window that loses key status while the application stays
 // active.
@@ -596,6 +597,14 @@ void MacWindow::notice_focus(bool focused) {
   if (!focused) {
     static_cast<void>(release_capture());
     release_held();
+    // window.hpp, Input: every named key down, LeftShift included, is
+    // reported released.
+    for (std::size_t index = 0; index < kKeyCount; ++index) {
+      if (keys_down_.test(index)) {
+        push(key_event(static_cast<Key>(index), false));
+      }
+    }
+    keys_down_.reset();
   }
 }
 
@@ -687,7 +696,11 @@ void MacWindow::notice_key(NSEvent* event, bool pressed) {
   if (pressed && event.isARepeat) {
     return;
   }
-  push(key_event(key_from_virtual_code(event.keyCode), pressed));
+  const Key key = key_from_virtual_code(event.keyCode);
+  push(key_event(key, pressed));
+  if (key != Key::Other) {
+    keys_down_.set(static_cast<std::size_t>(key), pressed);
+  }
   // window.hpp, Device input: the same press, as a keyboard element's
   // sample.
   if (const std::optional<InputElement> element =
@@ -696,16 +709,22 @@ void MacWindow::notice_key(NSEvent* event, bool pressed) {
   }
 }
 
-// window.hpp, Device input: KeyLeftShift from the modifier's own change. A
-// modifier change carries the code of the key that changed; the left
-// shift's device-dependent flag says whether it is now down, so a right
-// shift held at the same time does not confuse the two. No WindowEvent:
-// modifiers are not among the input events (window.hpp, Input).
+// window.hpp, Input and Device input: LeftShift and KeyLeftShift from the
+// modifier's own change. A modifier change carries the code of the key that
+// changed; the left shift's device-dependent flag says whether it is now
+// down, so a right shift held at the same time does not confuse the two. A
+// change that leaves the left shift as it was reports nothing.
 void MacWindow::notice_flags(NSEvent* event) {
   if (event.keyCode != kVirtualKeyLeftShift) {
     return;
   }
-  set_held(InputElement::KeyLeftShift, (event.modifierFlags & kDeviceLeftShiftFlag) != 0);
+  const bool down = (event.modifierFlags & kDeviceLeftShiftFlag) != 0;
+  const auto index = static_cast<std::size_t>(Key::LeftShift);
+  if (keys_down_.test(index) != down) {
+    keys_down_.set(index, down);
+    push(key_event(Key::LeftShift, down));
+  }
+  set_held(InputElement::KeyLeftShift, down);
 }
 
 // window.hpp, Device input: motion is reported only while captured, x to
@@ -763,6 +782,25 @@ bool MacWindow::poll_input(InputSample& sample) noexcept {
 bool MacWindow::cursor_captured() const noexcept {
   require_main_thread("cursor_captured");
   return capturing_;
+}
+
+// window.hpp, Title: the bytes are copied into a new string, which AppKit
+// refuses (nil) when they are not UTF-8; then the title is kept as it was.
+bool MacWindow::set_title(std::string_view title) {
+  require_main_thread("set_title");
+  if (title.empty()) {
+    return false;
+  }
+  @autoreleasepool {
+    NSString* text = [[NSString alloc] initWithBytes:title.data()
+                                              length:title.size()
+                                            encoding:NSUTF8StringEncoding];
+    if (text == nil) {
+      return false;
+    }
+    window_.title = text;
+  }
+  return true;
 }
 
 // window.hpp, Capture: the mouse is disconnected from the cursor, a pointer

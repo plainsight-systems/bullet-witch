@@ -53,10 +53,12 @@ src/
     media/
     ui/                     # widgets/layout/focus/render data; no mission rules
     scripting/              # runtime execution mechanisms; no Bullet Witch policy
-    development/
+    development/            # the console variable registry (development.md); absent from Release and MinSizeRel builds
+      preview/              # a world of its own with a floor, light and characters, for tools to compose
       inspection/           # optional debug adapters and inspection/control seam
   game/
     session/
+    stage/                  # the game's stage package policy: its load, collision pieces, cube row, class cutoffs
     missions/
     characters/
       alicia/
@@ -78,8 +80,8 @@ src/
 
 tools/
   shader_compiler/          # drives DXC and the Metal Shader Converter; the only build path for the renderer's shaders
-  content_converter/        # original-format readers and per-kind writers of the cooked format; the only reader of original formats
-  character_viewer/
+  content_converter/        # the exported characters' and stages' importers, the stage collision reader and per-kind writers of the cooked format; the only reader of source formats
+  dev_viewer/               # the preview scene in a window: steer a character, orbit, switch, dump
   ai_scenarios/
   capture/
   simulation_inspector/     # 2D runtime state inspection and scenario authoring
@@ -99,9 +101,13 @@ under that backend, is built with it, and is invisible above the contract;
 the Metal backend's encoding of a counted multi-draw into an indirect command
 buffer is the case there is, as [rhi](rhi.md) states.
 
-The content converter holds the Bullet Witch-specific format readers. The
-engine content loader reads the cooked format only and never absorbs original
-parsing or upgrade policy; see [content](content.md). The converter shares the
+The content converter holds every source-format reader: the importers of the
+exported characters and the exported stages (binary glTF and their JSON
+side files, the stages' instance files, HDR cube faces and DDS sky
+textures, parsed by the vendored cgltf and yyjson compiled into the
+converter alone) and the reader of the original's stage collision records. The engine content loader
+reads the cooked format only and never absorbs source parsing or upgrade
+policy; see [content](content.md). The converter shares the
 format and id code with the runtime and nothing else; executable tool entry
 points are never runtime dependencies.
 
@@ -165,7 +171,7 @@ These are required compositions, not implemented executables:
 |---|---|
 | Full game | Complete session, world, game policies, input, renderer, audio and UI |
 | Headless simulation | Selected production world, AI, navigation, movement, animation and physics; no window or 3D renderer unless explicitly needed |
-| Character viewer | Prepared character assets, production animation/pose and renderer; optional movement/physics appropriate to the scenario |
+| Dev viewer | Prepared character assets, production animation/pose and renderer; optional movement/physics appropriate to the scenario |
 | AI scenario runner | A bounded authored world exercising production AI/tasks/navigation/movement/physics and observing action outcomes |
 | Offscreen capture | Production render scene, materials, lighting and render passes, rendering to an offscreen target; no separate imitation renderer |
 | 2D simulation inspector | Client of a headless or full-game runtime; draws published state and submits admitted commands |
@@ -246,7 +252,7 @@ traces belong in ignored organized outputs, not among scenario source files.
 
 | Owner | Physical organization |
 |---|---|
-| Math | `src/engine/core/math/public/bw/math/{vector,rotation,matrix,simd}/`; out-of-line definitions in `math/vector/` and `math/rotation/` |
+| Math | `src/engine/core/math/public/bw/math/{vector,rotation,matrix,frame,simd}/` (frame: the world frame and the change of a basis into it); out-of-line definitions in `math/vector/` and `math/rotation/` |
 | Memory facade | `src/engine/core/memory/public/bw/memory/` |
 | Allocator internals | `src/engine/core/memory/binned/`, plus private checks/crash machinery at the memory owner |
 | Concurrency, tasks, diagnostics | `src/engine/core/<owner>/public/bw/<owner>/` and owner-local implementation files |

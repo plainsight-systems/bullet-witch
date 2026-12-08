@@ -59,10 +59,10 @@ OrbitCamera pan(OrbitCamera camera, float dx, float dy, float world_per_pixel) n
   const float sin_yaw = platform::math::sine(camera.yaw);
   const float cos_pitch = platform::math::cosine(camera.pitch);
   const float sin_pitch = platform::math::sine(camera.pitch);
-  const math::Vector3f right{cos_yaw, 0.0F, -sin_yaw};
+  const math::Vector3f right{sin_yaw, cos_yaw, 0.0F};
   // The direction from the eye to the target, the negation of view_of's eye direction.
-  const math::Vector3f forward{-cos_pitch * sin_yaw, -sin_pitch, -cos_pitch * cos_yaw};
-  const math::Vector3f up = right.cross(forward);
+  const math::Vector3f forward{cos_pitch * cos_yaw, -cos_pitch * sin_yaw, -sin_pitch};
+  const math::Vector3f up = forward.cross(right);
   camera.offset = camera.offset + right * (-dx * world_per_pixel) + up * (dy * world_per_pixel);
   return camera;
 }
@@ -74,13 +74,13 @@ float world_per_pixel(const OrbitCamera& camera, float viewport_height) noexcept
 
 PerspectiveView view_of(const OrbitCamera& camera) noexcept {
   const float cos_pitch = platform::math::cosine(camera.pitch);
-  const math::Vector3f direction{cos_pitch * platform::math::sine(camera.yaw),
-                                 platform::math::sine(camera.pitch),
-                                 cos_pitch * platform::math::cosine(camera.yaw)};
+  const math::Vector3f direction{-cos_pitch * platform::math::cosine(camera.yaw),
+                                 cos_pitch * platform::math::sine(camera.yaw),
+                                 platform::math::sine(camera.pitch)};
   PerspectiveView view{};
   view.target = camera.centre + camera.offset;
   view.eye = view.target + direction * camera.distance;
-  view.up = math::Vector3f{0.0F, 1.0F, 0.0F};
+  view.up = math::Vector3f{0.0F, 0.0F, 1.0F};
   view.vertical_fov = kFrameVerticalFov;
   // The planes hold the sphere wherever the pan has put it: the near plane halves the gap from
   // the eye to the sphere (never below a floor fraction of the distance) and the far plane clears

@@ -21,7 +21,8 @@
 //
 // What a mesh is: one or more groups, each with its own vertex layout, one
 // or two vertex streams and one index buffer; draws under a group, each a
-// triangle-list range with a base vertex and a material; a bone map per
+// triangle-list range with a base vertex, a material and the number it is
+// shown or hidden by; a bone map per
 // skinned draw listing skeleton bone positions; an axis-aligned box, a
 // center and a radius; morph targets for some groups; clusters, each a run
 // of whole triangles of one draw with the box of its vertices and, when
@@ -35,9 +36,10 @@
 //   MeshPayloadHeader at 0; then at the offsets it names, each a multiple
 //   of 16 from the payload start: group records, draw records, bone map
 //   records, bone entries (u32 skeleton bone positions), the string table
-//   (bytes, no terminators), cluster records, level records, and each
-//   group's stream and index bytes at
-//   the offsets its record names. Offsets are from the payload start.
+//   (bytes, no terminators), cluster records, level records, track
+//   binding records, and each
+//   group's stream and index bytes at the offsets its record names. Offsets
+//   are from the payload start.
 //
 // Contract (decode_mesh_asset refuses a payload that breaks a rule below and
 // names a broken rule; with several broken, which one is named is not
@@ -59,9 +61,14 @@
 //      first_index + index_count is within its group's index_count;
 //      base_vertex + min_index + vertex_count is within its group's
 //      vertex_count; material is below material_count or kNoMaterial;
-//      bone_map is below bone_map_count or kNoBoneMap. The indices
+//      bone_map is below bone_map_count or kNoBoneMap; visibility is
+//      below kVisibilityNumbers (DrawVisibilityInvalid). The indices
 //      themselves are not read: the shader adds base_vertex, and the draw's
 //      vertex range is what validate_vertex_range checks at draw time.
+//      A draw's visibility number is the key a placed mesh shows and hides
+//      its draws by: the draws of one number are shown or hidden together,
+//      and a hidden draw is given to no pass (bw/rendering/model_scene.hpp,
+//      contract 1g). Several draws may carry one number; most carry 0.
 //   7. Bone map entry ranges are within bone_entry_count. Entries are
 //      skeleton bone positions and are not checked against the skeleton
 //      here; the consumer that binds the skeleton checks them.
@@ -86,8 +93,32 @@
 //      clusters' draw indices do not decrease, so a draw's clusters at a
 //      level are one run (ClusterOrderInvalid). Level 0 is the most
 //      detailed. screen_size is not checked.
-//   Bounds: max, min, center, radius. They are not checked against the
-//   vertices; a mesh may carry zeros.
+//  12. A deformable group, one whose layout has BoneSlots or whose
+//      morph_set is not kNoMorphSet, has two streams: stream 0 holds
+//      Position, Normal and, when the layout has one, Tangent, and nothing
+//      else; stream 1 holds every other attribute
+//      (DeformableStreamsInvalid; docs/architecture/geometry.md, invariant
+//      2). A group that is neither keeps its streams as authored. The
+//      deformed copy keeps stream 0's own layout, so the vertex fetch reads
+//      it with the mesh's attribute table.
+//  13. In a group whose layout has BoneSlots the draws' vertex ranges
+//      [base_vertex + min_index, base_vertex + min_index + vertex_count)
+//      are pairwise disjoint (DrawVertexRangesOverlap, index the later
+//      draw): each vertex is skinned once, through the bone map of the one
+//      draw that holds it (geometry.md, invariant 7).
+//  14. Track bindings (docs/architecture/materials.md, invariant 10): each
+//      names a draw below draw_count that has a material
+//      (TrackBindingDrawInvalid) and carries a track name and a parameter
+//      name, each a non-empty slice of the string table
+//      (TrackBindingNameInvalid). Whether the parameter is a scalar of the
+//      draw's material's template is not checked here; the material
+//      system checks it when it binds
+//      (bw/rendering/materials/track_binding.hpp).
+//   The rest box per bone (content.md, Mesh row) is not stored. Its one
+//   reader is the rebuild signal of a traced target (geometry.md, invariant
+//   11), and no target of the tree traces rays. Bounds: max, min, center,
+//   radius.
+//   They are not checked against the vertices; a mesh may carry zeros.
 //
 // A cluster is the unit culling tests and a draw record draws
 // (docs/architecture/scene.md, invariant 6). The 128-triangle ceiling is
@@ -116,6 +147,8 @@ inline constexpr std::uint32_t kNoClusterBone = 0xFFFFFFFFU;
 // 128 triangles.
 inline constexpr std::uint32_t kMaxClusterIndices = 384;
 inline constexpr std::uint32_t kMaxMeshLevels = 8;
+// A draw's visibility number is below this (rule 6).
+inline constexpr std::uint32_t kVisibilityNumbers = 256;
 
 struct MeshPayloadHeader {
   std::uint32_t group_count{};
@@ -139,8 +172,10 @@ struct MeshPayloadHeader {
   std::uint32_t level_count{};
   std::uint32_t clusters_offset{};
   std::uint32_t levels_offset{};
+  std::uint32_t track_binding_count{};
+  std::uint32_t track_bindings_offset{};
 };
-static_assert(sizeof(MeshPayloadHeader) == 108);
+static_assert(sizeof(MeshPayloadHeader) == 116);
 static_assert(std::is_trivially_copyable_v<MeshPayloadHeader>);
 
 struct MeshAttributeRecord {
@@ -170,9 +205,8 @@ struct MeshGroupRecord {
   std::uint32_t first_draw{};
   std::uint32_t draw_count{};
   std::uint32_t morph_set{};
-  std::uint32_t reserved2{};
 };
-static_assert(sizeof(MeshGroupRecord) == 152);
+static_assert(sizeof(MeshGroupRecord) == 148);
 static_assert(std::is_trivially_copyable_v<MeshGroupRecord>);
 
 struct MeshDrawRecord {
@@ -183,7 +217,8 @@ struct MeshDrawRecord {
   std::uint32_t index_count{};
   std::uint32_t material{};
   std::uint32_t bone_map{};
-  std::uint32_t reserved{};
+  // Rule 6: the number its placed mesh shows or hides it by.
+  std::uint32_t visibility{};
 };
 static_assert(sizeof(MeshDrawRecord) == 32);
 
@@ -217,8 +252,20 @@ struct MeshLevelRecord {
 };
 static_assert(sizeof(MeshLevelRecord) == 16);
 
-// Named failures; the index of the group, draw, map, cluster or level
-// concerned is reported beside it.
+// One track binding: the value animation publishes for the track of this
+// name is written into this scalar parameter of the draw's material.
+struct MeshTrackBindingRecord {
+  std::uint32_t track_offset{};
+  std::uint32_t track_length{};
+  std::uint32_t parameter_offset{};
+  std::uint32_t parameter_length{};
+  std::uint32_t draw{};
+  std::uint32_t reserved{};
+};
+static_assert(sizeof(MeshTrackBindingRecord) == 24);
+
+// Named failures; the index of the group, draw, map, cluster, level or
+// track binding concerned is reported beside it.
 enum class MeshAssetError : std::uint8_t {
   None,
   HeaderTruncated,
@@ -246,6 +293,11 @@ enum class MeshAssetError : std::uint8_t {
   ClusterBoneWithoutMap,
   LevelRangeInvalid,
   ClusterOrderInvalid,
+  DeformableStreamsInvalid,
+  DrawVertexRangesOverlap,
+  TrackBindingDrawInvalid,
+  TrackBindingNameInvalid,
+  DrawVisibilityInvalid,
 };
 
 struct MeshAssetFailure {
@@ -265,6 +317,9 @@ public:
   [[nodiscard]] std::uint32_t bone_map_count() const noexcept { return header_.bone_map_count; }
   [[nodiscard]] std::uint32_t cluster_count() const noexcept { return header_.cluster_count; }
   [[nodiscard]] std::uint32_t level_count() const noexcept { return header_.level_count; }
+  [[nodiscard]] std::uint32_t track_binding_count() const noexcept {
+    return header_.track_binding_count;
+  }
   // Preconditions: the index is below the matching count.
   [[nodiscard]] MeshGroupRecord group(std::uint32_t index) const noexcept;
   [[nodiscard]] MeshDrawRecord draw(std::uint32_t index) const noexcept;
@@ -272,6 +327,9 @@ public:
   [[nodiscard]] std::uint32_t bone_entry(std::uint32_t index) const noexcept;
   [[nodiscard]] MeshClusterRecord cluster(std::uint32_t index) const noexcept;
   [[nodiscard]] MeshLevelRecord level(std::uint32_t index) const noexcept;
+  [[nodiscard]] MeshTrackBindingRecord track_binding(std::uint32_t index) const noexcept;
+  [[nodiscard]] std::string_view track_binding_track(std::uint32_t index) const noexcept;
+  [[nodiscard]] std::string_view track_binding_parameter(std::uint32_t index) const noexcept;
   // The VertexStreamLayout the group's record states; validated by decode.
   [[nodiscard]] VertexStreamLayout layout(const MeshGroupRecord& group) const noexcept;
   // stream is 0 or 1 and below the group's stream_count.

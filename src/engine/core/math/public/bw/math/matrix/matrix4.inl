@@ -65,8 +65,8 @@ template <typename T>
 inline Matrix4<T> Matrix4<T>::look_at(const Vector3<T>& eye, const Vector3<T>& target,
                                       const Vector3<T>& up) {
   const Vector3<T> z = (eye - target).safe_normal();
-  const Vector3<T> x = up.cross(z).safe_normal();
-  const Vector3<T> y = z.cross(x);
+  const Vector3<T> x = z.cross(up).safe_normal();
+  const Vector3<T> y = x.cross(z);
   return Matrix4{Rows{{{x.x, y.x, z.x, T{0}},
                        {x.y, y.y, z.y, T{0}},
                        {x.z, y.z, z.z, T{0}},

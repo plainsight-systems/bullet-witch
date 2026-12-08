@@ -1,0 +1,19 @@
+# Look: game_host's scripted front, side and grazing views of one costume,
+# for the texture captures (bw/math/frame/basis.hpp: +x forward, +y right,
+# +z up). She stands at the origin facing +x; the standard view starts
+# behind her and the stick held right (170 degrees a second) turns it:
+#   side     32 ticks: yaw about 91, looking about +y at her left side.
+#   front    the stick released at 64; yaw about 178, looking about -x at
+#            her front.
+#   grazing  then the stick held up 11 ticks: the view lowered and raised
+#            toward +z, looking up across her front at a shallow angle.
+# Each mark's line gives the camera's place, yaw and pitch.
+# Run with --fixed-step 0.016666666666666667 and --dump.
+1 set PadRightX 1
+32 mark side
+64 set PadRightX 0
+70 mark front
+71 set PadRightY 1
+82 mark grazing
+83 set PadRightY 0
+83 end

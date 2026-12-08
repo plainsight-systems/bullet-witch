@@ -21,11 +21,15 @@
 //
 // Contract.
 //   1. rigs() is her two rigs, kRigStandard and kRigShooting. Each is, in
-//      order: Attach to her place; Offset by (0, kPivotHeight, 0) in World
-//      space; Boom with the offset (kShoulder, 0, -kBehind) and an input
+//      order: Attach to her place; Offset by (0, 0, kPivotHeight) in World
+//      space; a CollisionPush from her place (SafePosition::Owner), which
+//      keeps the pivot under what is over her; Boom with the offset
+//      (-kBehind, kShoulder, 0) and an input
 //      slot on the Look action, its speed the rig's turn rate on both
 //      axes, its yaw wrapped at 360 and its pitch held between minus and
-//      plus kPitchLimit; Lens with the rig's field of view, a sensor of
+//      plus kPitchLimit; a CollisionPush from the pivot
+//      (SafePosition::Pivot), which keeps the camera in front of what is
+//      between it and the pivot; Lens with the rig's field of view, a sensor of
 //      kViewAspect to 1, kNear and kFar. The standard rig's turn rate is
 //      kTurnRateStandard and its vertical field of view kStandardFov; the
 //      shooting rig's are kTurnRateShooting and kShootingFov. A rig's
@@ -33,13 +37,17 @@
 //      across the sensor (bw/camera/pose.hpp, contract 2). Each rig's
 //      enter transitions hold one that matches any change, with an Easing
 //      blend, CubicOut, over kViewChangeSeconds.
+//      Both CollisionPush nodes sweep a sphere of kCameraClearance on
+//      the camera channel, push with a Pop and pull with an Iir whose
+//      speed is kCameraRestoreRate.
 //      Her place, the object the rigs attach to, is kBodyBelowPlace above
 //      her feet: whoever places her puts her object that far above the
 //      ground and draws her mesh that far below her object.
 //   2. PlayerView is her director and her view's state. It starts in the
 //      Standard view and each tick requests the rig of its view on the
 //      main layer.
-//   3. setup(input, controller, evaluator) loads rigs() into the evaluator
+//   3. setup(input, controller, evaluator), called after the evaluator
+//      has its sweep query (bw/camera/evaluator.hpp, contract 1), loads rigs() into the evaluator
 //      against `input`, names this director to it, names the controller
 //      to the evaluator as its control rotation sink, and binds one
 //      function: View, on Started, changes the view to the other one. It
@@ -60,6 +68,10 @@
 // are 100 degrees a second in the standard view and 45 in the shooting view; the pitch is held to
 // 70 degrees either way; a view change takes 0.25 s; near and far are 0.01 and 1000. The game eases
 // a view change with the curve 4t / (1 + 3t); CubicOut follows it to within 0.08 of the weight.
+// The game keeps its camera 0.05 off what its casts meet, measured along the surface's normal,
+// which is where a sphere of that radius stops; it shortens the view at once and lets it out
+// again at 5 a second. Its casts are from her place up to the pivot, and from the pivot to the
+// camera in two legs; one sweep from the pivot to the camera stands for the two legs.
 namespace bw::game::alicia {
 
 inline constexpr std::string_view kRigStandard = "alicia.standard";
@@ -80,6 +92,11 @@ inline constexpr float kTurnRateStandard = 100.0F;
 inline constexpr float kTurnRateShooting = 45.0F;
 inline constexpr float kPitchLimit = 70.0F;
 inline constexpr float kViewChangeSeconds = 0.25F;
+// Metres: the radius of the sphere the camera's sweeps move.
+inline constexpr float kCameraClearance = 0.05F;
+// A second: the speed of the interpolator the camera comes back with
+// after it was pushed.
+inline constexpr float kCameraRestoreRate = 5.0F;
 
 [[nodiscard]] std::span<const camera::RigDescription> rigs() noexcept;
 

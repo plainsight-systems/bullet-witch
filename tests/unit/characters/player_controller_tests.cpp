@@ -49,8 +49,8 @@ void player_controller_table() {
   static constexpr std::array kMappings{bw::input::MappingDescription{"Hold", "KeyW", {}, kDown}};
   const auto world = bw::world::World::create({});
   bw::world::Transform turned{};
-  turned.rotation = bw::math::Quaternion4f::from_axis_angle(bw::math::Vector3f{0.0F, 1.0F, 0.0F},
-                                                            -std::numbers::pi_v<float> / 2.0F);
+  turned.rotation = bw::math::Quaternion4f::from_axis_angle(bw::math::Vector3f{0.0F, 0.0F, 1.0F},
+                                                            std::numbers::pi_v<float> / 2.0F);
   const bw::world::ObjectId object = world->create_object(turned).id;
   const auto input = bw::input::PlayerInput::create({});
   require(input->load_actions(kActions).ok(), "the actions load");
@@ -91,11 +91,12 @@ void player_controller_table() {
     static_cast<void>(world->tick(1.0 / 60.0));
     require(calls == tick, static_cast<std::size_t>(tick), "one evaluation per tick");
   }
-  // The rig's slot starts at 0, so its pose's yaw differs from the facing.
+  // The rig's slot starts at the object's facing (evaluator.hpp, contract
+  // 5), and the camera's pose gives the control rotation back.
   require(controller.control_rotation().yaw_degrees == evaluator->evaluation().pose.yaw_degrees &&
               controller.control_rotation().pitch_degrees ==
                   evaluator->evaluation().pose.pitch_degrees &&
-              controller.control_rotation().yaw_degrees == 0.0F,
+              std::abs(controller.control_rotation().yaw_degrees - 90.0F) < 1.0e-3F,
           "the control rotation is the camera's");
 }
 

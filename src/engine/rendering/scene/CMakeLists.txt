@@ -1,6 +1,7 @@
 # Scene: views of the scene and the matrices a draw needs from them
 # (public/bw/rendering/scene/view.hpp), the orbit camera a viewer moves
-# (orbit.hpp), the fixture light (fixture_light.hpp)
+# (orbit.hpp), the fixture light (fixture_light.hpp), the reflection capture
+# rule (reflection_capture.hpp)
 # and the forward pass's lit shaders with the lit shading model
 # (forward_pass.hpp, its HLSL under hlsl/). The header interface links the
 # math and shader headers its declarations name and the materials headers
@@ -16,7 +17,8 @@ target_link_libraries(bw_scene_headers INTERFACE bw_math bw_shaders_headers bw_m
 # depth_pass.hpp), which read their artifacts. The uploads and the passes go
 # through the device, so the library links the RHI, the graph, the shader
 # artifact reader and the mesh payload reader.
-add_library(bw_scene view.cpp fixture_light.cpp orbit.cpp instance.cpp instance_set.cpp
+add_library(bw_scene view.cpp fixture_light.cpp reflection_capture.cpp orbit.cpp instance.cpp
+  instance_set.cpp
   frame_views.cpp detail_level.cpp cpu_order.cpp scene_geometry.cpp draw_records.cpp
   culling.cpp depth_hierarchy.cpp depth_pass.cpp)
 target_link_libraries(bw_scene PUBLIC bw_scene_headers bw_rhi bw_geometry bw_graph bw_shaders)

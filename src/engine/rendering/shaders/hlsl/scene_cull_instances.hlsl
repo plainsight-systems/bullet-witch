@@ -8,8 +8,10 @@
 // buffer blocks InstanceRecord, LevelRecord and CullingView.
 //
 // A live instance with a pipeline index below pipeline_count passes a view
-// when its current world box is not outside the view's planes. In the main
-// view, with a usable history, its previous world box is then tested
+// when its current box is not outside the view's planes: the geometry
+// feed's box under its transform when the record names one (an empty feed
+// box fails), its world box otherwise (culling.hpp, contract 2a). In the
+// main view, with a usable history, its previous box is then tested
 // against the history under the previous main view; failing that it is
 // still a survivor, marked occluded, so its clusters reach phase two. Its
 // detail levels are chosen from the main view's two detail origins, and
@@ -70,16 +72,26 @@ groupshared uint g_work[BW_CULL_GROUP];
         instance.pipeline < CullingDispatch.pipeline_count) {
       const BW_CullingView view =
           bw_load_CullingView(CullingDispatch.views, view_index * BW_CULLING_VIEW_BYTES);
-      if (!bw_box_outside(view.planes, instance.bounds_center, instance.bounds_extent)) {
+      float3 center;
+      float3 extent;
+      const bool boxed =
+          bw_instance_box(instance.box_current, instance.bounds_center, instance.bounds_extent,
+                          instance.object_to_world, instance.max_displacement, center, extent);
+      if (boxed && !bw_box_outside(view.planes, center, extent)) {
         flags = BW_CANDIDATE_PASS;
+        float3 previous_center;
+        float3 previous_extent;
         if (view_index == 0u && CullingDispatch.phase == 0u &&
             (CullingDispatch.flags & BW_CULLING_HISTORY_USABLE) != 0u &&
-            !bw_hierarchy_visible(instance.previous_bounds_center, instance.previous_bounds_extent,
-                                  CullingDispatch.previous_world_to_clip, CullingDispatch.hierarchy,
-                                  uint2(CullingDispatch.hierarchy_width,
-                                        CullingDispatch.hierarchy_height),
-                                  CullingDispatch.hierarchy_levels,
-                                  float2(view.viewport_width, view.viewport_height))) {
+            bw_instance_box(instance.box_previous, instance.previous_bounds_center,
+                            instance.previous_bounds_extent, instance.previous_object_to_world,
+                            instance.max_displacement, previous_center, previous_extent) &&
+            !bw_hierarchy_visible(
+                previous_center, previous_extent, CullingDispatch.previous_world_to_clip,
+                CullingDispatch.hierarchy,
+                uint2(CullingDispatch.hierarchy_width, CullingDispatch.hierarchy_height),
+                CullingDispatch.hierarchy_levels,
+                float2(view.viewport_width, view.viewport_height))) {
           flags |= BW_CANDIDATE_OCCLUDED;
         }
         // Every view draws the levels the main view chose (culling.hpp,
@@ -89,14 +101,14 @@ groupshared uint g_work[BW_CULL_GROUP];
           const float radius = length(instance.bounds_extent);
           const float3 to_older = instance.bounds_center - main_view.detail_origin_older;
           const float3 to_newer = instance.bounds_center - main_view.detail_origin_newer;
-          const uint older = bw_select_level(
-              instance.first_level, instance.level_count,
-              bw_projected_radius_squared(dot(to_older, to_older), radius,
-                                          main_view.projection_scale));
-          const uint newer = bw_select_level(
-              instance.first_level, instance.level_count,
-              bw_projected_radius_squared(dot(to_newer, to_newer), radius,
-                                          main_view.projection_scale));
+          const uint older =
+              bw_select_level(instance.first_level, instance.level_count,
+                              bw_projected_radius_squared(dot(to_older, to_older), radius,
+                                                          main_view.projection_scale));
+          const uint newer =
+              bw_select_level(instance.first_level, instance.level_count,
+                              bw_projected_radius_squared(dot(to_newer, to_newer), radius,
+                                                          main_view.projection_scale));
           // detail_level.hpp, contract 3: older fades out with the
           // transition, newer fades in with the transition minus one.
           if (older != newer) {

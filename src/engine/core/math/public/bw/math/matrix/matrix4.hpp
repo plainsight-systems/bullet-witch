@@ -18,7 +18,10 @@
 //   Storage is 16 contiguous T in row order, aligned to 16 bytes. The bytes
 //   of Matrix4<float> are the bytes a shader's float4x4 reads
 //   (bw/rendering/shaders/parameter_block.hpp, Float4x4: four rows).
-//   View space is right-handed: +x right, +y up, the view looks down -z.
+//   World axes are the engine's (bw/math/frame/basis.hpp: left-handed, +x
+//   forward, +y right, +z up). View space is the clip contract's own
+//   right-handed coordinates: +x right, +y up, the view looks down -z, so
+//   the world-to-view part of look_at is a reflection (determinant -1).
 //   Clip space: x and y in [-w, w], depth 0 at the near plane and 1 at the
 //   far plane, w = -z of view space.
 //
@@ -29,10 +32,13 @@
 //   3. rotation_translation(q, t) rotates as q.rotate does, then moves by
 //      t. Precondition: q is normalized.
 //   4. look_at(eye, target, up) maps eye to the view origin and target onto
-//      the negative z axis at the distance |target - eye|; the view's x axis
-//      is normalize(up x (eye - target)) and its y axis completes the
-//      right-handed basis, so `up` lies in the view's y-z plane with
-//      positive y. Preconditions: eye - target and up x (eye - target)
+//      the negative z axis at the distance |target - eye|; the view's z
+//      axis is b = normalize(eye - target), its x axis normalize(b x up),
+//      the world's right of the view direction in the engine's left-handed
+//      axes, and its y axis x x b, so `up` lies in the view's y-z plane with
+//      positive y. At eye 0, target +x and up +z the view's x, y and z axes
+//      are the world's +y, +z and -x. Preconditions: eye - target and
+//      (eye - target) x up
 //      are each longer than Vector3::safe_normal's default tolerance (a
 //      squared length of 1e-8), so eye and target are apart and up is
 //      neither zero nor parallel to the view direction. With a precondition
@@ -72,8 +78,8 @@ template <typename T> struct alignas(16) Matrix4 {
   [[nodiscard]] static Matrix4 translation(const Vector3<T>& translation);
   [[nodiscard]] static Matrix4 rotation_translation(const Quaternion4<T>& rotation,
                                                     const Vector3<T>& translation);
-  // The view looks down -z, so the z axis is eye - target; x and y complete
-  // the right-handed basis, each axis through safe_normal.
+  // The view looks down -z, so the z axis is eye - target; x is the world's
+  // right of the view and y the view's up, each axis through safe_normal.
   [[nodiscard]] static Matrix4 look_at(const Vector3<T>& eye, const Vector3<T>& target,
                                        const Vector3<T>& up);
   // The right-handed form, w = -z, taking the full vertical angle and the

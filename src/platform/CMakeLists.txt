@@ -54,7 +54,7 @@ target_link_libraries(bw_macos_input_headers INTERFACE bw_platform_input_headers
 target_link_libraries(bw_platform_window_headers INTERFACE bw_platform_input_headers)
 # The window's device-sample buffer (WindowInputBuffer) beside the event
 # queue, platform-neutral, so its unit test links no OS framework either.
-target_sources(bw_window_events PRIVATE window/window_input_buffer.cpp)
+target_sources(bw_window_events PRIVATE window/window_input_buffer.cpp window/cursor_capture.cpp)
 # The scripted device's parse (scripted_device.hpp): the standard library
 # only, no OS.
 add_library(bw_scripted_device input/scripted_device.cpp)
