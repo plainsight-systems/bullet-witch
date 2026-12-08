@@ -18,12 +18,6 @@
 // maximum do not depend on the order they are taken in, and no atomic is
 // used. A draw bound whole to one bone lists no cluster here: its box is
 // written empty and its clusters' boxes are not written.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:372-383
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/Nanite/NaniteVertexDeformation.ush:255-277
-// Omitted: the atomic minimum and maximum of GpuSkinCacheComputeShader.usf
-// :372-383; a lane reduces its own cluster.
 //
 // Range words, raw 32-bit (the implementation's, deformation_shaders.hpp,
 // contract 4), built by skinned_instances.cpp at registration:

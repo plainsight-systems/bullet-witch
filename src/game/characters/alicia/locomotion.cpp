@@ -86,9 +86,8 @@ LocomotionState stand_state(bool manual) {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Pawn.cpp:820-831,
-// 859-865 (the movement input added toward a world direction, here the camera's yaw turned
-// into the world's plane).
+// The movement input added toward a world direction: the camera's yaw turned into the world's
+// plane.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 math::Vector3f camera_relative_input(float right, float forward, float yaw_degrees) noexcept {
   const double length = std::hypot(static_cast<double>(right), static_cast<double>(forward));
@@ -119,9 +118,7 @@ characters::MovementIntent LocomotionIntent::intent(const world::TickContext& /*
   return intent;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Plugins/Animation/AnimationLocomotionLibrary/Source/Runtime/Private/AnimDistanceMatchingLibrary.cpp:240-263
-// (a sequence's speed: its root's planar distance from its start to its end over its length).
+// A clip's speed: its root's planar distance from its start to its end over its length.
 LocomotionFailure LocomotionAnimation::setup(animation::Player& player, std::uint32_t layer,
                                              animation::SourceId set_source,
                                              const LocomotionClips& clips) {
@@ -173,17 +170,9 @@ LocomotionFailure LocomotionAnimation::setup(animation::Player& player, std::uin
   return {};
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:2063-2093 (the samples'
-// weighted harmonic length), 539-542, 753-755, 860-861 (one normalized time for every sample)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Plugins/Animation/AnimationLocomotionLibrary/Source/Runtime/Private/AnimDistanceMatchingLibrary.cpp:251-261
-// (the play rate is the speed to match over the animation's own speed).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/AnimNodes/AnimNode_BlendSpacePlayer.cpp:79-100
-// (the player ticks the one record it holds at its position and rate; it is not restarted).
-// Omitted: the speed matching's rate clamp (AnimDistanceMatchingLibrary.cpp:254-258): no clamp
-// is asked for this speed range.
+// The samples' weighted harmonic length, with one normalized time for every sample; the play
+// rate is the speed to match over the set's own speed. The playing source is ticked at its
+// position and rate; it is not restarted.
 LocomotionFailure LocomotionAnimation::request(float speed) {
   if (player_ == nullptr) {
     return refused(animation::RequestError::SourceUnknown);

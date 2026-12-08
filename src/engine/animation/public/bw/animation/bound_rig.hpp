@@ -23,12 +23,6 @@
 // asset therefore serves every
 // model whose skeleton has the bones it names, and nothing here or in any
 // consumer names a model or a bone.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BoneReference.cpp:10-37 (a bone in node data is
-// a name, resolved to an index at initialisation against the mesh in use).
-// Omitted: re-binding when the set of required bones changes
-// (AnimNode_SkeletalControlBase.cpp:36-44); a model here has one detail
-// level and its bones do not change.
 //
 // Layout of the bound bytes, which bind_rig writes and a BoundRigView
 // reads: little-endian, every record trivially copyable with no padding,

@@ -126,7 +126,6 @@ private:
 };
 
 // The point of triangle (a, b, c) nearest p.
-// Source: Christer Ericson, Real-Time Collision Detection, 2005, section 5.1.5
 Vec closest_on_triangle(const Vec& p, const Vec& a, const Vec& b, const Vec& c) {
   const Vec ab = sub(b, a);
   const Vec ac = sub(c, a);
@@ -166,8 +165,6 @@ Vec closest_on_triangle(const Vec& p, const Vec& a, const Vec& b, const Vec& c) 
 
 // Whether segment (p, q) passes through triangle (a, b, c), its ends
 // included: the ray test bounded to the segment.
-// Source: Tomas Moller and Ben Trumbore, Fast, Minimum Storage Ray/Triangle Intersection, 1997,
-// section 2
 using Triangle = std::array<Vec, 3>;
 struct Segment {
   Vec from{};

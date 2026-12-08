@@ -16,8 +16,6 @@
 
 namespace bw::game::alicia {
 
-// Source: recovered aim target,
-// research/recovered-b8ec8c2/src/game/actors/animation/aim_posture.cpp:33-57
 AimTarget aim_target(const math::Vector3f& look, bool crouched,
                      const std::optional<animation::PitchLimits>& limits) {
   AimTarget target;
@@ -41,8 +39,6 @@ AimTarget aim_target(const math::Vector3f& look, bool crouched,
   return target;
 }
 
-// Source: recovered raised lifetime,
-// research/recovered-b8ec8c2/src/game/actors/alicia/actions/raised_weapon_state.cpp:36-50
 bool RaisedLifetime::advance(float seconds, bool upper_present, bool accepted,
                              std::uint32_t weapon_class) noexcept {
   if (seconds_ > 0.0F && !upper_present) {
@@ -84,21 +80,7 @@ bool PlayerAim::bind(const animation::BoundRigView& rig,
 // idle on a base layer playing one of the two. The raise clears the upper
 // layer first, so it is the layer's first contributor at full weight; the
 // lower takes the request's blend only over an upper action still playing.
-// Source: recovered posture change,
-// research/recovered-b8ec8c2/src/game/actors/alicia/player_controller.cpp:326-336
-// Source: recovered raise and lower requests,
-// research/recovered-b8ec8c2/src/game/actors/animation/weapon_motion_policy.cpp:70-89 and
-// research/recovered-b8ec8c2/src/game/actors/animation/action_motion_plan.hpp:21-27 (0.3 s)
-// Source: recovered body selection,
-// research/recovered-b8ec8c2/src/game/actors/alicia/actions/alicia_action_policy.cpp:69-76,
-// 153-177 (0.3 s)
-// Source: recovered first contributor,
-// research/recovered-b8ec8c2/research/engine/subsystems/alicia-animation-layers.md:10, 121-126
-// Difference: at stationary idle the source mirrors the upper action onto
-// the body (alicia_action_policy.cpp:169-177, the upper slot with the idle
-// nibble, from the upper's sampled frame) and returns the body to the idle
-// once the upper is empty; here the body takes the other idle at the
-// change, under the upper action, as contract 3 states.
+// The body takes the other idle at the change, under the upper action.
 animation::RequestError PlayerAim::change_posture(animation::Player& player, bool raised,
                                                   bool upper_action) {
   const auto source = [this](PostureClip clip) {
@@ -136,11 +118,6 @@ animation::RequestError PlayerAim::change_posture(animation::Player& player, boo
 // Contract 3: the upper action ends at its last key; its held pose is then
 // released toward the body over kReleaseSeconds, linearly, and from that
 // tick the upper layer holds no action.
-// Source: recovered saved-pose release,
-// research/recovered-b8ec8c2/research/engine/subsystems/alicia-animation-layers.md:180-196
-// (saved weight falls by 3 * dt) and
-// research/recovered-b8ec8c2/research/engine/subsystems/alicia-action-policy.md:66-73 (a
-// finished upper action's ownership is cleared before the pose is taken)
 animation::RequestError PlayerAim::release_finished(animation::Player& player,
                                                     const animation::LayerReport& upper) {
   if (released_ || !action_.valid() || upper.source_count == 0U || upper.play != action_ ||

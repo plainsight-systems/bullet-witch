@@ -121,9 +121,6 @@ inline constexpr double kCoefficientTolerance = 1.0e-6;
 inline constexpr double kClearanceTolerance = 1.0e-6;
 // Contract 8: the applied acceleration clamp, m s^-2, per axis; the export
 // states none.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:193 (10000
-// cm s^-2)
 inline constexpr float kAppliedAccelerationClamp = 100.0F;
 
 struct SecondaryBodyData {

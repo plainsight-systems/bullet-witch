@@ -69,13 +69,6 @@
 //      its draws by: the draws of one number are shown or hidden together,
 //      and a hidden draw is given to no pass (bw/rendering/model_scene.hpp,
 //      contract 1g). Several draws may carry one number; most carry 0.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:4035-4083
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalMeshSceneProxy.cpp:608-612, 700-704
-//      Omitted: the per-detail-level hidden list and the asset's own
-//      disabled flag of those files; a mesh here has one detail level and
-//      the content disables nothing by itself.
 //   7. Bone map entry ranges are within bone_entry_count. Entries are
 //      skeleton bone positions and are not checked against the skeleton
 //      here; the consumer that binds the skeleton checks them.
@@ -105,13 +98,9 @@
 //      Position, Normal and, when the layout has one, Tangent, and nothing
 //      else; stream 1 holds every other attribute
 //      (DeformableStreamsInvalid; docs/architecture/geometry.md, invariant
-//      2). A group that is neither keeps its streams as authored.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:296-358 (the dispatch's output is a
-//      position and tangent stream of its own, beside the mesh's other attributes).
-//      Omitted: the separate position buffer and two-entry tangent buffer of
-//      that file; the copy keeps stream 0's own layout so the vertex fetch
-//      reads it with the mesh's attribute table.
+//      2). A group that is neither keeps its streams as authored. The
+//      deformed copy keeps stream 0's own layout, so the vertex fetch reads
+//      it with the mesh's attribute table.
 //  13. In a group whose layout has BoneSlots the draws' vertex ranges
 //      [base_vertex + min_index, base_vertex + min_index + vertex_count)
 //      are pairwise disjoint (DrawVertexRangesOverlap, index the later
@@ -125,9 +114,10 @@
 //      draw's material's template is not checked here; the material
 //      system checks it when it binds
 //      (bw/rendering/materials/track_binding.hpp).
-//   Omitted: the rest box per bone (content.md, Mesh row). Its one reader is
-//   the rebuild signal of a traced target (geometry.md, invariant 11), and
-//   no target of the tree traces rays. Bounds: max, min, center, radius.
+//   The rest box per bone (content.md, Mesh row) is not stored. Its one
+//   reader is the rebuild signal of a traced target (geometry.md, invariant
+//   11), and no target of the tree traces rays. Bounds: max, min, center,
+//   radius.
 //   They are not checked against the vertices; a mesh may carry zeros.
 //
 // A cluster is the unit culling tests and a draw record draws

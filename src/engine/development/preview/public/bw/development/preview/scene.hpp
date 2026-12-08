@@ -158,37 +158,9 @@
 //      to the camera, the skirt or the background.
 //
 // The values: the floor is a workspace of our own, not game content; the
-// light's rotation and intensity are the reference preview's defaults
-// (Unreal's 1 lux of brightness pi, read as pi lux white, and a sky of 1);
+// light is a key of pi lux white at the stated rotation with a sky of 1;
 // the exposure is log2(2 / 1.2) EV100 from the fixture's incident-light
-// convention for a key of pi plus a sky of 1. This is a uniform sky, not
-// the reference's panorama cube map.
-//
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Public/PreviewScene.h:24-35
-// (ConstructionValues: light rotation (-40, -67.5, 0), sky brightness 1, light brightness pi,
-// a physics scene), 92 (the preview owns its world).
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/PreviewScene.cpp:38-54
-// (the preview's own world and physics scene), 82-95 (the directional light at the light
-// rotation and brightness, and the sky light).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/AdvancedPreviewScene/Public/AdvancedPreviewScene.h:30,137-142,
-// Engine/Source/Editor/AdvancedPreviewScene/Private/AdvancedPreviewScene.cpp:88-104 (a floor
-// mesh with a grid material and a post process added to the preview),
-// Engine/Source/Editor/AdvancedPreviewScene/Public/AssetViewerSettings.h:55-69 (the floor
-// mesh and grid material, the light rotation, the auto exposure bounds).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1320-1332 (the preview
-// scene's tick: its world ticks once a frame).
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Character.cpp:152-156
-// (animation after movement).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:524-529
-// (the rigid body evaluation once a frame on the evaluated pose).
-// Omitted: the advanced preview's environment cube map, sky sphere and profile switching,
-// its bounded auto exposure (narrowed here to a fixed exposure, AssetViewerSettings.h:66-69
-// pins it to a range of its own), and the editor's object hierarchy and tickable-object
-// registration: a development tool reaches none of them. Departure: the advanced profile's
-// directional intensity 1 (AssetViewerSettings.h:45) is not taken; the base preview's pi is.
+// convention for a key of pi plus a sky of 1. The sky is uniform.
 namespace bw::development::preview {
 
 // Metres.

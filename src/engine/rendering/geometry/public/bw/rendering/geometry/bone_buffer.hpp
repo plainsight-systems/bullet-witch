@@ -56,23 +56,7 @@
 //      text; the changed marks are kept and nothing is declared.
 //   One thread allocates, uploads, calls begin_frame and declares.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/GPUSkinVertexFactory.cpp:190-223, 296-320
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/GPUSkinVertexFactory.h:315-338, 371-381
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Renderer/Private/Skinning/SkinningSceneExtension.cpp:448-486, 1120 (one
-// scene buffer, a range per instance, two slots, the slot toggled on upload, the previous read
-// falling back to the current).
-// Omitted: the pooled per-section vertex-factory buffers of
-// GPUSkinVertexFactory.cpp:190-223 and the per-section bone subset (BoneMap,
-// :303): one range holds the whole skeleton and a draw's bone map indexes it.
-// Omitted: the copy of both slots when an allocation moves
-// (SkinningSceneExtension.cpp:1835-1842, 1936-1946) and the release of a
-// range; no range here moves or leaves alone.
-// Omitted: the transform providers that write the buffer on the device
-// (SkinningSceneExtension.cpp:106-110, 501-625); every pose here is
-// animation's.
+// One range holds a whole skeleton, and a draw's bone map indexes into it.
 //
 // Core guidelines read: I.1, E.27 (a named error per refusal, nothing
 // changed on one), C.21, R.1 (the Refs own the buffer and view), R.14.

@@ -74,32 +74,6 @@
 //   posture's times, and the reset of Waist_direction is the clips' (the
 //   converter keeps that bone at its rest rotation,
 //   bw/content_converter/character_import.hpp, rule 12).
-// Source: recovered aim target,
-// research/recovered-b8ec8c2/src/game/actors/animation/aim_posture.cpp:33-57 Source: recovered body
-// settings, research/recovered-b8ec8c2/src/game/actors/alicia/player_controller.cpp:102-120
-// Source: recovered raised lifetime,
-// research/recovered-b8ec8c2/src/game/actors/alicia/actions/raised_weapon_state.cpp:16-50 and
-// player_controller.cpp:316-358 (refreshed by accepted input, held while an upper action
-// plays; the posture changes when the raised state does).
-// Source: recovered posture clips,
-// research/recovered-b8ec8c2/src/game/actors/animation/weapon_motion_policy.cpp:70-90 (raise
-// family 0x250, lower 0x270, by the body slot's direction),
-// research/recovered-b8ec8c2/src/game/actors/animation/source_motion_bindings.cpp:12, 19, 284-303
-// (slot 1 stand_l, 12 shoot_stand_l, 593 shoot_start_gunrod, 625 shoot_end) and
-// research/recovered-b8ec8c2/research/engine/subsystems/raised-aim-posture.md, "Integrated
-// aiming correction" (raised idle on body slot 12).
-// Difference: the target is the view's forward through the pitch limits;
-// the recovered target carries a retained aim direction through the
-// clamped camera anchor and the inverse model basis (aim_posture.cpp:67;
-// player_controller.cpp:344). The two agree for the unturned forward
-// direction the remaster's player holds, apart from the finite distance.
-// Omitted: the crouch state and its crouched raise and lower families;
-// Alicia has none yet, and the caller passes false until she does.
-// Omitted: weapon classes; Alicia holds the gunrod alone, class 0, until
-// weapons are integrated.
-// Omitted: the raised walking and turning postures; the remaster's player
-// has no locomotion selection, so a base clip other than the two idles
-// plays on.
 namespace bw::game::alicia {
 
 inline constexpr std::string_view kAimName = "shoot";
@@ -113,11 +87,6 @@ inline constexpr float kHeavyRaisedSeconds = 0.75F;
 inline constexpr std::uint32_t kHeavyWeaponClass = 3;
 // Contract 3: the standing controller's request time for the body
 // selections and the raise and lower, and the held upper pose's release.
-// Source: recovered standing controller,
-// research/recovered-b8ec8c2/src/game/actors/animation/action_motion_plan.hpp:21-27 (0.3 s)
-// Source: recovered saved-pose release,
-// research/recovered-b8ec8c2/research/engine/subsystems/alicia-animation-layers.md:180-196
-// (3 per second)
 inline constexpr float kPostureBlendSeconds = 0.3F;
 inline constexpr float kReleaseSeconds = 1.0F / 3.0F;
 

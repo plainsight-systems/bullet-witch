@@ -57,12 +57,6 @@ uint bw_record_vertex(BW_InstanceRecord instance, uint vertex_id) {
 // one, at stream 0's own stride (draw_records.hpp, contract 2a; a group
 // with a copy holds position, normal and tangent alone in stream 0,
 // mesh_asset.hpp rule 12), and otherwise the mesh's own stream.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/LocalVertexFactory.ush:180-198 (the pass-through factory fetches
-// the cache's positions).
-// Omitted: the previous position fetch and the frame-counter test
-// (LocalVertexFactory.ush:1233-1250); nothing in the tree reads a
-// motion vector.
 BwVertexStream bw_record_stream(BW_InstanceRecord instance, uint word) {
   const uint stream = bw_attribute_stream(word);
   if (stream == 0u && instance.deformed_current != BW_RECORD_NONE) {

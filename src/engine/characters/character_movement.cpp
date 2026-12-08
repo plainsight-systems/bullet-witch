@@ -15,12 +15,12 @@ namespace bw::characters {
 namespace {
 
 constexpr float kPi = 3.14159265358979F;
-// Unreal's KINDA_SMALL_NUMBER.
+// A small-number tolerance.
 constexpr float kSmall = 1.0e-4F;
 // Contract 4: the shrink of the capsule's cylinder for the floor sweep.
 constexpr float kFloorShrink = 0.9F;
 
-// Unreal's MIN_TICK_TIME: the shortest braking substep (contract 8b).
+// The shortest braking substep (contract 8b).
 constexpr float kMinTickTime = 1.0e-6F;
 // Contract 8: a speed exceeds a maximum when its square is above this
 // times the maximum's.
@@ -29,8 +29,6 @@ constexpr float kOverSpeedTolerance = 1.01F;
 math::Vector3f horizontal(const math::Vector3f& v) noexcept { return {v.x, v.y, 0.0F}; }
 
 // Contract 8: the input with its z dropped and its length clamped to 1.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:8121-8137
 math::Vector3f clamped_input(const math::Vector3f& input) noexcept {
   const math::Vector3f level = horizontal(input);
   const float length = level.length();
@@ -39,7 +37,6 @@ math::Vector3f clamped_input(const math::Vector3f& input) noexcept {
 
 // `v` scaled down to length `limit` when longer; zero for a limit below
 // kSmall.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/Math/Vector.h:1902-1920
 math::Vector3f clamped_to(const math::Vector3f& v, float limit) noexcept {
   if (limit < kSmall) {
     return math::Vector3f{math::zero_init};
@@ -68,8 +65,6 @@ float turned(const Turn& turn) noexcept {
 }
 
 // Contract 2: the move laid along a floor that is not level.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5489-5511
 math::Vector3f along_floor(const math::Vector3f& delta, const math::Vector3f& normal) noexcept {
   if (normal.z < 1.0F - kSmall && normal.z > kSmall) {
     const float z = -((normal.x * delta.x) + (normal.y * delta.y)) / normal.z;
@@ -80,8 +75,6 @@ math::Vector3f along_floor(const math::Vector3f& delta, const math::Vector3f& no
 
 // Whether `point` lies within a capsule of `radius` at `location`, less
 // the edge reject distance, measured across the floor.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7050-7055
 bool within_edge(const math::Vector3f& location, const math::Vector3f& point,
                  float radius) noexcept {
   const float dx = point.x - location.x;
@@ -102,8 +95,6 @@ math::Vector3f CharacterMovement::centre(const math::Vector3f& place) const noex
 }
 
 bool CharacterMovement::walkable(const math::Vector3f& surface_normal) const noexcept {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:6983-7024
   return surface_normal.z >= kSmall && surface_normal.z >= settings_.walkable_floor_z;
 }
 
@@ -125,8 +116,6 @@ std::optional<physics::Hit> CharacterMovement::sweep(math::Vector3f& place,
   physics::QueryResult result = attempt();
   // A start in penetration moves out along the hit's normal by its depth
   // and a pull-back, then the move is tried once more.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp:558-588, 593, 608-622
   if (result.count != 0U && out[0].blocking && out[0].start_penetrating) {
     const float depth = out[0].penetration_depth > 0.0F ? out[0].penetration_depth : kPullback;
     place = place + (out[0].normal * (depth + kPullback));
@@ -143,13 +132,9 @@ std::optional<physics::Hit> CharacterMovement::sweep(math::Vector3f& place,
 }
 
 CharacterMovement::Floor CharacterMovement::find_floor(const math::Vector3f& place) const {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7114-7206
   Floor floor{};
   // Walking reaches a step down below the band; a falling capsule's
   // landing check reaches a step less the band.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7224-7227
   const float adjust = falling_ ? -kMaxFloorDistance : kMaxFloorDistance + kSmall;
   const float reach = std::max(kMaxFloorDistance, settings_.max_step_height + adjust);
   physics::QueryOptions options{};
@@ -214,8 +199,6 @@ CharacterMovement::Floor CharacterMovement::find_floor(const math::Vector3f& pla
 }
 
 void CharacterMovement::keep_floor_distance(math::Vector3f& place, const Floor& floor) const {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:6295-6360
   if (!floor.walkable ||
       (floor.distance >= kMinFloorDistance && floor.distance <= kMaxFloorDistance)) {
     return;
@@ -226,8 +209,6 @@ void CharacterMovement::keep_floor_distance(math::Vector3f& place, const Floor& 
 
 void CharacterMovement::slide(math::Vector3f& place, const math::Vector3f& delta, float time,
                               const physics::Hit& hit) const {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp:711-811
   math::Vector3f normal = hit.normal;
   if (!falling_ && normal.z > 0.0F && !walkable(hit.surface_normal)) {
     normal = horizontal(normal);
@@ -255,8 +236,6 @@ void CharacterMovement::slide(math::Vector3f& place, const math::Vector3f& delta
     slide_delta = project(slide_delta, second_normal, 1.0F - second->fraction);
   }
   // On the ground the two-wall result is kept level.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:3689-3731
   if (!falling_) {
     slide_delta = horizontal(slide_delta);
   }
@@ -267,11 +246,7 @@ void CharacterMovement::slide(math::Vector3f& place, const math::Vector3f& delta
 
 bool CharacterMovement::step_up(math::Vector3f& place, const math::Vector3f& delta,
                                 const physics::Hit& hit, const Floor& floor) const {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7561-7776
-  // Omitted: the step's movement base, impacts and the step-down floor result kept for the
-  // caller (the walk finds the floor again after the move), the one-way ledge flag and
-  // networking: the game's static stage has no movable base or impact listener.
+  // The walk finds the floor again after the move.
   const float step = settings_.max_step_height;
   if (step <= 0.0F || !hit.blocking) {
     return false;
@@ -337,15 +312,10 @@ bool CharacterMovement::step_up(math::Vector3f& place, const math::Vector3f& del
 }
 
 void CharacterMovement::walk(math::Vector3f& place, const math::Vector3f& move) {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5552-5632
   const math::Vector3f delta = horizontal(move);
   if (delta.length_squared() <= 0.0F) {
     // With no move the floor found before stands; the first tick finds
-    // it, as a placed character's forced floor check does.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5736-5738,
-    // 5768-5775, 5831-5832, 7235-7238
+    // it.
     if (!floor_found_) {
       floor_found_ = true;
       const Floor floor = find_floor(place);
@@ -386,8 +356,6 @@ void CharacterMovement::walk(math::Vector3f& place, const math::Vector3f& move) 
 }
 
 void CharacterMovement::fall(math::Vector3f& place, const math::Vector3f& move, float step) {
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:4887-5255
   const float old_speed = vertical_speed_;
   vertical_speed_ = old_speed - (settings_.gravity * step);
   const math::Vector3f delta =
@@ -396,8 +364,6 @@ void CharacterMovement::fall(math::Vector3f& place, const math::Vector3f& move, 
   if (!hit) {
     return;
   }
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7374-7425
   if (walkable(hit->surface_normal) && hit->point.z < place.z && find_floor(place).walkable) {
     falling_ = false;
     vertical_speed_ = 0.0F;
@@ -409,8 +375,6 @@ void CharacterMovement::fall(math::Vector3f& place, const math::Vector3f& move, 
 
 void CharacterMovement::brake(float step) {
   // Contract 8b.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:4377-4427
   if (velocity_.length_squared() <= 0.0F) {
     return;
   }
@@ -447,19 +411,11 @@ void CharacterMovement::brake(float step) {
 
 void CharacterMovement::input_velocity(const math::Vector3f& input, float step) {
   // Contract 8a, c and d; walking passes ground friction and the braking deceleration.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:3863-3957,
-  // 5714-5716, 8121-8137
-  // Omitted: path following's requested move, fluid friction, the minimum analog speed and RVO
-  // avoidance (character_movement.hpp names why none is reached), and forced full acceleration
-  // (bForceMaxAccel, 3884-3898): a flag this movement never sets; the player steers by its
-  // input alone.
+  // The player steers by its input alone.
   const math::Vector3f clamped = clamped_input(input);
   const math::Vector3f acceleration = clamped * settings_.max_acceleration;
   const float max_speed = settings_.max_walk_speed * clamped.length();
   const bool zero_acceleration = acceleration.x == 0.0F && acceleration.y == 0.0F;
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp:406-414
   const auto exceeding = [this](float limit) {
     const float positive = std::max(0.0F, limit);
     return velocity_.length_squared() > positive * positive * kOverSpeedTolerance;
@@ -512,9 +468,6 @@ world::Transform CharacterMovement::move(const world::TickContext& context,
       input_velocity(intent.input, step);
     }
     // Contract 9: face the acceleration; with none, keep the facing.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:6595-6599,
-    // 6606-6622
     const math::Vector3f acceleration = clamped_input(intent.input) * settings_.max_acceleration;
     if (settings_.orient_to_movement && step > 0.0F &&
         (acceleration.x != 0.0F || acceleration.y != 0.0F)) {
@@ -537,9 +490,6 @@ world::Transform CharacterMovement::move(const world::TickContext& context,
   }
   // Contract 10: the speed the capsule moved, its push-out counted and the floor's vertical
   // adjustment left out.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5870-5874
-  // Differs: the source skips this update on a depenetration tick (3644, 6352); see the header.
   if (step > 0.0F) {
     velocity_ = horizontal(next.location - before) / step;
   }

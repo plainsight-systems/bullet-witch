@@ -21,17 +21,8 @@
 // positions less the normal computed from the rest positions, both by one
 // function over the same faces; the writer establishes it
 // (bw/content_converter/conversion.hpp) and decode does not read it.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Developer/SkeletalMeshUtilitiesCommon/Private/LODUtilities.cpp:3118-3158
-// Omitted: the vertex-instance normal delta attribute of
-// LODUtilities.cpp:2962-2970, 3128-3142; the original stores positions
-// alone, so there is no authored delta to take.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/MorphTarget.h:16-25 (a
-// delta is a float position change and a float tangent-Z change).
-// Omitted: the delta's source vertex index of MorphTarget.h:24-25; a set
-// here is dense, one delta a vertex in the group's vertex order, so the
-// index is the delta's place.
+// A set is dense, one delta a vertex in the group's vertex order, so a
+// delta's place is its vertex index.
 //
 // Layout, little-endian, read by copy: MorphTargetsPayloadHeader at 0;
 // target records at targets_offset; the delta block at deltas_offset,

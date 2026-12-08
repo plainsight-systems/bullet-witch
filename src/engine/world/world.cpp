@@ -223,9 +223,6 @@ const Transform& World::transform(ObjectId id) const noexcept {
 
 // Contract 1: the object is put at the place at once, with nothing swept;
 // the publication takes it with the next one, as it takes a movement's.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Actor.cpp:5057
-// Omitted: the source's teleport search for a free spot (Actor.cpp:763-800); no caller asks
-// the world to find one.
 WorldError World::teleport(ObjectId id, const Transform& transform) {
   State& state = *state_;
   if (state.ticking) {
@@ -318,8 +315,6 @@ TickReport World::tick(double step) { return frame(step, PlaybackControls{}).tic
 
 FrameReport World::frame(double real_delta, const PlaybackControls& controls) {
   // Contract 9.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/LevelTick.cpp:1583-1611, 1650-1656, 1782-1785, 1843-1847
   State& state = *state_;
   FrameReport report{};
   if (state.ticking) {
@@ -359,9 +354,7 @@ FrameReport World::frame(double real_delta, const PlaybackControls& controls) {
   } else {
     // A paused frame: no tick function, the camera live on the real delta,
     // the publication made again.
-    // Differs: the source's paused camera update (LevelTick.cpp:1843-1847) passes the dilated
-    // delta; contract 9 gives the camera the real delta so inspection does not slow with the
-    // dilation.
+    // Contract 9 gives the camera the real delta so inspection does not slow with the dilation.
     state.cycles.clear();
     report.tick =
         TickReport{std::span<const PrerequisiteCycle>(), state.evaluate_camera(real_delta)};

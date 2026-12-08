@@ -279,8 +279,6 @@ RigAssetFailure check_face_and_flags(const Tables& t) noexcept {
 
 // Rule 9: names non-empty slices of the string table, unique. A group with
 // no layer is allowed, and a layer names one group at most by its record.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/Skeleton.cpp:1628-1659, 1661-1674
 RigAssetFailure check_groups(const Tables& t) noexcept {
   for (std::uint32_t g = 0; g < t.h.group_count; ++g) {
     const RigName name = t.group(g).name;
@@ -325,10 +323,6 @@ std::string_view RigAssetView::text(RigName name) const noexcept {
   return Tables{payload_, header_}.text(name);
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/Animation/BoneReference.h:12-29
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/AnimData/BoneMaskFilter.h:16-37
 RigAssetFailure decode_rig_asset(std::span<const std::byte> bytes, RigAssetView& view) noexcept {
   using E = RigAssetError;
   if (bytes.size() < sizeof(RigPayloadHeader)) {

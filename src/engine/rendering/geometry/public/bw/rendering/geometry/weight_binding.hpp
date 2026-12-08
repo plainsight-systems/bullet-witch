@@ -24,20 +24,10 @@
 //      Preconditions: targets.size() is at most kMaxShapeTargets;
 //      track_names.size() equals track_values.size(); max_weight is above
 //      0.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:2763-2842
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:24-46
 //   2. shape_weights_differ(a, b) is true when the active sets differ or
 //      an active target's weights differ by kShapeActiveThreshold or more.
 //      The shape dispatch of a group runs when this is true of the frame's
 //      binding and that of the group's last dispatch.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalRenderGPUSkin.cpp:134-140, 863, 3141
-//      Omitted: the two other causes of a dispatch at
-//      SkeletalRenderGPUSkin.cpp:858-865, external morph weights and a
-//      change of detail level; nothing in the tree gives a mesh weights
-//      from outside its clips, and the game's meshes have one level.
 //
 // Core guidelines read: I.1, Con.5, F.20, R.14 (spans, never pointer and
 // count). Performance guidelines read: MEM.9 (a fixed array per group; no

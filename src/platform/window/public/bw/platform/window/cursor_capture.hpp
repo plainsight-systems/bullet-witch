@@ -52,29 +52,9 @@
 //      captured (actual(false)), so the host keeps that press from the
 //      game; false otherwise and always in DuringMouseDown.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Engine/EngineBaseTypes.h:40-52
-// (EMouseCaptureMode::CaptureDuringMouseDown: capture on a press, release on the button up).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:692-723 (the press in the
-// viewport takes the capture), 817-868 (the release only once no left, middle or right button
-// is still held).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/PlayerController.cpp:6398-6414 (a game-and-UI input mode
-// releases the capture and uses capture during mouse down).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Engine/EngineBaseTypes.h:45 (CapturePermanently: capture
-// when the viewport is clicked and consume that press);
-// Engine/Source/Runtime/Engine/Private/PlayerController.cpp:6439-6450 (the game-only input mode
-// uses it); Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:696-698 (the capturing
-// press is not given to the game), 712-722 (a press in the viewport captures),
-// 1419-1436 (the game viewport receiving focus captures: the launch capture).
-// Departure: the source captures again when the window is activated from the keyboard
-// (SceneViewport.cpp:1498-1511); here focus returning waits for a press in every case.
-// Departure: Escape releasing, and its latch until every button is up and a fresh press
-// arrives, are this policy's own safety rules; the source's editor release binding is
-// Shift+F1. The source's capture on a press also requires a game world with a local player
-// (SceneViewport.cpp:744-751); here the host decides which presses it offers.
+// Escape releasing, and its latch until every button is up and a fresh
+// press arrives, are this policy's own safety rules. The host decides which
+// presses it offers.
 namespace bw::platform {
 
 enum class CaptureRequest : std::uint8_t { None, Capture, Release };

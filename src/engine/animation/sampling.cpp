@@ -68,8 +68,6 @@ struct Bracket {
   float s{};
 };
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/AnimEncoding.h:458-505, 514-592
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 Bracket bracket(std::span<const std::byte> times, std::uint32_t count, float time,
                 ClipInterpolation interpolation) noexcept {
@@ -152,8 +150,6 @@ LocalTransform sample_track(const ClipAssetView& clip, const ClipTrackRecord& tr
   return out;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimCurveTypes.cpp:147-150, 428-441
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 float sample_weight_track(const ClipAssetView& clip, const ClipWeightTrackRecord& track,
                           float time) noexcept {
@@ -176,8 +172,6 @@ void sample_weight_tracks(const ClipAssetView& clip, float time, std::span<float
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimSequence.cpp:1564-1651
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 LocalTransform root_motion(const ClipAssetView& clip, std::uint32_t bone, float from,
                            float to) noexcept {
@@ -206,8 +200,6 @@ LocalTransform compose_root_motion(const LocalTransform& first,
   return out;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimSequenceBase.cpp:383-495
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 EventRun events_between(const ClipAssetView& clip, float from, float to,
                         bool include_from) noexcept {

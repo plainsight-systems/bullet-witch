@@ -22,11 +22,6 @@
 //   1. fade_weight(curve, t), t from 0 to 1 and clamped to it: Linear is
 //      t; Smoothstep is t * t * (3 - 2 * t). A request's curve is
 //      Smoothstep unless it names Linear.
-//      Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Public/AlphaBlend.h:12-33
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/AlphaBlend.cpp:239-270
-//      Omitted: the thirteen other curves of that enumeration; the game's
-//      fades are linear and no caller names another.
 //   2. A PlayRequest plays `source` on `layer` from `start`:
 //        Time        at start.value seconds;
 //        Phase       at start.value, from 0 to 1, of the source's length;
@@ -49,15 +44,6 @@
 //      apart (contract 5); with a blend_out_seconds of 0 it is stopped at
 //      the end, and that advance still reports it finished (contract 5). With hold set it is not
 //      stopped and stays on its last key.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:76-79, 2619-2637 (a one-shot
-//      blends out when its time left reaches its blend-out time).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:601-605, 797-806 (a source
-//      joining takes the position ratio of what plays).
-//      Omitted: sync groups with a leader chosen by weight and marker
-//      matching (BlendSpace.cpp:573-729); a start names the layer's current
-//      source and no clip of the game carries a marker.
 //      outgoing_blend_seconds, when set, is read on an Additive layer: the
 //      sources the play replaces there are not faded under it. Each leaves
 //      on its own: it plays on at its own rate (a rate request made before
@@ -68,13 +54,6 @@
 //      whatever the layer's own weight; at 0 it leaves (its Ended,
 //      player.hpp, contract 3f). A source already leaving keeps its fade.
 //      The play itself enters by blend_seconds as any other.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1513-1520, 1570-1599 (a
-//      montage's rate is set apart from its blend in; a stopping instance blends out on its own
-//      settings).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstanceProxy.cpp:1828-1853, 1874-1880
-//      (each additive slot pose, and its curves, is accumulated at its own weight).
 //   3. A RateRequest sets the rate of the layer's current source, which
 //      plays on from where it is. A CoordinateRequest sets the coordinate
 //      of the layer's current source, which must be a weighted set; the
@@ -136,18 +115,8 @@
 //      blend out and ended, and whether it was interrupted. A caller that
 //      holds a play's id and wants it stopped checks that the layer's
 //      report names that id before it requests the stop; a stop names a
-//      layer, not a play. The id is this engine's handle for what the
-//      reference does by binding delegates to the played instance after
-//      the play call.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Classes/Animation/AnimMontage.h:182-197, 353-355 (blended in,
-//      blending out and ended, each a delegate of the played instance).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:3192-3260 (the delegates
-//      are bound to the played instance after the play call).
-//      The reference's instance id comes from one counter for the whole
-//      process (AnimMontage.cpp:1684-1687); here each player counts its
-//      own, so its ids follow from its requests alone.
+//      layer, not a play. Each player counts its own ids, so its ids
+//      follow from its requests alone.
 //   7. A PlayEvent is one event of a play (player.hpp, contract 3f): the
 //      play, its kind, and for BlendingOut and Ended whether the play was
 //      interrupted; a BlendedIn event's `interrupted` is false.

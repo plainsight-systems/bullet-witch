@@ -75,9 +75,6 @@ Rows rows_of_place(const physics::SecondaryPlace& place) {
 
 // Contract 2, at the skinning transforms given; no value when the points
 // make no frame.
-// Source: recovered secondary motion,
-// research/recovered-b8ec8c2/src/engine/animation/secondary_motion.cpp:74-77 (the locator
-// weighted by the completed skin matrices, then an orthonormal frame)
 std::optional<Rows> control_point_frame(const Skeleton::ControlPoint& point,
                                         std::span<const float> skinning) {
   std::array<math::Vec3, 3> p{};
@@ -106,11 +103,7 @@ bw::math::Vector3f vector_of(const std::array<float, 3>& v) {
   return bw::math::Vector3f{v[0], v[1], v[2]};
 }
 
-// A vector all of whose components are within the source's small-number
-// tolerance of 0.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/Math/Vector.h:1750-1757
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Core/Public/Math/UnrealMathUtility.h:131
+// A vector all of whose components are within a small-number tolerance of 0.
 bool nearly_zero(const std::array<float, 3>& v) noexcept {
   constexpr float kTolerance = 1.0e-4F;
   return std::abs(v[0]) <= kTolerance && std::abs(v[1]) <= kTolerance &&
@@ -255,8 +248,6 @@ void SecondaryMotion::place_all(std::span<const float> model, std::span<const fl
   }
   floor_ = world[11] + parameters_.floor_offset;
   // Contract 3's space: the character's, the world's, or the base bone's.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:823
   switch (space_) {
   case physics::SecondarySpace::Component:
     space_place_ = place_of(world);
@@ -292,16 +283,6 @@ physics::SecondaryDrive SecondaryMotion::drive(std::span<const float> model,
   // The space's motion felt by the bodies (contract 3): the character's
   // velocity over the step and its change, each turned into the space's axes
   // and scaled there, their sum clamped per axis, back in world axes.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:733-776
-  // (the component's velocity from its translation, its acceleration from the last velocity, a drag
-  // and an opposed acceleration, bound to the clamp's box, applied to every simulated body)
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:1606-1607
-  // Omitted: that node's set of space settings beside these three vectors, whose world alpha is 0
-  // by default (disabled, the early return at 414); no rig turns it on, so the space's turning and
-  // its other motion never reach the bodies. Its transfer of bone velocities at a start is off by
-  // default and no rig asks for it. Its console overrides are not part of the game.
   const bw::math::Vector3f component{world[3], world[7], world[11]};
   bw::math::Vector3f space_push{bw::math::zero_init};
   if (space_ != physics::SecondarySpace::World &&
@@ -317,10 +298,6 @@ physics::SecondaryDrive SecondaryMotion::drive(std::span<const float> model,
     // Contract 7: with the option off the velocity is still taken and kept
     // (above), so turning it on pushes by the velocity's change over that
     // drive alone; only the push is left out.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:69-73,733-760
-    // Departure: the source also skips the velocity history while the option is off (749); the
-    // header's contract 7 says why it is kept here.
     if (component_acceleration_) {
       const bw::math::Quaternion4f& turn = space_place_.rotation;
       bw::math::Vector3f local =
@@ -353,21 +330,13 @@ physics::SecondaryDrive SecondaryMotion::drive(std::span<const float> model,
       continue;
     }
     // The uniform external force, a push over the body's mass.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:1453-1462
     bw::math::Vector3f external{bw::math::zero_init};
     if (!nearly_zero(parameters_.external_force)) {
       external = vector_of(parameters_.external_force) * (1.0F / body.mass);
     }
     // The wind as a force on the body: the scene's wind at its position,
     // times the unit scale, its wind scale and its adaption, as a push over
-    // its mass.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/Animation/AnimPhysicsSolver.cpp:878-892
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_AnimDynamics.cpp:1406-1428
-    // Omitted: that node's console switch. Its random adaption, drawn from the global stream each
-    // update, is the seeded hash of contract 3, so a run is repeated bit for bit.
+    // its mass. The adaption is the seeded hash of contract 3, so a run is repeated bit for bit.
     bw::math::Vector3f wind_push{bw::math::zero_init};
     if (body.wind && !wind.empty()) {
       const physics::WindParameters& here = wind[k];
@@ -399,14 +368,6 @@ physics::SecondaryDrive SecondaryMotion::reset(std::span<const float> model,
   // A reset starts the space's history over: its velocity 0, its last
   // place and translation where the reset finds them. The next drive's
   // acceleration is that drive's velocity over the step, clamped.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:697-699
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:742-756
-  // Omitted: the original's bypass of its first update after a reset, which leaves a chain's
-  // history unmoved by its head for that update (research/animation/reads/original-exe-chains.md,
-  // 2026, lines 349-352); the space push keeps no per-chain history, so the first drive after a
-  // reset takes the node's form above, with no bypass.
   previous_component_ = bw::math::Vector3f{world[3], world[7], world[11]};
   previous_velocity_ = bw::math::Vector3f{bw::math::zero_init};
   drives_ = 0U;

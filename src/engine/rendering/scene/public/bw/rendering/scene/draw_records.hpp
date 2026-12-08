@@ -57,12 +57,6 @@
 //      before the instance transform; a record with a bone in an instance
 //      with no bone range is drawn with no bone applied. No shader of a
 //      record blends bone weights.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/LocalVertexFactory.ush:180-198 (the pass-through factory fetches
-//      the cache's positions).
-//      Omitted: the previous position fetch and the frame-counter test
-//      (LocalVertexFactory.ush:1233-1250); nothing in the tree reads a
-//      motion vector.
 //   3. PipelineTable. index_of(key) is the key's index, the same for equal
 //      keys, assigned in first-use order from 0; no value when the table
 //      holds kMaxPipelines other keys. keys() is the keys by index.

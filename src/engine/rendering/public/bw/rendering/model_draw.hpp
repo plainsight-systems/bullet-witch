@@ -89,11 +89,6 @@
 //         and its lining). With no cull either layer of such a pair can
 //         win a pixel; on a garment the inner layer's normals point
 //         inward, and on hair the back sheet often keeps the front's.
-//         Source: Unreal Engine, f45729c0b6f0,
-//         Engine/Source/Runtime/Renderer/Private/MeshPassProcessor.cpp:1859-1867
-//         (a one-sided material culls back faces)
-//         Not built: a two-sided material (no cull, the normal turned on
-//         back faces); the game's materials state none.
 //      The one sampler is made before the materials of b, since each
 //      material takes its index; its failure is StateFailed with index 0.
 //      e. track bindings (materials/track_binding.hpp;

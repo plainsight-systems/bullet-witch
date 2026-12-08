@@ -95,12 +95,8 @@ float4 main(BwForwardLitVaryings input) : SV_Target0 {
   // an emissive, scaled by the content luminance, and takes no fog
   // (forward_pass.hpp, contract 3). Every other pixel takes the height fog
   // of the ray from the eye: its light times the transmittance, plus the
-  // fog's inscattering.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Classes/Components/ExponentialHeightFogComponent.h:126
-  // Omitted: that source fogs a sky pixel along its ray unless it lies past the fog's
-  // cutoff distance; the game authors separate fog values for its sky, which are not
-  // converted, so the sky is drawn unfogged.
+  // fog's inscattering. The game authors separate fog values for its sky,
+  // which are not converted, so the sky is drawn unfogged.
   if ((instance.kind_and_flags & BW_INSTANCE_BACKGROUND) != 0) {
     color = attributes.diffuse_albedo * FixtureLight.content_luminance * FixtureLight.background_scale;
   } else if (FixtureLight.fog_density > 0.0) {

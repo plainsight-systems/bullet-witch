@@ -958,12 +958,9 @@ Host::EventOutcome Host::handle(const platform::WindowEvent& event) {
 // out, at the lines a held = gives for the pixels a held arrow turns in the
 // same time; otherwise Middle pans; otherwise Left turns. In the game
 // camera a Right drag is the game's Look action and the others do nothing.
-// No motion is taken while the capture's release latch holds.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp:2981-3006 (the chords), 3146-3170
-// (a dolly drag moves along the view by the drag's vertical travel).
-// Departure: the source moves by world units at the camera speed; here the drag is lines of the
-// orbit's dolly, which moves by a factor per line within its range of radii.
+// No motion is taken while the capture's release latch holds. A dolly drag
+// moves by the drag's vertical travel, as lines of the orbit's dolly, which
+// moves by a factor per line within its range of radii.
 void Host::drag(float dx, float dy) {
   if (capture_.latched()) {
     return;

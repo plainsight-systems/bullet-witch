@@ -15,8 +15,6 @@ struct Sample {
 };
 
 // Contract 2: no value beyond a point source's radius.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/WindDirectionalSource.cpp:90-120
 bool sample_of(const WindSource& source, const math::Vector3f& position, Sample& out) noexcept {
   if (source.kind == WindSourceKind::Directional) {
     out = {{source.direction, source.speed, source.min_gust, source.max_gust}, source.strength};
@@ -73,12 +71,7 @@ bool WindSources::remove(WindSourceId id) noexcept {
   return true;
 }
 
-// Contract 3.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Renderer/Private/RendererScene.cpp:3875-3908
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/WindDirectionalSource.cpp:65-88 (the weighted sum and its
-// normalisation)
+// Contract 3: the weighted sum and its normalisation.
 WindParameters WindSources::parameters(const math::Vector3f& position) const noexcept {
   WindParameters sum{math::Vector3f{math::zero_init}, 0.0F, 0.0F, 0.0F};
   float total = 0.0F;

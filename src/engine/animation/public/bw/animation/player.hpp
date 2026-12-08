@@ -42,17 +42,7 @@
 //      model whose skeleton has the same bones in the same order plays
 //      it, whatever its proportions, and a bone the clip has no track for
 //      keeps that model's own rest transform.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Classes/Animation/AnimationAsset.h:991-997 (an animation
-//      points at a skeleton, not a mesh).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/Skeleton.cpp:648-721, 776-791 (a mesh is
-//      compatible by its bones' names and parents).
-//      Omitted: the name linkup that plays an animation on a skeleton
-//      whose bones differ or are ordered differently (Skeleton.h:44-66,
-//      639), and the per-bone translation retargeting modes
-//      (Skeleton.h:69-127); the game plays one character's clips on
-//      models that share her skeleton bone for bone. add_set(set, clips, id) gives a weighted set
+//      add_set(set, clips, id) gives a weighted set
 //      one: `clips` names a clip source for each sample of the set, in
 //      sample order (SetClipsInvalid when the count differs or an id is
 //      not a clip source this player holds with a bone track). Samples
@@ -77,27 +67,6 @@
 //         source. A stop request on a layer that is already stopping does
 //         nothing: the stop under way keeps its time. The base layer's
 //         weight is 1 always.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2870-2884, 4451-4455,
-//      3701-3710, 2946-2955, 2666-2689 (a stop of one montage, of a group
-//      or of a slot reaches only a montage that is not already blending
-//      out).
-//      Omitted: the stop of every montage at once, which also shortens a
-//      blend-out under way (AnimInstance.cpp:3650-3661); no caller stops
-//      every layer of a character with one request.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimNode_StateMachine.cpp:56-76, 603-612,
-//      994-1052 (a newer transition fades from the output so far; older ones end when it ends; the
-//      time is shortened by the weight the requested state still has).
-//      Omitted: the cubic that shortens the time under the cubic curve
-//      (AnimNode_StateMachine.cpp:78-96); the shortening here is by one
-//      minus the weight under either curve, as animation.md invariant 9
-//      states it.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstanceProxy.cpp:1885-2100
-//      Omitted: the state machine's rules, priorities and automatic
-//      transitions; which source follows which is an animation controller's
-//      and no controller is built here.
 //      d. A play on a layer that is in a group of the rig also stops, as
 //         c does, every other layer of that group that holds a source,
 //         over the play's blend time as requested, not as b shortens it,
@@ -108,23 +77,6 @@
 //         taken in the order they were made, so of two plays in one group
 //         between two advances the later one stands and the earlier one's
 //         layer is stopped.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:978-987, 989-1028
-//      (a montage's group is its slot's, and its slots are in one group).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Classes/Animation/AnimInstance.h:827-830 (one montage is
-//      primarily active per group; the others are blending out).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2765-2770, 3671-3694,
-//      2835-2865 (a play stops every montage of its group with the new
-//      montage's blend-in time, mode and profile).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1630-1647 (a montage already
-//      fading out takes a new blend time only when it is shorter).
-//      Omitted: a play that leaves the other montages of its group playing
-//      (bStopAllMontages false, AnimInstance.h:626-634); one ability clip
-//      plays per group (animation.md, invariant 3) and no caller asks for
-//      two.
 //      e. A play on a layer that is in a group and whose mask gives the
 //         root bone weight also stops, as d does, every other layer in a
 //         group whose mask gives the root bone weight and that holds a
@@ -133,19 +85,10 @@
 //         layer it stopped gives none (4), so the new play's layer is the
 //         one root motion comes from when it is the topmost such layer
 //         holding a source that is not stopping.
-//      Difference: the reference stops on the new montage's root-motion
-//      enable flags (AnimInstance.cpp:2785); here a play has root motion
-//      when its layer's mask gives the root bone weight, which is what
-//      contract 4 takes root motion by.
-//      Difference: the reference stops the one montage that holds the root
-//      motion in whatever slot; here a layer in no group is not stopped. A
-//      layer no group names carries the animation controller's continuous
-//      motion (rig_asset.hpp, rule 9), which the reference keeps in its
-//      graph, where no montage stop reaches it.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2784-2797, 2811-2815 (a play
-//      with root motion stops the montage that holds the root motion,
-//      whatever its group, and becomes the one that holds it).
+//      A play has root motion when its layer's mask gives the root bone
+//      weight, which is what contract 4 takes root motion by. A layer in
+//      no group is not stopped by e: a layer no group names carries the
+//      animation controller's continuous motion (rig_asset.hpp, rule 9).
 //      f. Play events. Each accepted play (layers.hpp, contract 6), on a
 //         layer in a group or not, raises at most one of each kind:
 //           BlendedIn    in the advance in which its fade in the layer and
@@ -183,23 +126,6 @@
 //         BlendingOut in that advance, and its Ended by Ended's rule
 //         above: in that same advance only when it has left its layer by
 //         then, which is a blend time of 0.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1566-1571, 1574-1600, 1630
-//      (interrupted is set only from false to true; blending out is raised
-//      by a stop, once).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1743-1782, 2784-2790 (ended
-//      is raised when the montage terminates, at weight zero with its blend complete).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:2038-2058 (blended in is
-//      raised when the blend-in completes and the montage is not stopped
-//      then).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:573-578 (weights update,
-//      and blended in is raised, before the advance that begins a montage's own blend-out).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2581 (queued blending-out
-//      events are delivered before ended events).
 //   4. advance(step) runs for every character every tick: each live
 //      source's time moves by step times its rate, a looping source
 //      wrapping and one that does not loop stopping at its end and
@@ -229,36 +155,6 @@
 //      advance, identity before the first. Movement reads it when advance
 //      returns and before evaluate, in the same tick (animation.md,
 //      invariant 20); evaluate does not change it.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:756-768, 2293-2309 (the
-//      update that advances what plays extracts the root motion).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1574-1599, 2619 (every stop,
-//      the montage's own blend-out included, tells the instance when it begins).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:3696-3726, 2299 (that clears
-//      the montage root motion is taken from).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:2561, 2633-2636, 2651-2662
-//      (whether a montage's root motion is taken is settled before its
-//      advance; its own blend-out begins inside that advance and the
-//      advance's root motion is still taken).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:12027-12066,
-//      2955-2963 (movement runs that update and takes the root motion in its own tick; the root
-//      motion is local and is turned to the world just before use).
-//      Omitted: root motion from every playing montage blended by slot
-//      weight (AnimMontage.cpp:2655-2668; AnimInstance.cpp:904-925); a
-//      character's root motion here is one layer's, as animation.md
-//      invariant 13 states.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:1562-1596
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:809-906
-//      Omitted: the weight filter on collected events
-//      (AnimNotifyQueue.cpp:53-78) beyond the threshold above; a clip's
-//      events here carry no trigger weight of their own
-//      (clip_asset.hpp, ClipEventRecord), so there is nothing to filter by.
 //   5. evaluate(character_to_world) builds the pose from the advanced
 //      state, in this order. Precondition: character_to_world is rigid (a
 //      rotation and a translation), so it has an inverse:
@@ -287,15 +183,8 @@
 //      Evaluation reads the advanced state and immutable skeleton, rig,
 //      clip and set data and writes this player's own pose and control
 //      state: two players may be evaluated at once on two threads.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkeletalMeshComponent.cpp:2536, 3061-3097
-//      Omitted: the task dispatch and its completion fence
-//      (SkeletalMeshComponent.cpp:332-385, 3094, 4995-5041). One character
-//      is evaluated here, by its caller; evaluate shares nothing writable,
-//      which is what a dispatch would need of it.
-//      Omitted: the pose option and the drawn note (animation.md, invariant
-//      18; SkinnedMeshComponent.cpp:283-370, 6066-6117). Nothing in the tree
-//      reports what was drawn, so every character is evaluated every tick.
+//      Nothing in the tree reports what was drawn, so every character is
+//      evaluated every tick.
 //   6. publication() is what the last evaluate and the advance before it
 //      made, valid until the next advance: skinning transforms,
 //      kTransformFloats floats a bone in skeleton order, with
@@ -306,9 +195,6 @@
 //      transforms; then the advance's events. A track named by two layers
 //      is one entry. The root motion is not published here: advance makes
 //      it and root_motion() gives it (4).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1496-1580,
-//      4883-4900
 //   7. layer_report(layer) is layers.hpp's report of that layer after the
 //      last advance, valid until the next advance, so a caller may read it
 //      after the events published at the fence. Precondition: layer is
@@ -340,18 +226,6 @@
 //      and the published weight is the curve times that fade. An event
 //      naming a slot with no source, an expression beyond the slots, or d
 //      of 0 changes nothing. The requests take effect at the next advance.
-//      Source: recovered face controller,
-//      research/recovered-b8ec8c2/src/game/actors/animation/facial_animation.cpp:25-38, 56-101,
-//      145-163 Omitted: a weight between 0 and 100 per cent; every FAC record of the game's clips
-//      holds 0 or 100, and a play here is at full weight. Omitted: the bank's four controllers and
-//      their newest-first order; a layer holds the current expression and those leaving on their
-//      own, which is what the four controllers hold for the game's records.
-//      Omitted: retiring a bank for an event whose slot has no clip, and
-//      restarting the fade of an expression already retiring; the bound
-//      rig names no layer for an empty slot, and no FAC record of the
-//      game's clips retires an expression that is already retiring.
-//      Omitted: d of 0, which the source plays at its end at once; no FAC
-//      record of the game's PW clips holds it.
 //  10. apply_secondary(bones, model) is the secondary motion's write into
 //      the last evaluate's pose (bw/animation/secondary_motion.hpp): each
 //      named bone takes the model-space transform given for it

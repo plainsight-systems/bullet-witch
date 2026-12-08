@@ -54,10 +54,6 @@ ClipSetSegmentRecord ClipSetAssetView::segment(std::uint32_t index) const noexce
   return read_segment(payload_, header_, index);
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/BlendSpace.h:113-161, 163-256, 334-360
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:2794-2832
 ClipSetAssetFailure decode_clip_set_asset(std::span<const std::byte> bytes,
                                           ClipSetAssetView& view) noexcept {
   using E = ClipSetAssetError;

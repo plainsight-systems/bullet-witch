@@ -184,10 +184,6 @@ ClipAssetView::key_values(const ClipChannelRecord& channel) const noexcept {
                               key_bytes(static_cast<ClipKeyEncoding>(channel.encoding)));
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/Animation/AnimCompressionTypes.h:832-840
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:76-79
 ClipAssetFailure decode_clip_asset(std::span<const std::byte> bytes, ClipAssetView& view) noexcept {
   using E = ClipAssetError;
   if (bytes.size() < sizeof(ClipPayloadHeader)) {

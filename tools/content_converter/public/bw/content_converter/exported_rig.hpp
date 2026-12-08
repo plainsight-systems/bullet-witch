@@ -80,8 +80,8 @@
 //      entries name exactly the point's bones with its weights. A socket's
 //      bind place is its node's local translation and rotation under its
 //      bone node, through every ancestor node's local transform to the
-//      root, in the sockets file. `points` in the rig file is the same
-//      point before Unreal and is read for its type only.
+//      root, in the sockets file. `points` in the rig file is provenance,
+//      read for its type only.
 //   7. Sockets file. A GLB of nodes alone (no mesh, skin or animation
 //      read), each node named: the bones of rule 2 with the parents rule
 //      2 states, the sockets `sockets.entries` names, each under the bone

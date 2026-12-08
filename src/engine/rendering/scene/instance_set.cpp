@@ -181,12 +181,6 @@ InstanceError InstanceSet::set_deformation(InstanceId id,
   return InstanceError::None;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:2169-2176,
-// 2225-2293 (bounds of a skinned component on the CPU: from the boxes of its bodies under
-// their bones when it has them, else its asset's box under its transform).
-// Omitted: the fixed-bounds override of that function; no character
-// of the game states one.
 // The current world box is made under the record's own transform, as move
 // makes it; the moved mark makes the next begin_frame roll it into the
 // previous box.

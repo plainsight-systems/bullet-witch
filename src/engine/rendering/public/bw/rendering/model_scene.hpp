@@ -132,13 +132,8 @@
 //      A number already in the state asked for changes nothing.
 //      NumberInvalid for a number at or above
 //      geometry::kVisibilityNumbers; SceneFailed when an instance cannot
-//      be entered. model_draws_shown(scene, number) is the state.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:4035-4083
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalMeshSceneProxy.cpp:608-612, 700-704
-//      Omitted: the render-state dirtying of that function; a hidden
-//      draw here leaves the scene at once, on the caller's thread.
+//      be entered. model_draws_shown(scene, number) is the state. A
+//      hidden draw leaves the scene at once, on the caller's thread.
 //   1b. model_scene_source(scene, loader, id, source) gives the player a
 //      source by asset id and its SourceId, the same for an id given
 //      before: a clip is loaded, decoded and added; a clip set is loaded
@@ -194,14 +189,6 @@
 //      before the advance half; one made between the halves takes effect
 //      in the next tick's advance half (animation/player.hpp, contract 3).
 //      On a scene with no player both halves do nothing.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:12027-12066
-//      (movement advances the animation and takes its root motion inside its own tick).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Character.cpp:151-155 (the mesh ticks after movement).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1873-1890 (the
-//      mesh tick then evaluates the pose).
 //   2. declare_model_scene(scene, device, graph, target, size, view,
 //      object_to_world, camera_cut, seconds, pre_exposure) declares one
 //      frame:

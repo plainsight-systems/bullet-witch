@@ -58,18 +58,9 @@
 //      in a group stops the group's other layers (player.hpp, contract
 //      3d), and the base layer is never stopped (animation.md, invariants
 //      8 and 21). A layer no group names is not a layer abilities' clips
-//      play on and takes no group stop.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Classes/Animation/Skeleton.h:218-242, 546-549 (a slot group
-//      is a name and its slots, held by the skeleton).
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/Skeleton.cpp:1628-1659, 1661-1674 (a slot
-//      is in one group; a group may be empty).
-//      Difference: the reference puts a slot that no group names in a
-//      default group (Skeleton.cpp:1616-1626, 1676-1686). Here a layer no
-//      group names is in none, because this stack's layers also carry the
-//      animation controller's continuous motion, which the reference keeps
-//      in its graph, in no slot group (AnimNode_Slot.h:11-21).
+//      play on and takes no group stop. There is no default group: this
+//      stack's layers also carry the animation controller's continuous
+//      motion, which is in no group.
 //   7. Face slots: slot k is face expression k. A slot with no clip has an
 //      empty clip name and layer kNoFaceLayer; a slot with one names the
 //      clip, the last component of its id in the model's shape clips, and
@@ -87,12 +78,6 @@
 //   Every float is finite (FloatNotFinite). Whether a named bone exists is
 //   not a rule of the asset: binding checks it against a skeleton.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/Animation/BoneReference.h:12-29 (node data serialises a
-// bone's name; the index is found against the mesh in use).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/AnimData/BoneMaskFilter.h:16-37 (a mask as a list
-// of branches, each a bone and a depth).
 // Core guidelines read: SL.con.3, C.183, Con.5, Enum.3, E.27. Performance
 // guidelines read: CDSA.32, CACHE.2.
 namespace bw::animation {

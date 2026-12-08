@@ -58,16 +58,10 @@
 //      bone states it on each frame the pose changed
 //      (geometry::bone_bound_box). Both leave the previous fields to
 //      begin_frame, and both are IdStale like move.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:2169-2176,
-//      2225-2293 (bounds of a skinned component on the CPU: from the boxes of its bodies under
-//      their bones when it has them, else its asset's box under its transform).
-//      Here the posed box of a draw bound whole to a bone is its cooked
-//      cluster boxes under that bone (geometry::bone_bound_box), the
-//      counterpart of the bodies' boxes; a weighted draw keeps its
-//      asset's box on the CPU and its posed box is the feed's, on the GPU.
-//      Omitted: the fixed-bounds override of that function; no character
-//      of the game states one.
+//      The posed box of a draw bound whole to a bone is its cooked
+//      cluster boxes under that bone (geometry::bone_bound_box); a
+//      weighted draw keeps its asset's box on the CPU and its posed box is
+//      the feed's, on the GPU.
 //   5. begin_frame() is the frame start: for every record marked changed by
 //      a move or a set_local_bounds since the frame start before,
 //      previous_object_to_world and

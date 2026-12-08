@@ -60,19 +60,6 @@
 //   6. value(name) is the committed value of a registered variable, none
 //      otherwise; a registration's value() is its own. help(name) is its
 //      help text, none for a name not registered.
-//
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:978
-// (RegisterConsoleVariable: name, default, help), 1121 (RegisterConsoleCommand), 1213
-// (FindConsoleVariable, a lookup by name), 687 (SetOnChangedCallback: a change notification),
-// 1964-1969 and 2028 (TAutoConsoleVariable: a scoped registration of name, default and help),
-// 2278 (FAutoConsoleCommand), 2132-2134 (the NO_CVARS build, which has none of them).
-// Omitted: the set-by precedence of the flags (63) and the render-thread copies
-// (GetValueOnRenderThread, 2077-2096): the registry has one main-thread owner and no other
-// writer or reader; the console text entry, the remote console, ini persistence and cheat
-// flags: no caller in a development tool reaches them. Departure: registrations go into an
-// owned registry, not a process-wide manager, and edits take effect at the caller's commit,
-// not at once; a Release build removes the registry entirely, stricter than the source's
-// shipping builds.
 namespace bw::development {
 
 enum class ConsoleError : std::uint8_t {

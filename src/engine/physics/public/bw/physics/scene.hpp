@@ -217,13 +217,9 @@
 //      UnknownSecondaryRig as in 10; SecondaryRigInvalid, and the options
 //      unchanged, for a gravity scale that is not finite or is below 0.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:104-105,
-// 807-809 (p.RigidBodyNode.GravityScale, default 1, multiplies the simulation space's gravity),
-// 64, 524-526 (p.RigidBodyNode.EnableSimulation: a disabled node keeps its bodies and
-// constraints and is not simulated).
-// Departure: both are per rig here, given by the rig's owner (bw/world/secondary_rig.hpp), not
-// process-wide variables read inside the step.
+// The gravity scale and the simulation switch are per rig, given by the
+// rig's owner (bw/world/secondary_rig.hpp), not process-wide variables read
+// inside the step.
 //
 // Core guidelines read: I.27 and C.122 (the solver sits behind an
 // implementation pointer and names none of its types here), I.11 and R.20

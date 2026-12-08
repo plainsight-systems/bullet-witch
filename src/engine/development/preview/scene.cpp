@@ -275,8 +275,6 @@ std::array<float, animation::kTransformFloats> rig_rows(const CharacterRuntime& 
 }
 
 // Contract 2: the floor body and the floor's model scene.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/AdvancedPreviewScene/Private/AdvancedPreviewScene.cpp:88-104
 PreviewFailure build_floor(SceneData& state) {
   physics::Profile profile{};
   profile.name = "preview floor";
@@ -384,9 +382,6 @@ PreviewAttachment attachment_of(const SceneData& state) {
 // attached at rest at it, then the participants attached (reset first on
 // a reset). The rig is attached here, outside any tick, so the first
 // admitted tick drives it (bw/world/secondary_rig.hpp, contract 2).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1320-1332
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Character.cpp:152-156
 PreviewFailure build_world(SceneData& state, bool reset) {
   state.world.reset();
   CharacterRuntime& character = *state.runtime;
@@ -530,7 +525,6 @@ PreviewFailure replace(SceneData& state, std::unique_ptr<PreviewCharacter> chara
 // Both show in this frame, a paused one included; the next admitted tick
 // holds the move after a teleport and resets the rig again at its own
 // evaluated pose.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Actor.cpp:5057
 PreviewFailure place_character(SceneData& state) {
   CharacterRuntime& character = *state.runtime;
   if (!character.teleport && !character.rig_reset_due) {
@@ -567,8 +561,7 @@ PreviewFailure place_character(SceneData& state) {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:524-529
+// The rig's evaluation, once a frame on the evaluated pose.
 void SecondaryTick::tick(const world::TickContext& context) {
   SceneData& state = *owner_;
   if (!state.failure.ok()) {
@@ -872,7 +865,6 @@ void PreviewScene::frame_dropped() noexcept {
 // the rotation yaw about +z after pitch about +y. A positive angle about +y
 // turns +z toward +x (bw/math/rotation/quaternion.hpp), so a pitch of p,
 // positive raising the nose, is the angle -p about +y.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/PreviewScene.cpp:82-95
 scene::FixtureLight preview_light() noexcept {
   const math::Quaternion4f yaw = math::Quaternion4f::from_axis_angle(
       math::Vector3f{0.0F, 0.0F, 1.0F}, kLightYawDegrees * kRadiansPerDegree);
@@ -894,9 +886,7 @@ scene::FixtureLight preview_light() noexcept {
   return light;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/AdvancedPreviewScene/Public/AssetViewerSettings.h:66-69
-// Departure: that profile bounds an auto exposure; here the bounds are equal, a fixed exposure.
+// The exposure's bounds are equal: a fixed exposure.
 postprocess::Grade preview_grade() noexcept {
   postprocess::Grade grade = postprocess::default_grade();
   grade.exposure_min_ev100 = kPreviewEv100;

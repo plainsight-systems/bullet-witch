@@ -265,9 +265,6 @@ struct Evaluator::State {
     entry.rig = rig;
     entry.blend = Blend{};
     // The first view starts where its owner faces.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/GameModeBase.cpp:1362-1378 (FinishRestartPlayer: the
-    // control rotation the spring arm follows starts at the start spot's rotation, roll 0).
     entry.slot = SlotValue{facing_yaw_degrees(context.owner_rotation), 0.0F};
     if (entry_count > 0) {
       const MainEntry& top = entries[entry_count - 1];

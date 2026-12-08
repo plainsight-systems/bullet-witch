@@ -66,12 +66,8 @@
 //      box_previous, cluster_box_previous, the bone range's previous slot,
 //      the previous transform and the record's previous world box.
 //      A box the feed holds as empty (minimum above maximum) fails the
-//      frustum test.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:205-214, 1069-1084 (bounds the skin
-//      dispatch writes, read by instance culling).
-//      Omitted: the per-view dynamic bounds setting; every dispatched
-//      instance here is culled by its dispatched boxes.
+//      frustum test. Every dispatched instance is culled by its
+//      dispatched boxes.
 //   3. Occlusion, main view only, phase one, and only when `inputs.history`
 //      is usable (the hierarchy has a history and the views have a
 //      previous main view): the instance's previous box and a

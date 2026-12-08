@@ -142,13 +142,6 @@
 //      the grade alike, with no metering into either. The histogram pass
 //      still records, so the frame's meter can be read. Precondition:
 //      exposure > 0 and finite.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessEyeAdaptation.cpp:650-655
-//      (manual exposure: the range's ends both the fixed value), 723 (the adaptation forced to
-//      its target), 1572-1590 (the frame's pre-exposure is that fixed exposure, not a value read
-//      back).
-//      Omitted: that source's physical camera (aperture, shutter, ISO)
-//      that computes the manual value; a capture gives the value itself.
 //
 // Notes. The factor is a texture, not a constant read back (invariant 1).
 // The calibration is 1.2; it places the EV100 scale and the range's ends

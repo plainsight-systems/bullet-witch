@@ -380,8 +380,6 @@ ClipWeights Player::State::clips_of(std::uint32_t source, const SetWeights& look
   return out;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:809-906
 float Player::State::seconds_of(const Live& live) const noexcept {
   if (entry(live.source).kind == SourceKind::Clip) {
     return clip(live.source).seconds();
@@ -600,8 +598,6 @@ void Player::State::reserve_events() {
 
 // Contract 3f: the current play of a layer that a newer play or a stop
 // stops is interrupted, and raises its BlendingOut unless it already did.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1566-1571, 1574-1600, 1630
 void Player::State::interrupt(LayerState& layer) {
   if (layer.sources.empty()) {
     return;
@@ -617,10 +613,6 @@ void Player::State::interrupt(LayerState& layer) {
 // Contracts 3d and 3e: a stop made by a play, over its blend time as
 // requested and on its curve; a layer already stopping keeps the shorter of
 // the time its stop has left and the new one.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2765-2770, 3671-3694, 2835-2865
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1630-1647
 void Player::State::stop_by_play(LayerState& layer, float seconds, FadeCurve curve) {
   interrupt(layer);
   if (layer.blending_out && layer.fade.to == 0.0F &&
@@ -631,8 +623,6 @@ void Player::State::stop_by_play(LayerState& layer, float seconds, FadeCurve cur
   layer.blending_out = true;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1743-1782, 2784-2790
 void Player::State::raise_ended(Live& live) {
   if (!live.raised_ended) {
     live.raised_ended = true;
@@ -640,15 +630,9 @@ void Player::State::raise_ended(Live& live) {
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimNode_StateMachine.cpp:56-76, 603-612, 994-1052
-// Omitted: the cubic that shortens the time under the cubic curve
-// (AnimNode_StateMachine.cpp:78-96); the time is multiplied by one minus
-// the weight under either curve (animation.md, invariant 9).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:601-605, 797-806
-// Omitted: sync groups and marker matching (BlendSpace.cpp:573-729); a
-// LayerPhase start takes the layer's current source's phase.
+// The blend time is multiplied by one minus the requested source's weight
+// under either curve (animation.md, invariant 9).
+// A LayerPhase start takes the layer's current source's phase.
 PlayResult Player::request(const PlayRequest& play) {
   State& state = *state_;
   if (play.layer >= state.rig.layer_count()) {
@@ -776,11 +760,6 @@ PlayResult Player::request(const PlayRequest& play) {
   }
   // Contract 3d: the group's other layers that hold a source; 3e: on a
   // root-weighted layer, every other root-weighted layer in a group.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2784-2797, 2811-2815
-  // Omitted: a play that leaves the other montages of its group playing
-  // (bStopAllMontages false, AnimInstance.h:626-634); no caller asks for
-  // two ability clips in one group.
   const std::uint32_t group = state.rig.layer(play.layer).group;
   if (group != kNoGroup) {
     const bool root = state.root_weighted(play.layer);
@@ -848,9 +827,6 @@ RequestError Player::request(const StopRequest& stop) {
   // play's stop (3d, 3e) or by its own blend-out stop, the request changes
   // nothing: the stop under way keeps its time and its play's `interrupted`
   // stays as it is (3f).
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2870-2884, 4451-4455,
-  // 3701-3710, 2946-2955, 2666-2689
   if (layer.sources.empty() || layer.blending_out) {
     return RequestError::None;
   }
@@ -935,12 +911,6 @@ void move_time(float& time, float delta, float span, bool looping, bool include,
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:1562-1596
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:809-906
-// Omitted: the weight filter on collected events (AnimNotifyQueue.cpp:53-78)
-// beyond the layer's weight above kWeightThreshold.
 void Player::State::move_source(Live& live, float step, bool collect) {
   const SourceEntry& e = entry(live.source);
   const bool set = e.kind == SourceKind::Set;
@@ -1005,10 +975,6 @@ void Player::State::move_source(Live& live, float step, bool collect) {
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimNode_StateMachine.cpp:56-76, 603-612, 994-1052
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:76-79, 2619-2637
 // Layers.hpp, contract 2: each source leaving on its own moves its weight
 // toward 0 on its own clock and plays on at its own rate; at 0 it leaves.
 void Player::State::advance_leaving(LayerState& layer, float step) {
@@ -1125,8 +1091,6 @@ void Player::advance(float step) {
     state.advance_layer(l, layer, step);
     // Contract 3f: BlendedIn once the play's fade in the layer and the
     // layer's move to 1 have both ended, unless it is blending out.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:2038-2058
     if (layer.sources.empty()) {
       continue;
     }
@@ -1158,17 +1122,7 @@ void Player::advance(float step) {
   // from that advance; a layer whose own blend-out stop begins in this
   // advance still gives this advance's root motion and none from the next.
   // A play taken on it again (3b) clears its stop.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:756-768, 2293-2309
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:1574-1599, 2619
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:3696-3726, 2299
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:2561, 2633-2636, 2651-2662
-  // Omitted: root motion from every playing montage blended by slot weight
-  // (AnimMontage.cpp:2655-2668; AnimInstance.cpp:904-925); a character's
-  // root motion is one layer's (animation.md, invariant 13).
+  // A character's root motion is one layer's (animation.md, invariant 13).
   state.root_motion = state.layers[0].root;
   for (std::size_t l = state.layers.size(); l-- > 1;) {
     const LayerState& layer = state.layers[l];
@@ -1228,8 +1182,6 @@ void Player::advance(float step) {
     }
   }
   // Contract 3f: every BlendingOut, then every Ended, then BlendedIn.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:2581
   state.play_events.insert(state.play_events.end(), state.ended_events.begin(),
                            state.ended_events.end());
   state.play_events.insert(state.play_events.end(), state.in_events.begin(), state.in_events.end());
@@ -1247,8 +1199,6 @@ void Player::advance(float step) {
 
 // Contract 9. set_face_sources checked every slot's layer and source, so
 // the requests made here are accepted.
-// Source: recovered face controller,
-// research/recovered-b8ec8c2/src/game/actors/animation/facial_animation.cpp:56-101
 void Player::dispatch_face_events() {
   State& state = *state_;
   constexpr std::uint32_t kExpressionScale = 10000000U;
@@ -1406,13 +1356,7 @@ void Player::State::note_carried(const LayerState& layer) {
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/SkeletalMeshComponent.cpp:2536, 3061-3097
-// Omitted: the task dispatch and its completion fence
-// (SkeletalMeshComponent.cpp:332-385, 3094, 4995-5041); one character is
-// evaluated here, by its caller.
-// Omitted: the pose option and the drawn note (SkinnedMeshComponent.cpp:
-// 283-370, 6066-6117); nothing in the tree reports what was drawn.
+// One character is evaluated here, by its caller.
 void Player::evaluate(std::span<const float, kTransformFloats> character_to_world) {
   State& state = *state_;
   const Skeleton& skeleton = *state.skeleton;
@@ -1490,8 +1434,6 @@ void Player::evaluate(std::span<const float, kTransformFloats> character_to_worl
   state.pose_changed = true;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1496-1580, 4883-4900
 Publication Player::publication() const noexcept {
   const State& state = *state_;
   Publication out{};

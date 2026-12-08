@@ -126,14 +126,11 @@ struct SwingAngles {
 // above 5 cm is first translated away; the angular stage, the velocity
 // correction and shock propagation are off, and only those values are
 // implemented.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/PhysicsEngine/ConstraintInstance.cpp:180-195
-// Omitted: the velocity correction of a tenth of the child's net move over the step
-// (Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/JointConstraintsCVars.cpp:13,
-// PBDJointCachedSolverGaussSeidel.cpp:1914-1926). On this backend's velocity solve, which leaves
-// joint gaps of 5 to 40 mm before the projection, it fed back: the PW0 dash in place reached a
-// 96 to 113 degree swing and a 608 mm gap (p4 carry probes proj1 and proj2); with it off, no run
-// diverged.
+// The velocity correction stays off: on this backend's velocity solve,
+// which leaves joint gaps of 5 to 40 mm before the projection, a
+// correction of a tenth of the child's net move over the step fed back,
+// and the PW0 dash in place reached a 96 to 113 degree swing and a 608 mm
+// gap; with it off, no run diverged.
 inline constexpr float kProjectionLinearAlpha = 1.0F;
 inline constexpr float kProjectionAngularAlpha = 0.0F;
 inline constexpr float kProjectionVelocityAlpha = 0.0F;

@@ -169,9 +169,9 @@
 //      plane through the eye, not the near plane) and z is at most cutoff
 //      + radius: forward depth, not distance. The near plane shapes the
 //      side planes only; the GPU clips at it as usual.
-//      No engine source is followed: the test is the game's own visibility
-//      rule (a sphere per volume against the camera's side planes, the eye
-//      plane and a per-class forward-depth cutoff) as its data states it.
+//      The test is the game's own visibility rule (a sphere per volume
+//      against the camera's side planes, the eye plane and a per-class
+//      forward-depth cutoff) as its data states it.
 //   7. place_stage_preload(scene, preload, transform) draws preload
 //      `preload` (below the package's preload_count) at `transform` from
 //      the next prepared frame: the first call enters one instance per
@@ -185,10 +185,6 @@
 //      (scene/instance.hpp, world_box, no pad), whether or not the
 //      visibility volumes show it this frame: the stage's drawn geometry
 //      in the world.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Components/StaticMeshComponent.cpp:662-677
-//      (CalcBounds: the mesh's bounds under the component's transform). Omitted: its
-//      BoundsScale, 1 for every stage draw.
 //   9. Development capture only (BW_CAPTURE_TRACE; a build without it has
 //      none of this). LightComponents is one value per component scale of
 //      the light block (scene/fixture_light.hpp, Component scales), each 1

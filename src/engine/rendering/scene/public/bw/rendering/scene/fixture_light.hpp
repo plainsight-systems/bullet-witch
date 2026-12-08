@@ -81,22 +81,10 @@
 //   default, in fixture_light() and in a FixtureLight value-made, and a
 //   scale of 1 changes no pixel; only a development capture sets another
 //   value (bw/rendering/stage_scene.hpp, contract 9).
-//   Source: Unreal Engine, f45729c0b6f0,
-//   Engine/Shaders/Private/BasePassPixelShader.usf:735-737 (precomputed light times
-//   View.PrecomputedIndirectLightingColorScale);
-//   Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp:2052-2058,2098-2101 (that
-//   scale, and the sky light's colour zeroed by its show flag);
-//   Engine/Shaders/Private/ForwardLightingCommon.ush:369-374 and
-//   Engine/Source/Runtime/Renderer/Private/LightGridInjection.cpp:1724 (direct lighting
-//   zeroed by its show flag); Engine/Source/Runtime/Renderer/Private/IndirectLightRendering.cpp:736
-//   (reflection captures bound only under the ReflectionEnvironment show flag);
-//   Engine/Source/Runtime/Renderer/Private/FogRendering.cpp:952 (fog drawn only under the Fog
-//   show flag).
-//   Omitted: those show flags are on or off and remove a whole pass; here
-//   each is a scale in the light block so the one forward pass serves
-//   every split. The fog is split into inscattering and transmittance,
-//   and emissive and background have scales of their own, with no source:
-//   the light trace needs each term apart.
+//   Each scale is in the light block, so the one forward pass serves
+//   every split. The light trace needs each term apart, so the fog is
+//   split into inscattering and transmittance, and emissive and
+//   background have scales of their own.
 //
 // The key is not a measured sun: its illuminance is the sky's luminance
 // times pi, so a white surface facing it receives from the key what it

@@ -222,12 +222,6 @@
 //   was written), and no file outside --output is touched. Exit 0 when
 //   every asset was written, 1 when one failed, 2 on a usage error or an
 //   output directory that cannot be written.
-//   Source: Unreal Engine, f45729c0b6f0,
-//   Engine/Source/Editor/AdvancedPreviewScene/Private/AdvancedPreviewScene.cpp:93-102
-//   (the advanced preview's floor mesh with a grid material),
-//   Engine/Source/Editor/AdvancedPreviewScene/Public/AssetViewerSettings.h:56-59 (the
-//   floor mesh, M_Grid and its scale): our plane and grid texture are local equivalents,
-//   not those assets.
 //
 // Contract, convert (stage collision).
 //   Plan: the container list is the union of the .rat files' entries

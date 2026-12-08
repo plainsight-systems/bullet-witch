@@ -36,18 +36,8 @@ const char* on_off(bool on) { return on ? "on" : "off"; }
 
 } // namespace
 
-// The registrations: name, default, help and range, as the source's
-// scoped console variables declare them; the variables' names are the
-// source's own where it has the switch.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:63-105
-// (p.RigidBodyNode.EnableSimulation, EnableComponentAcceleration and GravityScale, default 1).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1121-1129,1166-1197,
-// 1213-1222 (the preview's wind source and its enable, and its gravity scale).
-// The names preview.wind and preview.gust are this viewer's: the rigid body node has no wind
-// switch. Departure: the source's preview gravity scale is multiplied by 4 into the world's
-// gravity; here the node's multiplier of each body's authored gravity, default 1, is taken.
+// The registrations: name, default, help and range. The gravity scale
+// multiplies each body's authored gravity, default 1.
 PreviewSwitches::PreviewSwitches(development::ConsoleRegistry& registry)
     : registry_(&registry),
       wind_(registry, kSwitchWind, true, "The game's wind reaches the secondary rig.", {},

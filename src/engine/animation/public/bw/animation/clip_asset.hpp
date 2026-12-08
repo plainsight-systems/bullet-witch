@@ -67,19 +67,9 @@
 //
 // The loop flag and the blend times are data an animation controller
 // reads when it makes a request; animation applies neither by itself
-// (animation.md, invariants 4 and 6).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/Animation/AnimCompressionTypes.h:832-840 (a track names its
-// skeleton bone).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimMontage.cpp:76-79 (blend-in and blend-out
-// times held as asset defaults).
-// Omitted: the per-track codec selection and bitwise key packing of
-// Engine/Source/Runtime/Engine/Public/AnimEncoding_VariableKeyLerp.h:
-// 188-285. A writer keeps every key it is given, so a channel is one of
-// four fixed encodings, chosen by channel and not by the keys.
-// Omitted: sync markers (BlendSpace.cpp:573-729); no clip of the game
-// carries a marker.
+// (animation.md, invariants 4 and 6). A writer keeps every key it is
+// given, so a channel is one of four fixed encodings, chosen by channel
+// and not by the keys.
 //
 // Core guidelines read: SL.con.3 (every offset, count and key time is
 // checked before a sampler reads it), C.183 (records are copied out of
@@ -100,12 +90,10 @@ inline constexpr std::uint32_t kClipHasBlendOut = 1U << 2U;
 inline constexpr std::uint32_t kClipLoopKnown = 1U << 3U;
 
 // A u32 in the file. How a value between two keys is made (sampling.hpp).
-// Omitted: Cubic (animation.md, invariant 4). The original makes every
-// in-between value from the two keys around the time, a rotation along the
-// arc and a vector linearly (research read
-// original-exe-key-interpolation.md: 0x4299b0, 0x429fe0, 0x429780), so the
-// converter writes Linear for every clip and nothing would sample a cubic
-// one.
+// The game's clips are interpolated between the two keys around the time,
+// a rotation along the arc and a vector linearly, so the converter writes
+// Linear for every clip and there is no cubic form (animation.md,
+// invariant 4).
 enum class ClipInterpolation : std::uint8_t {
   Step = 0,
   Linear = 1,

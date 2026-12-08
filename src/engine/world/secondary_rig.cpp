@@ -95,10 +95,6 @@ SecondaryRigFailure SecondaryRig::attach(physics::Scene& physics, animation::Pla
 
 // Contract 2: its callers do not simulate a reset's tick; the next tick's
 // drive and step are the first after it.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:709
-// Omitted: that node's setting to simulate in the reset's own tick, off by default; no rig asks
-// for it.
 SecondaryRigFailure SecondaryRig::reset(physics::Scene& physics, animation::Player& player,
                                         Rows world) {
   if (!attached()) {
@@ -123,8 +119,6 @@ SecondaryRigFailure SecondaryRig::reset(physics::Scene& physics, animation::Play
 
 // The wind is asked for at each body's position before the step, as the
 // pose it reads.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_AnimDynamics.cpp:1406-1428
 SecondaryRigFailure SecondaryRig::drive(physics::Scene& physics, const animation::Player& player,
                                         float step, Rows world, const physics::WindSources& wind) {
   if (!attached() || !(step > 0.0F) || !options_.simulation_enabled) {
@@ -199,13 +193,8 @@ SecondaryRigFailure SecondaryRig::finish(const physics::Scene& physics, animatio
   return {};
 }
 
-// Contract 6: taken at the caller's frame boundary.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:64,524-526
-// (a disabled node writes no output: the pose is the animation's), 69-73 and 733 (component
-// acceleration), 104-105 and 809 (gravity scale).
-// Departure: turning simulation back on resets the rig at the current pose and replays no time
-// (the header's departure note says why).
+// Contract 6: taken at the caller's frame boundary. Turning simulation back on resets the rig at
+// the current pose and replays no time.
 SecondaryRigFailure SecondaryRig::set_options(physics::Scene& physics, animation::Player& player,
                                               Rows world, const RigOptions& options) {
   if (!std::isfinite(options.gravity_scale) || options.gravity_scale < 0.0F) {

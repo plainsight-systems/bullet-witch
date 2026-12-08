@@ -132,9 +132,6 @@ std::unique_ptr<ConsoleRegistry> ConsoleRegistry::create() {
 }
 
 // Contract 4: checked when made, queued for the commit.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:1213
-// (a variable found by name).
-// Departure: the source's Set takes effect at once; here it waits for commit (5).
 ConsoleFailure ConsoleRegistry::set(std::string_view name, const ConsoleValue& value) {
   const std::optional<std::uint32_t> slot = state_->find(name);
   if (!slot.has_value()) {
@@ -174,8 +171,7 @@ ConsoleFailure ConsoleRegistry::set_text(std::string_view name, std::string_view
   return set(name, *value);
 }
 
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:1121
-// (a command registered by name and run).
+// A command found by name, queued to run at the commit.
 ConsoleFailure ConsoleRegistry::command(std::string_view name) {
   const std::optional<std::uint32_t> slot = state_->find(name);
   if (!slot.has_value()) {
@@ -192,9 +188,6 @@ ConsoleFailure ConsoleRegistry::command(std::string_view name) {
 // changed variable in the order of its first assignment, then the
 // commands. The queue is taken first, so an edit made from a notification
 // or a command waits for the next commit.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:687
-// (SetOnChangedCallback: a change notification).
-// Departure: the source notifies at each set; here once per variable at the commit.
 void ConsoleRegistry::commit() {
   std::vector<State::Edit> edits = std::move(state_->queue);
   state_->queue.clear();
@@ -246,8 +239,6 @@ std::optional<std::string> ConsoleRegistry::help(std::string_view name) const {
 }
 
 // Contract 2: a scoped registration of name, default and help.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:978,1964-1969,2028
 template <class T>
 AutoConsoleVariable<T>::AutoConsoleVariable(ConsoleRegistry& registry, std::string_view name,
                                             T default_value, std::string_view help,
@@ -318,7 +309,6 @@ template class AutoConsoleVariable<std::int32_t>;
 template class AutoConsoleVariable<float>;
 
 // Contract 2.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:2278
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 AutoConsoleCommand::AutoConsoleCommand(ConsoleRegistry& registry, std::string_view name,
                                        std::string_view help, std::function<void()> run) {

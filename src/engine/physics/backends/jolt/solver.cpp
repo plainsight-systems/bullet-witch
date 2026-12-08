@@ -135,11 +135,6 @@ bool assert_failed_hook(const char* expression, const char* message, const char*
 // bodies by their key (backend.hpp, contract 5). A rig simulates against its
 // own colliders and floor only, never the scene's geometry (backend.hpp,
 // contract 7): the pair filter keeps the two layers apart.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Public/BoneControllers/AnimNode_RigidBody.h:289-290
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:202,1591
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Collision/ObjectLayer.h:47-58
 constexpr JPH::ObjectLayer kStaticLayer = 0;
 constexpr JPH::ObjectLayer kRigLayer = 1;
 
@@ -159,7 +154,6 @@ constexpr float kInstalledInertiaTolerance = 1.0e-3F;
 constexpr float kCentreOfMassTolerance = 1.0e-6F;
 // The velocity and position iterations of every rig constraint, through the
 // library's per-constraint overrides; the world keeps its own.
-// Source: Jolt Physics, cf16769bb0ed, Samples/Tests/Constraints/FixedConstraintTest.cpp:126-143
 constexpr JPH::uint kRigConstraintIterations = 64;
 
 class OneLayer final : public JPH::BroadPhaseLayerInterface {
@@ -186,7 +180,6 @@ public:
 // order; which side of a face a query meets is the scene's to decide from
 // the engine's coordinates (backend.hpp), and the solver is asked to meet
 // both.
-// Source: Jolt Physics, cf16769bb0ed, Docs/Architecture.md:748
 constexpr math::AxisBasis kSolverBasis{{0, 1, 2}, {1, -1, 1}};
 // Standard gravity, metres a second squared.
 constexpr float kGravity = 9.81F;
@@ -510,7 +503,6 @@ JPH::RVec3 floor_centre(const Place& under, float floor) {
 
 // The rotation from a joint frame (x the twist axis, y the plane axis) to
 // its body, as the library's swing-twist joint builds it from those axes.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:105-113
 JPH::Quat constraint_to_body(JPH::QuatArg frame) {
   const JPH::Vec3 twist = frame * JPH::Vec3::sAxisX();
   const JPH::Vec3 plane = frame * JPH::Vec3::sAxisY();
@@ -708,13 +700,9 @@ void World::collide_shape(const QueryShape& shape, const math::Vector3f& at,
 }
 
 // Contract 7: the rig's bodies in node order, then its colliders and its
-// floor, then its joints and attachments.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SpringSettings.h:19-69 (the
-// mass-normalised stiffness, s^-2, for the motor and the distance spring)
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.h:32-60
-// Source: pipeline review codex/p4-review.md, 2026, decisions 4, 5 and 7 (kappa = 6/R as an
-// inertia-normalised coefficient, root-to-root edges dropped, damping per actual step)
-// Omitted: the library's sleeping; the rig is driven every tick and never sleeps.
+// floor, then its joints and attachments. The motor and the distance
+// spring take the library's mass-normalised stiffness, s^-2. The rig is
+// driven every tick and never sleeps.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
                                             std::span<const Place> bodies,
@@ -734,7 +722,6 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
   // sphere of radius 1; a body whose solver inertia is still there, or not
   // finite and positive, is refused rather than simulated with an inertia
   // it does not have.
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/MotionProperties.cpp:46-56
   std::vector<std::array<float, 3>> solver_inertia(asset.body_count());
   // Each dynamic body's centre of mass, its mass capsule's centre.
   std::vector<JPH::Vec3> mass_centre(asset.body_count(), JPH::Vec3::sZero());
@@ -803,8 +790,6 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
       motion = JPH::EMotionType::Dynamic;
       // The body collides with its contact sphere alone; its centre of mass
       // is moved to the mass capsule's centre, which never collides.
-      // Source: Jolt Physics, cf16769bb0ed,
-      // Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h:22-49
       const JPH::Vec3 contact =
           to_solver(math::Vector3f{b.contact_centre[0], b.contact_centre[1], b.contact_centre[2]});
       JPH::Ref<JPH::Shape> sphere = new JPH::RotatedTranslatedShape(
@@ -815,7 +800,6 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
                                        motion, kRigLayer);
     if (motion == JPH::EMotionType::Dynamic) {
       // A small shape at speed is cast along its motion each step.
-      // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/MotionQuality.h:16-22
       settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
       const JPH::Mat44 turn = JPH::Mat44::sRotation(rotation_of(b.inertia_rotation));
       settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
@@ -923,8 +907,6 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
   }
   // A main joint's priority: 1 + the joint edges below its child, so the
   // joints nearer the root solve later; the attachments solve first, at 0.
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Ragdoll/Ragdoll.cpp:192-217
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/ConstraintManager.cpp:103-115
   std::vector<std::uint32_t> below(asset.body_count(), 0U);
   for (std::uint32_t k = asset.body_count(); k-- > 0U;) {
     const SecondaryBodyRecord b = asset.body(k);
@@ -951,7 +933,6 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
     // the joint's -y (conditioned_joint.hpp, contract 5).
     joint.swing_limit_z = b.swing_limits[0];
     joint.swing_limit_y = b.swing_limits[1];
-    // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/Constraint.h:80-88, 113-124
     joint.mNumVelocityStepsOverride = kRigConstraintIterations;
     joint.mNumPositionStepsOverride = kRigConstraintIterations;
     joint.mConstraintPriority = 1U + below[k];
@@ -1003,12 +984,10 @@ std::optional<std::uint32_t> World::add_rig(const SecondaryAssetView& asset,
 // Contract 7: the rig carried with its simulation space, so the space's
 // motion reaches the bodies only through the pushes the drive gives;
 // each body is moved about the space's old origin, which keeps the
-// arithmetic near the rig.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Public/BoneControllers/AnimNode_RigidBody.h:24-32 (a
-// component-space simulation: moving the whole mesh does not change the bodies' velocities)
-// Omitted: keeping the bodies in the space's own coordinates as that file's simulation does; the
-// rig stays in the world's scene with every other body, so it is moved with its space instead.
+// arithmetic near the rig. Moving the whole space does not change the
+// bodies' velocities. The rig stays in the world's scene with every other
+// body, so it is moved with its space rather than kept in the space's own
+// coordinates.
 void World::carry_rig(std::uint32_t rig, const Place& from, const Place& to) {
 #if BW_CAPTURE_TRACE
   {
@@ -1071,7 +1050,6 @@ void World::drive_rig(std::uint32_t rig, std::span<const Place> bodies,
   Rig& r = state.rigs[rig];
   JPH::BodyInterface& interface = state.system.GetBodyInterfaceNoLock();
   // The library scales velocity by 1 - c h each step, so c = (1 - exp(-d h)) / h.
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/MotionProperties.inl:143-144
   const float damping = seconds > 0.0F ? -std::expm1(-r.decay_rate * seconds) / seconds : 0.0F;
   for (std::size_t k = 0; k < r.bodies.size(); ++k) {
     if (r.joints[k] == nullptr) {
@@ -1088,14 +1066,9 @@ void World::drive_rig(std::uint32_t rig, std::span<const Place> bodies,
     body.GetMotionProperties()->SetAngularDamping(damping);
     // One force at the centre of mass, so no torque: the drive's
     // acceleration and the body's applied acceleration, turned from its own
-    // frame by its rotation now, times its mass.
-    // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/Body.h:179-185
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:1498-1504
-    // (a force per body, each its own vector, added to that body)
-    // Omitted: that node's field sampling at the body's position and its turn of a world vector
-    // into the simulation space; the applied acceleration is fixed in the body's frame by the
-    // asset, and the rig's bodies are in the world.
+    // frame by its rotation now, times its mass. The applied acceleration is
+    // fixed in the body's frame by the asset, and the rig's bodies are in the
+    // world.
     body.AddForce((to_solver(accelerations[k]) + (body.GetRotation() * r.applied[k])) *
                   r.masses[k]);
   }
@@ -1129,23 +1102,15 @@ void World::drive_rig(std::uint32_t rig, std::span<const Place> bodies,
 // through the body interface, which moves its bounds in the broad phase
 // and leaves its velocities; then each joint's remaining gap read from the
 // bodies as they stand.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/PhysicsEngine/PhysicsAsset.cpp:33-42 (one projection
-// iteration) Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/BodyInterface.cpp:389-410
 bool World::step(float seconds) {
   State& state = *state_;
   JPH::BodyInterface& interface = state.system.GetBodyInterfaceNoLock();
   const JPH::BodyLockInterfaceNoLock& locks = state.system.GetBodyLockInterfaceNoLock();
   // Contract 8: a rig the step leaves out sits out the update deactivated,
   // its velocities held (deactivation clears them) and its drives' forces
-  // dropped; a constraint between two inactive bodies is not solved.
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/BodyManager.cpp:533-574
-  // Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/TwoBodyConstraint.h:38
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:64,524-526
-  // Departure: the source's node returns before simulating and keeps its bodies in a simulation
-  // of its own; here the rig shares the world's update, so it is taken out of that update for the
-  // step instead.
+  // dropped; a constraint between two inactive bodies is not solved. The
+  // rig shares the world's update, so it is taken out of that update for
+  // the step.
   for (Rig& rig : state.rigs) {
     if (!rig.live || rig.simulating) {
       continue;
@@ -1274,11 +1239,9 @@ void World::reset_rig(std::uint32_t rig, std::span<const Place> bodies,
 }
 
 // Contract 8: the gravity factor is set only when the scale changes, so the
-// default options leave the factor add_rig gave.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:104-105,807-809
-// Departure: the source scales the simulation space's gravity for every body of the node; here it
-// scales each dynamic body's factor, which is the same for the rig's bodies, and is set per rig.
+// default options leave the factor add_rig gave. The scale multiplies each
+// dynamic body's factor, which is the same for the rig's bodies, and is set
+// per rig.
 void World::set_rig_options(std::uint32_t rig, bool simulating, float gravity_scale) {
   State& state = *state_;
   Rig& r = state.rigs[rig];

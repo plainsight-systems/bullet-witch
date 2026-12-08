@@ -117,18 +117,8 @@
 //      controls are the caller's each frame: the world keeps no pause or
 //      dilation state of its own between frames.
 //
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/LevelTick.cpp:1583-1611
-// (UWorld::Tick: real and audio seconds take the undilated delta, audio not while paused;
-// the delta is multiplied by the time dilation; unpaused seconds take the dilated delta;
-// time seconds only while not paused), 1650-1656 (the actor tick groups skipped while paused),
-// 1782-1785 (a paused frame runs the pause frame instead), 1843-1847 (the camera managers
-// updated during a paused frame when the world ticks fully while paused).
-// Omitted: FixupDeltaSeconds's clamp of the delta (1599; the host's step is already the
-// frame's, and a script's is fixed), the per-level and network pause sources, and the
-// photography-only paused camera update (1849-1851): the preview's camera is always live
-// while paused, as a world that performs a full tick while paused has it. The one-step
-// control is ours: the world takes it as a tick of its own quantum, and audio does not
-// advance (clocks.hpp, contract 3).
+// The one-step control is taken as a tick of its own quantum, and audio does not advance
+// during it (clocks.hpp, contract 3).
 //
 // Core guidelines read: I.11 and R.1 (created into a unique_ptr), R.3 and
 // F.7 (tick functions and the evaluator are observed), E.27 (named

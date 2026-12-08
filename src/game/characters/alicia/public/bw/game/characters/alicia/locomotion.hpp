@@ -101,30 +101,7 @@
 // displacement over their durations, 1.40876162 m over 1 s and 3.0065124 m
 // over 0.6 s, measured through the content decoder and the track sampler
 // from the cooked clips; stand moves 0 m over 3 s. They are the clips'
-// nominal speeds, not recovered controller constants.
-//
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Plugins/Animation/AnimationLocomotionLibrary/Source/Runtime/Private/AnimDistanceMatchingLibrary.cpp:240-263
-// (SetPlayrateToMatchSpeed: the sequence's root distance from its start to its end, planar,
-// over its length is its speed; the play rate is the speed to match over it).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:2063-2093
-// (GetAnimationLengthFromSampleData: the weighted harmonic length of the samples), 539-542,
-// 753-755, 860-861 (one normalized time shared by the samples, each sample's time that times
-// its length), 1469-1490 (weights below the threshold pruned and the rest renormalized).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/AnimNodes/AnimNode_BlendSpacePlayer.cpp:79-100
-// (the blend space player ticks one record at its position and play rate, 96-98; it starts
-// again only when its blend space changes, which a fixed set never does).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:202,
-// Engine/Source/Runtime/Engine/Classes/Animation/AnimEnums.h:27-43 (root motion from montages
-// only by default: a locomotion graph's root motion moves nothing).
-// Source: Unreal Engine, f45729c0b6f0, Engine/Source/Runtime/Engine/Private/Pawn.cpp:820-831,
-// 859-865 (movement input added toward a world direction and consumed by the movement).
-// Omitted: the blend space's smoothing and target weight interpolation (the set's smoothing
-// fields are 0), marker-based sync and a second axis: one axis of three looping clips sharing
-// one phase reaches none of them; the speed matching's optional rate clamp (no clamp is asked).
+// nominal speeds, not controller constants of the game's.
 namespace bw::game::alicia {
 
 inline constexpr std::string_view kStandClip = "model.pw0.motion.compress.pw0_stand_l";

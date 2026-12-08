@@ -13,9 +13,7 @@
 namespace bw::game::wind {
 namespace {
 
-// Contract 3's octave noise.
-// Source: research/animation/reads/original-exe-chains.md, 2026, section 4.2 step 3 (the
-// magnitude octaves)
+// Contract 3's octave noise, the magnitude octaves.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 float noise(double time, float frequency, std::uint32_t octaves, float frequency_multiplier,
             float weight_multiplier) {
@@ -81,11 +79,9 @@ bool WindDriver::reset(physics::WindSources& sources) {
   return true;
 }
 
-// Contract 3: the original's idle wind, gust ramp and magnitude noise,
-// animating the source's strength, speed and direction.
-// Source: research/animation/reads/original-exe-chains.md, 2026, section 4.2 steps 3-4 (the
-// gust ramp and the noise; its squared magnitude mapping and per-link exposure are not
-// kept: the wind's force is the scene's, bw/animation/secondary_motion.hpp, contract 3)
+// Contract 3: the idle wind, gust ramp and magnitude noise,
+// animating the source's strength, speed and direction. The wind's force is the scene's
+// (bw/animation/secondary_motion.hpp, contract 3).
 WindDriverStep WindDriver::drive(physics::WindSources& sources, float seconds) {
   const float duration = gust_strength_ > 0.0F ? values_.gust_duration_seconds : 0.0F;
   float level = values_.idle_strength;

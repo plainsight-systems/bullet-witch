@@ -18,13 +18,10 @@ namespace {
 
 // The library's angles under which a limit is locked and over which it is
 // free.
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h:50-51
 constexpr float kLockedAngle = JPH::DegreesToRadians(0.5F);
 constexpr float kFreeAngle = JPH::DegreesToRadians(179.5F);
 
 // The library's smallest rotation step it applies.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/Body.inl:81-95
 constexpr float kSmallestRotationStep = 1.0e-6F;
 
 bool finite(JPH::Vec3Arg v) {
@@ -33,7 +30,6 @@ bool finite(JPH::Vec3Arg v) {
 
 // The same inverse inertia times a vector, as the library forms it for a
 // body.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/MotionProperties.inl:83-96
 JPH::Vec3 times_inverse_inertia(const JointEnd& end, JPH::QuatArg rotation, JPH::Vec3Arg v) {
   const JPH::Mat44 turned = JPH::Mat44::sRotation(rotation * end.principal);
   return turned.Multiply3x3(end.inverse_inertia * turned.Multiply3x3Transposed(v));
@@ -42,11 +38,8 @@ JPH::Vec3 times_inverse_inertia(const JointEnd& end, JPH::QuatArg rotation, JPH:
 // Contract 5: the locked twist's axis, the gradient of the x component of
 // the joint frames' relative rotation r0^-1 r1 with respect to a turn of
 // body 2 (the bisector of the two frames' x axes, scaled, while the twist
-// is small).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/PBDJointConstraintUtilities.cpp:346-361
-// Omitted: its nudge of the axes at a swing of 180 degrees (:362-369); the rig's swing limits
-// stop below that (limits_reached).
+// is small). The rig's swing limits stop below a swing of 180 degrees
+// (limits_reached).
 JPH::Vec3 locked_twist_axis(JPH::QuatArg r0, JPH::QuatArg r1) {
   const float w0 = r0.GetW();
   const float w1 = r1.GetW();
@@ -63,7 +56,6 @@ JPH::Vec3 locked_twist_axis(JPH::QuatArg r0, JPH::QuatArg r1) {
 // library forms a body's own; every degree of freedom of a rig body is
 // free, so the library's mask of locked axes changes nothing and is left
 // out.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/MotionProperties.inl:66-81
 JPH::Mat44 world_inverse_inertia(const JointEnd& end, const JPH::Mat44& rotation) {
   if (end.inverse_mass == 0.0F) {
     return JPH::Mat44::sZero();
@@ -80,31 +72,11 @@ JPH::Mat44 world_inverse_inertia(const JointEnd& end, const JPH::Mat44& rotation
 // sphere of its smallest inverse inertia: a translation of any axis error
 // past the teleport distance, then one pass over the parent frame's three
 // axes, each error measured from the poses the solve left plus the moves
-// made so far.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:241-278
-// (the projection's set-up: the parent's inverse mass and inertia 0, the child's own inverse mass
-// and the sphere of its smallest inverse inertia)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:537-574
-// (a locked point's axes, its errors along them and its arms)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:2125-2166
-// (each axis's projection)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:2272-2305
-// (each axis's teleport)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointContainerSolver.cpp:450-527
-// (every joint set up before any is projected; the teleport before the first projection)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointSolverGaussSeidel.cpp:404-415,
-// 2258-2277 (the other joint solver's last-iteration translation of a locked point by its remaining
-// error, kept here: the linear solver's one pass leaves several millimetres where a chain turns)
-// Omitted: the angular projection (its alpha is 0, PBDJointCachedSolverGaussSeidel.cpp:1937) and
-// the angular teleport, which that solver does not implement (2332-2344); the vectorised
-// variants, the same arithmetic. The way a rotation delta becomes a rotation is the backend's own
-// rotation step.
+// made so far. Every joint is set up before any is projected, and the
+// teleport comes before the first projection. A locked point's remaining
+// error is then translated away, since the one pass leaves several
+// millimetres where a chain turns. A rotation delta becomes a rotation
+// through the backend's own rotation step.
 EndpointProjection project_endpoint(const ConditionedJointSettings& settings,
                                     const ProjectionEnd& child_end, const JointPose& parent,
                                     const JointPose& child, const ProjectionDelta& parent_delta,
@@ -155,7 +127,6 @@ EndpointProjection project_endpoint(const ConditionedJointSettings& settings,
 }
 
 // Contract 4: the backend's rotation step.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Body/Body.inl:81-95
 JointPose moved(const JointPose& pose, const ProjectionDelta& delta) {
   JointPose out{pose.centre + delta.position, pose.rotation};
   const float angle = delta.rotation.Length();
@@ -166,7 +137,6 @@ JointPose moved(const JointPose& pose, const ProjectionDelta& delta) {
   return out;
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:81-84
 JPH::TwoBodyConstraint* ConditionedJointSettings::Create(JPH::Body& body1, JPH::Body& body2) const {
   return new ConditionedJoint(body1, body2, *this);
 }
@@ -178,12 +148,8 @@ bool limits_reached(float swing_limit_y, float swing_limit_z) noexcept {
 
 // Contract 5: the linear joint solver's swing angles, four times the arc
 // tangent of a swing component over one plus the swing's scalar part, each
-// about its own axis.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:1371-1395
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/PBDJointConstraintUtilities.cpp:163-167
-// (the swing and twist of the relative rotation, twist about x)
+// about its own axis. The swing is the relative rotation's, split from its
+// twist about x.
 SwingAngles swing_angles(JPH::QuatArg swing) noexcept {
   return {4.0F * std::atan2(swing.GetY(), 1.0F + swing.GetW()),
           4.0F * std::atan2(swing.GetZ(), 1.0F + swing.GetW())};
@@ -208,8 +174,6 @@ JPH::Quat clamp_swing(JPH::QuatArg swing, float limit_y, float limit_z) noexcept
 
 // The library's angle part, its body inverse inertias replaced by the
 // joint's world ones (contract 2).
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h:39-72, 81-96, 166-177, 191-238
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 float JointAngle::inverse_effective_mass(const JPH::Body& body1, const JointEnd& end1,
                                          const JPH::Body& body2, const JointEnd& end2,
@@ -283,28 +247,18 @@ bool JointAngle::solve_velocity(JPH::Body& body1, JPH::Body& body2, JPH::Vec3Arg
 }
 
 // The constraint frames as the library keeps them, the limits passed on as
-// its swing-twist joint passes them, the twist locked.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:86-131
-// Omitted: world-space settings; the rig gives every frame in the bodies'
-// centre-of-mass frames.
-// Omitted: the settings' stream save and restore and their attribute table
-// (SwingTwistConstraint.cpp:18-79); the build has no object stream and the
-// rig never serialises a joint.
-// Omitted: the motor-state and target angular velocity setters
-// (SwingTwistConstraint.cpp:159-184); the rig's swing motor is a position
-// motor from creation and its twist motor stays off.
-// Omitted: the debug drawing of the joint and its limits
-// (SwingTwistConstraint.cpp:446-492); the build has no debug renderer.
-// Omitted: the library's own swing limit shapes (SwingTwistConstraintPart.h:282-312): its cone is
-// an ellipse in the swing's components and its pyramid holds 2 atan2(S.y, S.w) and 2 atan2(S.z,
-// S.w), which equal contract 5's angles only on an axis (at S.y = S.z = 0.3 they give 36.7 and 35.8
-// degrees), and it corrects a clamped swing by one rotation toward the clamped orientation rather
-// than along each angle's axis.
+// its swing-twist joint passes them, the twist locked. Every frame is given
+// in the bodies' centre-of-mass frames. The swing limits are contract 5's,
+// not the library's own swing limit shapes: its cone is an ellipse in the
+// swing's components and its pyramid holds 2 atan2(S.y, S.w) and
+// 2 atan2(S.z, S.w), which equal contract 5's angles only on an axis (at
+// S.y = S.z = 0.3 they give 36.7 and 35.8 degrees), and it corrects a
+// clamped swing by one rotation toward the clamped orientation rather than
+// along each angle's axis.
 ConditionedJoint::ConditionedJoint(JPH::Body& body1, JPH::Body& body2,
                                    const ConditionedJointSettings& settings)
     : JPH::TwoBodyConstraint(body1, body2, settings), settings_(settings) {}
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:133-139
 void ConditionedJoint::NotifyShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg delta_com) {
   if (mBody1->GetID() == body) {
     settings_.position1 -= delta_com;
@@ -313,15 +267,12 @@ void ConditionedJoint::NotifyShapeChanged(const JPH::BodyID& body, JPH::Vec3Arg 
   }
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:141-157
 JPH::Quat ConditionedJoint::rotation_in_constraint_space() const {
   const JPH::Quat one = mBody1->GetRotation() * settings_.constraint_to_body1;
   const JPH::Quat two = mBody2->GetRotation() * settings_.constraint_to_body2;
   return one.Conjugated() * two;
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.h:145
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:186-198
 // Contract 3: the target is the clamped swing with the locked twist removed,
 // as the library clamps a target to its limits.
 void ConditionedJoint::SetTargetOrientationBS(JPH::QuatArg orientation) {
@@ -335,8 +286,6 @@ void ConditionedJoint::SetTargetOrientationBS(JPH::QuatArg orientation) {
 
 // The library's point part, each end's inverse mass and inertia the
 // joint's (contract 2).
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h:42-126
 void ConditionedJoint::point_properties(const JPH::Mat44& rotation1, const JPH::Mat44& rotation2) {
   r1_ = rotation1.Multiply3x3(settings_.position1);
   r2_ = rotation2.Multiply3x3(settings_.position2);
@@ -381,23 +330,12 @@ bool ConditionedJoint::point_apply_velocity(JPH::Vec3Arg lambda) {
 }
 
 // The point, the swing limits and twist lock (contract 5) and the swing
-// motor, in the library's order.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:200-352
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h:337-444 (the swing turned
-// onto body 1's frame; a limit part set up only when its limit is reached)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:1173-1181,
-// 1316-1333, 1371-1395 (the two swings limited together as a pyramid: each angle about body 1's
-// frame turned by the swing, the axis negated for a negative angle; Swing2 about y, then Swing1
-// about z)
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:1213-1221,
-// 1459-1474 (a locked twist held along the gradient of the relative rotation's x component)
-// Omitted: the velocity motors and the twist motor and friction (the rig's twist motor is off, its
-// friction torque 0); the other swing shapes the linear joint solver picks for a locked or free
-// swing (PBDJointCachedSolverGaussSeidel.cpp:1182-1210), which limits_reached refuses, and the
-// restitution of a limit (the rig's joints have none).
+// motor, in the library's order. The swing is turned onto body 1's frame,
+// and a limit part is set up only when its limit is reached. The two swings
+// are limited together as a pyramid: each angle about body 1's frame turned
+// by the swing, the axis negated for a negative angle; the swing about y,
+// then the swing about z. A locked twist is held along the gradient of the
+// relative rotation's x component.
 void ConditionedJoint::SetupVelocityConstraint(float seconds) {
   const JPH::Mat44 rotation1 = JPH::Mat44::sRotation(mBody1->GetRotation());
   const JPH::Mat44 rotation2 = JPH::Mat44::sRotation(mBody2->GetRotation());
@@ -444,7 +382,6 @@ void ConditionedJoint::SetupVelocityConstraint(float seconds) {
   }
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:354-360
 void ConditionedJoint::ResetWarmStart() {
   for (JointAngle& motor : motors_) {
     motor.deactivate();
@@ -457,7 +394,6 @@ void ConditionedJoint::ResetWarmStart() {
   point_total_ = JPH::Vec3::sZero();
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:362-369
 void ConditionedJoint::WarmStartVelocityConstraint(float ratio) {
   for (JointAngle& motor : motors_) {
     motor.warm_start(*mBody1, *mBody2, ratio);
@@ -472,11 +408,6 @@ void ConditionedJoint::WarmStartVelocityConstraint(float ratio) {
 
 // The motor's impulse is bounded by its torque limits; each swing limit's is
 // one sided, never turning its angle outward; the locked twist's free.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:371-429
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h:469-485
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h:166-176
 bool ConditionedJoint::SolveVelocityConstraint(float seconds) {
   bool impulse = false;
   if (motors_[0].active()) {
@@ -506,8 +437,6 @@ bool ConditionedJoint::SolveVelocityConstraint(float seconds) {
 // Contract 5's correction of one angle's error along a world axis with the
 // joint's world inverse inertias, as the library's angle part corrects a
 // position.
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h:39-72, 240-256
 bool ConditionedJoint::correct_angle(JPH::Vec3Arg axis, float error, float baumgarte) {
   if (error == 0.0F) {
     return false;
@@ -534,24 +463,15 @@ bool ConditionedJoint::correct_angle(JPH::Vec3Arg axis, float error, float baumg
 
 // The twist back to 0 and each swing back inside its limit (contract 5),
 // then the point, each from the bodies' rotations as the parts before it
-// left them and the joint's mass properties.
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:431-444
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/Joint/PBDJointCachedSolverGaussSeidel.cpp:1489-1506,
-// 1564-1598 (each rotation constraint in turn, twist, Swing2, Swing1, correcting only an angle past
-// its limit by its excess)
-// Source: Jolt Physics, cf16769bb0ed,
-// Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h:181-205
-// Omitted: the soft limits and the angle tolerance under which that solver skips a correction
-// (PBDJointCachedSolverGaussSeidel.cpp:1586-1596); the rig's limits are hard and its position
-// iterations are the library's.
-// Omitted: that solver's whole correction at each application (its solver and joint stiffness
-// both 1, PBDJointCachedSolverGaussSeidel.cpp:204, 753-762, 1530-1539; PBDJointConstraints.cpp:350,
-// 527-529); every part here corrects by the library's Baumgarte factor, as the library's own
-// parts do. On this backend's velocity solve the whole correction, of the point and the angles,
-// left the PW0 rig still moving at 0.55 m/s with a 7.4 mm joint gap after five seconds in a held
-// pose, against 0.28 m/s and 1.2 mm with the factor, and opened a 24 mm gap with a 34 degree
-// twist in the PW0 gust run (solve v22 step 3 controls s-all and x-stiff-all).
+// left them and the joint's mass properties. Each rotation constraint in
+// turn, the twist, the swing about y, then the swing about z, corrects
+// only an angle past its limit, by its excess; the limits are hard. Every
+// part corrects by the library's Baumgarte factor, as the library's own
+// parts do: on this backend's velocity solve a whole correction, of the
+// point and the angles, left the PW0 rig still moving at 0.55 m/s with a
+// 7.4 mm joint gap after five seconds in a held pose, against 0.28 m/s and
+// 1.2 mm with the factor, and opened a 24 mm gap with a 34 degree twist in
+// the PW0 gust run.
 bool ConditionedJoint::SolvePositionConstraint(float /*seconds*/, float baumgarte) {
   bool impulse = false;
   const auto relative = [this](JPH::Quat& swing, JPH::Quat& twist) {
@@ -596,7 +516,6 @@ bool ConditionedJoint::SolvePositionConstraint(float /*seconds*/, float baumgart
   return impulse;
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:494-522
 void ConditionedJoint::SaveState(JPH::StateRecorder& stream) const {
   JPH::TwoBodyConstraint::SaveState(stream);
   stream.Write(point_total_);
@@ -627,7 +546,6 @@ void ConditionedJoint::RestoreState(JPH::StateRecorder& stream) {
   stream.Read(target_);
 }
 
-// Source: Jolt Physics, cf16769bb0ed, Jolt/Physics/Constraints/SwingTwistConstraint.cpp:524-544
 JPH::Ref<JPH::ConstraintSettings> ConditionedJoint::GetConstraintSettings() const {
   auto* settings = new ConditionedJointSettings(settings_);
   ToConstraintSettings(*settings);

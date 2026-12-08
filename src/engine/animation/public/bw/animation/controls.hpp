@@ -30,13 +30,8 @@
 //      them exceeds it, the rotation about the same axis by the clamp.
 //      Opposite vectors turn by pi about cross(axis, e), e the coordinate
 //      axis on which `axis` has its smallest absolute component, the
-//      first among equals.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_LookAt.cpp:94-145
-//      Omitted: the look-up axis and the target's interpolation over a time
-//      (AnimNode_LookAt.cpp:116-130). No binding of the game holds a time:
-//      its aim direction is limited and slewed by the character controller
-//      before it is stated as a fact.
+//      first among equals. The aim direction is limited and slewed by the
+//      character controller before it is stated as a fact.
 //   3. apply_aim(skeleton, rig, aim, point, weight, pose) changes `pose`
 //      in place. With the model-space transforms of `pose` as given, a is
 //      the end bone's aim axis in model space, d the unit direction from
@@ -49,12 +44,8 @@
 //      end order (the player refuses a binding that is not, player.hpp),
 //      so at weight 1 the turns compose to q and the end bone's axis lies
 //      along d. A weight at or under kWeightThreshold, or a point at the
-//      end bone's own position, changes nothing.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/
-//      AnimNode_SkeletalControlBase.cpp:143-201 (a control's result blended with its input in
-//      local space by its weight). Sharing one rotation over a list of bones follows no source
-//      read: it is the form of the game's own binding.
+//      end bone's own position, changes nothing. Sharing one rotation over
+//      a list of bones is the form of the game's own binding.
 //
 // Contract, the root.
 //   4. root_frame(rig, root, skinning, character_to_world) is the frame a

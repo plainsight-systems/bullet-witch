@@ -25,14 +25,6 @@
 // since then, which a new range starts with: its identity slots reach the
 // device on the first declared upload after it, so a range that is never
 // uploaded is read as the identity on the device as on the CPU.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Renderer/Private/Skinning/SkinningSceneExtension.cpp:448-486, 1120
-// Omitted: the pooled per-section buffers and bone subsets of
-// GPUSkinVertexFactory.cpp:190-223, 303; one range holds the whole
-// skeleton.
-// Omitted: the moving and release of ranges (SkinningSceneExtension.cpp:
-// 1835-1842, 1936-1946) and the transform providers (:106-110, 501-625);
-// no range moves or leaves alone and every pose is animation's.
 namespace bw::geometry {
 namespace {
 
@@ -134,8 +126,6 @@ std::span<const float> BoneBuffer::transforms(BoneRange range, std::uint32_t slo
                                                             kBoneTransformFloats);
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/GPUSkinVertexFactory.cpp:190-223, 296-320
 BoneUploadFailure declare_bone_upload(rhi::Device& device, BoneBuffer& buffer, BoneBufferGpu& gpu,
                                       graph::FrameGraph& graph) {
   // Every device object first, so a refusal declares nothing.

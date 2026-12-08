@@ -222,10 +222,8 @@ PreviewPolicyFailure GameViewParticipant::before_secondary(const world::TickCont
 
 PreviewPolicyFailure GameViewParticipant::reset(physics::WindSources& /*sources*/) { return {}; }
 
-// A paused frame ticks the player's input alone, so the camera stays live.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/PlayerController.cpp:5504-5518 Omitted: the paused actor
-// tick of the controller's subclass (5515-5517); this controller has nothing to tick but its input.
+// A paused frame ticks the player's input alone, so the camera stays live;
+// this controller has nothing to tick but its input.
 void GameViewParticipant::evaluate_paused() {
   if (input_ != nullptr) {
     input_->evaluate(*keys_);

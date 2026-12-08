@@ -136,9 +136,6 @@ inline constexpr std::uint32_t kSecondaryOutputBone = 2U;
 inline constexpr std::uint32_t kSecondaryWindEnabled = 4U;
 // The force, newtons, of a wind of unit speed on a body of unit wind scale
 // (bw/animation/secondary_motion.hpp, contract 3).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimPhysicsSolver.cpp:880-885 (250 in
-// centimetre units, 2.5 in metres)
 inline constexpr float kWindUnitScale = 2.5F;
 
 enum class SecondaryBodyKind : std::uint8_t { Root = 0, Dynamic = 1 };
@@ -152,8 +149,6 @@ enum class SecondaryForceFrame : std::uint8_t { Body = 0 };
 // contract 3): its character's (the character-to-world transform), the
 // world's, or a base bone's (the character-to-world transform times the
 // bone's model transform).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Public/BoneControllers/AnimNode_RigidBody.h:22-32
 enum class SecondarySpace : std::uint8_t { Component = 0, World = 1, BaseBone = 2 };
 
 struct SecondaryFrameRecord {
@@ -223,8 +218,6 @@ struct SecondaryPayloadHeader {
   // character's acceleration and of its velocity, s^-1, per axis of the
   // simulation space; and the clamp of the acceleration they make, m s^-2,
   // per axis (none when all three are nearly 0).
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Public/BoneControllers/AnimNode_RigidBody.h:227-241
   std::array<float, 3> external_force{};
   std::array<float, 3> linear_acceleration_scale{};
   std::array<float, 3> linear_velocity_scale{};

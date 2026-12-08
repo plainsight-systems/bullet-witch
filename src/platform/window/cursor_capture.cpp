@@ -3,18 +3,12 @@
 
 namespace bw::platform {
 
-// Contract 2.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:692-723
-// Omitted: the source's check for a game world with a local player (744-751); the host decides
-// which presses it offers.
+// Contract 2. The host decides which presses it offers.
 void CursorCapturePolicy::press(MouseButton button, bool inside) noexcept {
   held_ = static_cast<std::uint8_t>(held_ | mouse_button_bit(button));
   if (focused_ && inside && !latched_ && !closed_) {
     // Contract 8: the press that takes a permanent capture is not the
     // game's.
-    // Source: Unreal Engine, f45729c0b6f0,
-    // Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:696-698
     if (mode_ == CaptureMode::Permanently && !captured_) {
       consumed_ = static_cast<std::uint8_t>(consumed_ | mouse_button_bit(button));
     }
@@ -23,8 +17,6 @@ void CursorCapturePolicy::press(MouseButton button, bool inside) noexcept {
 }
 
 // Contract 3.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:817-868
 void CursorCapturePolicy::release(MouseButton button) noexcept {
   const std::uint8_t bit = mouse_button_bit(button);
   if ((held_ & bit) == 0U) {
@@ -46,10 +38,8 @@ void CursorCapturePolicy::escape() noexcept {
   }
 }
 
-// Contract 5; contract 8: the first focus of a permanent policy captures.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Slate/SceneViewport.cpp:1419-1436
-// Departure: the source's later focus returns capture too (1498-1511); here only the first.
+// Contract 5; contract 8: the first focus of a permanent policy captures,
+// and only the first.
 void CursorCapturePolicy::focus(bool focused) noexcept {
   focused_ = focused;
   if (!focused) {

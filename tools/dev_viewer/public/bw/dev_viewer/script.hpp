@@ -391,17 +391,6 @@
 //        `reset`): the preview's reset (scene.hpp, contract 8), the camera
 //        reset and framed, the effective switches kept.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp:2981-3006 (orbit chords: left
-// turns, middle pans, right or left and middle dolly).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1326 (one world tick a
-// preview frame); Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h:1121,1213 (console
-// commands and variables found by name).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/UnrealEd/Private/EditorViewportCommands.cpp:204-205 (F frames).
-// The script language itself is this tool's; the source has none of it.
-//
 // Core guidelines read: I.1 and Con.5 (the parse reads the text and nothing
 // else), E.27 (named errors with the line and word), F.20 (commands by
 // value), Enum.3.

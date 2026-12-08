@@ -328,8 +328,6 @@ std::optional<std::uint32_t> BoundRigView::find_aim(std::string_view name) const
   return std::nullopt;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/AnimData/BoneMaskFilter.h:16-37
 BoundRigFailure decode_bound_rig(std::span<const std::byte> bytes, BoundRigView& view) noexcept {
   using E = BoundRigError;
   if (bytes.size() < sizeof(BoundRigHeader)) {
@@ -503,12 +501,8 @@ void bind_roots(const Binder& b, BoundTables& t) {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BoneReference.cpp:10-37 (a bone in node data is a
-// name, resolved to an index at initialisation against the mesh in use)
-// Omitted: re-binding when the set of required bones changes
-// (AnimNode_SkeletalControlBase.cpp:36-44); a model here has one detail level and its bones do not
-// change.
+// A bone in the rig's data is a name, resolved to an index at bind time against the skeleton in
+// use.
 RigBindFailure bind_rig(const RigAssetView& rig, const Skeleton& skeleton, BoundRig& out) {
   out = BoundRig{};
   Binder b{rig, skeleton, {}, {}};

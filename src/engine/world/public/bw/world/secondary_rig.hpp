@@ -83,22 +83,6 @@
 //      On an absent or unattached rig the options are kept for its attach.
 //      A failure is the physics scene's error, named in the text, as in 4.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:64,
-// 524-526 (with simulation disabled the node returns before simulating and writes no output:
-// the pose is the animation's), 69-73 and 733 (component acceleration), 104-105 and 809
-// (gravity scale).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1213-1222 (the preview's
-// gravity scale is a multiplier of the gravity, not a change of the asset).
-// Departure: the source adds each update's delta time to its accumulated time (1666) and
-// takes and clears it only in an enabled evaluation (524-530), so the time spent disabled is
-// simulated when it is enabled again unless its time-based reset (68, 72) intervenes; here
-// turning it back on resets at the current pose and replays no time (6c). The source reads
-// its switches inside each evaluation; here the owner takes them at its frame boundary, so a
-// change made while paused shows at once. Persona's gravity scale multiplies by 4
-// internally (1216); this rig's scale is the node's plain multiplier, default 1.
-//
 // Core guidelines read: I.1, C.41, E.27.
 namespace bw::world {
 

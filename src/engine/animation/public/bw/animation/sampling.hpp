@@ -32,18 +32,9 @@
 //                sin(theta) with cos(theta) = |dot(a, b)|, and by the
 //                weights (1 - s, s) when |dot(a, b)| is 0.99999 or more.
 //      Every rotation returned is normalized. A Half4 key is four IEEE
-//      half-floats.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Public/AnimEncoding.h:458-505, 514-592 (bracketing keys found
-//      per sample, no cursor kept; the final key at and past the end; Step forces the parameter to
-//      0).
-//      Omitted: that source's rotation blend, a linear blend and a normalize
-//      (AnimEncoding_VariableKeyLerp.h:188-285, Quat.h: 1365-1377). The
-//      clips were authored against a blend along the arc (read
-//      original-exe-key-interpolation.md, 0x406ed0), and their keys are up
-//      to 247 frames apart, where the two differ.
-//      Omitted: the per-call interpolation override of AnimationAsset.h:287;
-//      nothing in the game samples a clip under another rule than its own.
+//      half-floats. Rotations blend along the arc rather than linearly and
+//      normalized: the clips were authored against the arc, and their keys
+//      are up to 247 frames apart, where the two differ.
 //   2. sample_clip(clip, time, untracked, out): for each bone with a
 //      track, the track's three channels at `time`; for each bone
 //      without, untracked[bone]. A base or override source passes the
@@ -53,11 +44,8 @@
 //      bone_count transforms.
 //   3. sample_weight_tracks(clip, time, out) writes the value of weight
 //      track i at `time` to out[i]. Precondition: out holds
-//      weight_track_count floats.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimCurveTypes.cpp:147-150, 428-441
-//      Omitted: the tangents of that curve type; a stored weight key is a
-//      time and a value.
+//      weight_track_count floats. A stored weight key is a time and a
+//      value.
 //   4. root_motion(clip, bone, from, to) is the transform that takes the
 //      bone's track value at `from` to its value at `to`, expressed in
 //      the frame of the value at `from`: rotation inverse(r_from) * r_to,
@@ -65,24 +53,15 @@
 //      clip with no track for the bone gives identity. Precondition: from
 //      is at most to; a caller whose time wrapped calls it for each side
 //      of the loop and composes the two with compose_root_motion, the
-//      earlier first.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimSequence.cpp:1564-1651
-//      Omitted: the root motion root-lock modes of
-//      AnimCompressionTypes.h:856-900 other than the first frame; the pose's
-//      root is always held at the clip's first frame (animation.md,
-//      invariant 13).
+//      earlier first. The pose's root is always held at the clip's first
+//      frame (animation.md, invariant 13).
 //   5. events_between(clip, from, to, include_from) is the run of the
 //      clip's events, which are in start order, whose start s satisfies
 //      from < s <= to, or from <= s <= to when include_from is set: a
 //      source's first advance includes its start time, every later one
 //      does not, so an event is collected once. A caller whose time
-//      wrapped asks for each side of the loop.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimSequenceBase.cpp:383-495
-//      Omitted: an event's end and its per-tick update (duration notifies);
-//      an event here is collected at its start and carries its end frame for
-//      its consumer.
+//      wrapped asks for each side of the loop. An event is collected at its
+//      start and carries its end frame for its consumer.
 //
 // Core guidelines read: I.1, Con.5 (a sample is a function of its
 // arguments), F.20, R.14. Performance guidelines read: GDSA.2 (one fixed

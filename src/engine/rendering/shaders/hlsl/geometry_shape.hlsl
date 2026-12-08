@@ -14,13 +14,8 @@
 // weight times each target's stored position and normal delta; a target
 // whose weight is 0 adds nothing and is not read. The sum is written
 // whole, so a group whose targets all stopped is rewritten to zero. No
-// atomic and no fixed-point step: the lane owns its vertex.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalRenderGPUSkin.h:172-186
-// Omitted: the sparse per-target vertex lists, the integer InterlockedAdd
-// accumulation and the normalize pass of
-// Engine/Shaders/Private/MorphTargets.usf:14-183; the game's sets are dense
-// and small, so a lane per vertex sums them directly.
+// atomic and no fixed-point step: the lane owns its vertex. The game's sets
+// are dense and small, so a lane per vertex sums them directly.
 //
 // The thread group is 64 lanes (the implementation's, deformation_shaders.hpp,
 // contract 4).

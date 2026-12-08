@@ -109,16 +109,6 @@
 //      velocity's change over that drive alone and no stale velocity makes
 //      an impulse. component_acceleration_enabled() is the option.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:69,73
-// (p.RigidBodyNode.EnableComponentAcceleration, default true), 733-760 (only the
-// component-space velocity and acceleration transfer is gated by it).
-// Departure: the source skips the velocity history too when the option is false
-// (PreviousComponentLinearVelocity is written inside the gated block, 749), so turning it
-// back on pushes by a velocity change measured from a stale drive; here the history is kept
-// while false (7). The option is per instance, given by its owner, not a process-wide
-// variable.
-//
 // Core guidelines read: I.1 (every input of the step is a parameter), C.41
 // (bind makes a usable instance or a named failure), R.3.
 // Performance guidelines read: MEM.9 (bind sizes every array; drive and

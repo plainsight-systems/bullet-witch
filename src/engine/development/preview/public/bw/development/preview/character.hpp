@@ -82,19 +82,8 @@
 //      set_manual request on that model's player. A failure ends the build
 //      or the reset with PolicyFailed and the policy's text.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Public/IPersonaPreviewScene.h:92,259-277
-// (the preview scene's mesh component and the actor it is attached to,
-// which the preview scene owns and replaces).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Character.cpp:152-156
-// (the mesh ticks after the character's movement).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorPreviewScene.cpp:1326-1332
-// (the preview world ticks, then the preview takes the actor's root motion).
-// Departure: Persona's preview takes the clip's root motion onto the actor and clamps it to
-// the floor's bounds; here steered motion is the movement's input velocity and manual motion
-// the kinematic turn and advance, and nothing wraps the character to the floor.
+// Steered motion is the movement's input velocity and manual motion the
+// kinematic turn and advance; nothing wraps the character to the floor.
 namespace bw::development::preview {
 
 // What the movement completed this tick (contract 3).

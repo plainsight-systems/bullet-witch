@@ -76,11 +76,8 @@ float advance_aim_weight(float weight, bool has_point, float step, float blend_s
   return has_point ? std::min(weight + rate, 1.0F) : std::max(weight - rate, 0.0F);
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_LookAt.cpp:94-145
-// Omitted: the look-up axis and the target's interpolation over a time
-// (AnimNode_LookAt.cpp:116-130); the game's aim direction is limited and
-// slewed by its character controller before it reaches the aim.
+// The aim direction arrives already limited and slewed by the character controller; this only
+// turns the axis onto it, clamped to the given angle.
 std::array<float, 4> aim_rotation(std::span<const float, 3> axis,
                                   std::span<const float, 3> direction,
                                   float clamp_radians) noexcept {
@@ -97,11 +94,8 @@ std::array<float, 4> aim_rotation(std::span<const float, 3> axis,
   return math::normalize(Quat{about[0] * s, about[1] * s, about[2] * s, std::cos(half)});
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/
-// AnimNode_SkeletalControlBase.cpp:143-201 (a control's result blended with its input in local
-// space by its weight). Sharing one rotation over a list of bones follows no source read: it is
-// the form of the game's own binding.
+// The control's result is blended with its input in local space by its weight. One rotation is
+// shared over a list of bones, the form of the game's own binding.
 void apply_aim(const Skeleton& skeleton, const BoundRigView& rig, std::uint32_t aim,
                std::span<const float, 3> point, float weight,
                std::span<LocalTransform> pose) noexcept {

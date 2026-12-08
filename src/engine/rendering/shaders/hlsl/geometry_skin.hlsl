@@ -20,11 +20,6 @@
 // three-by-three to the normal and tangent, both normalized. Each
 // normal and tangent component is written as the nearest of 32767 times its
 // value; the fourth component of each is kept as stored.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:247-256, 351, 359-369, 384-385
-// Omitted: the unlimited influence stream, the previous position output
-// and the recompute-tangents pass of that file; the game has four
-// influences, and nothing reads a previous position.
 //
 // The thread group is 64 lanes (the implementation's, deformation_shaders.hpp,
 // contract 4).

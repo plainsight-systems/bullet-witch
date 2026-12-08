@@ -30,14 +30,9 @@
 //      ParameterUnknown, with nothing bound, when the instance's template
 //      declares no such scalar: a binding never fails silently into no
 //      write. The instance's value at the time of add is kept as the
-//      parameter's parent value.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimInstance.cpp:1745-1757 (named values of
-//      the pose applied to the component's material parameters after the update).
-//      Omitted: that source's lookup of a material parameter by the track's
-//      own name on every material of the component. A binding here names its
-//      draw and its parameter, cooked with the mesh, so a track reaches one
-//      parameter of one range.
+//      parameter's parent value. A binding names its draw and its
+//      parameter, cooked with the mesh, so a track reaches one parameter of
+//      one range.
 //   2. apply(track_names, track_values, instances, changed), once a frame:
 //      for each binding, in the order added, when a track of its name is
 //      published (the first of that name, bytewise) and its value differs
@@ -45,9 +40,8 @@
 //      value is written into the parameter as published, with nothing
 //      added; when no track of its name is published and the binding
 //      wrote a value before, the parameter is set back to its parent
-//      value (this departs from the cited function, which writes nothing
-//      for a curve that is absent and so leaves the last value: a clip
-//      that stops here must not leave its last offset on the surface).
+//      value, so a clip that stops here does not leave its last offset on
+//      the surface.
 //      `changed` receives, ascending and each once, the index of
 //      every instance a write of this call touched; in a frame whose
 //      published values equal the ones last written it is empty, so no

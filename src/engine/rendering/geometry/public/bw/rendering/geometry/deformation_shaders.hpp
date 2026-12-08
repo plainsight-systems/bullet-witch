@@ -23,26 +23,14 @@
 //      direction is taken by the three leading floats of each row. It is
 //      model space times inverse bind, in skeleton bone order
 //      (docs/architecture/animation.md, "What is published").
-//      Source: Unreal Engine, f45729c0b6f0, Engine/Shaders/Shared/SkinningDefinitions.h:5, 195, 218
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/Skinning/SkinningDataDecode.ush:78-83
-//      Omitted: the compressed 32-byte transform of
-//      Skinning/SkinningDataDecode.ush:11-29; it is off in the source and no
-//      character of the game has enough bones to need it.
 //   2. A delta is kShapeDeltaFloats floats per vertex of a group: the
 //      position delta then the normal delta, each the sum over the group's
 //      active targets, in target order, of weight times the target's
 //      stored delta. No atomic operation and no fixed-point step enters
 //      the sum: one lane owns one vertex and adds in target order, so the
-//      same weights give the same floats on every run of one device.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalRenderGPUSkin.h:172-186 (six floats a vertex:
-//      position delta, tangent-Z delta).
-//      Omitted: the sparse bit-packed per-target vertex lists, the integer
-//      InterlockedAdd accumulation and the normalize pass of
-//      Engine/Shaders/Private/MorphTargets.usf:14-183. The game's sets are
-//      dense, at most kMaxShapeTargets targets over at most a few thousand
-//      vertices, so a lane per vertex sums them directly.
+//      same weights give the same floats on every run of one device. The
+//      game's sets are dense, at most kMaxShapeTargets targets over at most
+//      a few thousand vertices, so a lane per vertex sums them directly.
 //   3. A box is kBoxFloats floats: the minimum then the maximum corner. An
 //      empty box has its minimum above its maximum.
 //   4. The kernels. Each is a compute shader with no permutation, no
@@ -54,17 +42,8 @@
 //      What each writes is skinned_instances.hpp's contract. Thread group
 //      sizes and the layout of the cluster range words are the
 //      implementation's, stated beside the kernels, and no test asserts
-//      them.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:240-258, 351-385
-//      Omitted: the unlimited influence stream (:139-144), the
-//      previous-position dispatch (GPUSkinCache.cpp:1921-1931) and the
-//      recompute-tangents passes; the vertex format has four influences,
-//      and nothing in the tree reads a previous position.
-//      Omitted: the atomic minimum and maximum of
-//      GpuSkinCacheComputeShader.usf:372-383. A cluster is at most 384
-//      indices, so one lane reduces its own cluster with no atomic and in an
-//      order that cannot change the result.
+//      them. A cluster is at most 384 indices, so one lane reduces its own
+//      cluster with no atomic and in an order that cannot change the result.
 //
 // Core guidelines read: I.1 (every input of a kernel is in its block or a
 // buffer the block names), Con.5, C.131. Performance guidelines read:

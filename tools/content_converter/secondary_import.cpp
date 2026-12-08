@@ -490,14 +490,9 @@ bool read_dynamic(Reader& r, const JsonValue& b, const std::string& at, const Na
 // magnitude along the unit segment from its parent's origin to its own at
 // bind, in the body's bind frame. Each joint sits at its parent's origin, so
 // the segment is fixed in the body's frame and the body carries the push's
-// direction as it swings.
-// Source: research/animation/reads/original-exe-chains.md, 2026, lines 360 and 374-377 (the
-// per-link bias along the segment over its length, times the link's coefficient)
-// Source: pipeline review codex/p45-probe-addendum.md, 2026, "Longitudinal bias" (30 k as a
-// per-body applied force along the measured segment, the two magnitudes kept)
-// Omitted: the original's update of the bias from the moving segment each step, the order of that
-// update against its solve, and its zero first value; the push here is the constant adapter the
-// review admitted, and it follows the segment through the body's own rotation instead.
+// direction as it swings. The bias is the per-link bias along the segment
+// over its length, times the link's coefficient, applied per body as a
+// constant push; it follows the segment through the body's own rotation.
 bool longitudinal_acceleration(Reader& r, const std::vector<SecondaryBodyData>& bodies,
                                const std::string& at, double magnitude,
                                physics::SecondaryBodyRecord& out) {
@@ -1075,28 +1070,16 @@ bool read_forces(Reader& r, const JsonValue& root, SecondaryAssetData& data) {
   // push with acceleration scale A = c and velocity scale V = d c: a
   // sustained relative-motion drive, a continuous mean approximation of
   // the retained-displacement carry and not an exact translation of it.
-  // Omitted: q varying with the noise (q = 0.7 f + 0.5), and with it the
-  // -c' H' term; q is taken at the noise's mean.
-  // Omitted: each chain's own head; the file carries by its control point or
-  // head translation, and the space push takes the character's single
-  // component motion for every chain.
-  // Omitted: the file's carry is per world axis; the space push scales along
-  // the component's axes, which differ from the world's when the component
-  // tilts away from world up.
-  // Omitted: the file's first update after a start, which bypasses the carry;
-  // the space push's first drive after a reset measures its velocity from
-  // the reset's place.
-  // Omitted: the file's geometric correction and its velocity feedback (the
-  // persisted velocity updated by 0.375 times the old velocity plus the
-  // corrected displacement over the step), its stitch and its helpers; no
-  // constant pair expresses them.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_RigidBody.cpp:733-775
-  // (the space push: -V v - A a in the component's axes, clamped)
+  // q is taken at the noise's mean (q = 0.7 f + 0.5). The space push takes
+  // the character's single component motion for every chain and scales
+  // along the component's axes, which differ from the world's when the
+  // component tilts away from world up; its first drive after a reset
+  // measures its velocity from the reset's place. No constant pair
+  // expresses the file's geometric correction, velocity feedback, stitch or
+  // helpers (header contract 8). The space push is -V v - A a in the
+  // component's axes, clamped.
   // The rig's wind is a different driver (contract 7), never a stand-in for
   // the carry.
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Runtime/AnimGraphRuntime/Private/BoneControllers/AnimNode_AnimDynamics.cpp:1406-1428
   const JsonValue carry = root.member("carry");
   const std::string cw = w + ".carry";
   if (!r.keys(carry, cw, {"influence", "influence_engine_axes", "scale", "form"}) ||

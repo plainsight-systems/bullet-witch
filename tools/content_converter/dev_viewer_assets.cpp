@@ -42,9 +42,7 @@ template <typename T, std::size_t N> void put(std::byte* at, const std::array<T,
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/AdvancedPreviewScene/Private/AdvancedPreviewScene.cpp:93-102 (a floor
-// mesh under the previewed asset, drawn with a grid material); the plane is ours.
+// A floor mesh under the previewed asset, drawn with a grid material.
 std::string build_floor_mesh(MeshAssetData& out) {
   out = MeshAssetData{};
   MeshGroupData group;
@@ -112,9 +110,7 @@ std::string build_floor_mesh(MeshAssetData& out) {
   return {};
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/AdvancedPreviewScene/Public/AssetViewerSettings.h:56-59 (the floor's
-// grid material); this material and its texture are ours.
+// The floor's grid material.
 MaterialAssetData floor_material() {
   MaterialAssetData out;
   out.template_name = std::string(m::kLitTemplate);

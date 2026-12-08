@@ -47,16 +47,9 @@
 // A colour or a cube is in the content's units and is scaled by the
 // content luminance, as an emissive is. A cube is sampled at mip (levels - 1) - 1 - (1 - 1.2 *
 // log2(max(roughness, 0.001))), levels its mip count, the sharpest mip for
-// a smooth surface.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/ReflectionEnvironmentShared.ush:16-17,26-33,43-50 (the sky light's
-// cubemap sampled along the reflection vector at a mip from roughness, scaled by the light's
-// colour); Engine/Source/Runtime/Renderer/Private/IndirectLightRendering.cpp:731 (the largest
-// mip passed is the mip count minus one).
-// Omitted: the sky light's filtered (GGX-convolved) mip chain; a cooked
-// cube's mips are 2x2 means of the level above, and nothing the game
-// reaches prefilters a cube. The diffuse sky stays the ambient: the
-// game's stages carry no irradiance for their cubes.
+// a smooth surface. A cooked cube's mips are 2x2 means of the level
+// above. The diffuse sky stays the ambient: the game's stages carry no
+// irradiance for their cubes.
 // There are no area lights. The diffuse is not
 // retro-reflective. E is the analytic approximation, not a table, and the
 // specular term is not raised for multiple scattering; E only reduces the
@@ -143,10 +136,6 @@ float3 bw_lit_shade(BwMaterialAttributes attributes, float3 view, float3 light_d
   // The precomputed diffuse light, in content units, joins the ambient on
   // the diffuse indirect term alone, under the same occlusion: never the
   // reflected term, the emissive or the key light's n_l.
-  // Source: Unreal Engine, f45729c0b6f0, Engine/Shaders/Private/BasePassPixelShader.usf:2036,2049-2054
-  // (DiffuseIndirectLighting * DiffuseColorForIndirect under AOMultiBounce).
-  // Omitted: that source's indirect occlusion from dynamic shadow casters
-  // and its bent normal; nothing the game draws supplies either.
   const float3 baked_diffuse = vertex_light * content_luminance * sky_diffuse;
   // The ambient environment keeps the one-luminance sky's form.
   float3 indirect = ambient * (sky_diffuse + sky_specular) + baked_diffuse;
@@ -202,16 +191,9 @@ uint bw_capture_at(uint count, float3 world) {
 // fog_inscattering_scale * (1 - transmittance). The transmittance returned
 // for the point's own light is the same expression with the integral times
 // fog_transmittance_scale (fixture_light.hpp, Component scales); the
-// inscattering keeps the unscaled transmittance.
-// Source: Unreal Engine, f45729c0b6f0, Engine/Shaders/Private/HeightFogCommon.ush:207-216
-// (the line integral and its Taylor form at zero falloff), 230-310 (start distance), 393-405
-// (transmittance, minimum opacity, cutoff distance, fog colour);
-// Engine/Source/Runtime/Renderer/Private/FogRendering.cpp:397-406 (the density at the observer's
-// height).
-// Omitted: the second fog layer, the inscattering cubemap, the directional inscattering lobe,
-// the sky atmosphere's ambient term, the observer height clamp and the end distance on the
-// ground plane: the game's fog is one uniform-colour layer, and its stages author none of
-// them.
+// inscattering keeps the unscaled transmittance. When falloff times the
+// ray's height change is near zero, the integral's per-length factor takes
+// its Taylor form. The game's fog is one uniform-colour layer.
 float4 bw_height_fog(float3 camera_to_point, float3 eye) {
   const float density = FixtureLight.fog_density;
   const float falloff = FixtureLight.fog_height_falloff;

@@ -722,8 +722,6 @@ FeedFailure set_pose(SkinnedInstances& feed, SkinnedInstanceId id,
 
 // Contract 3: each shaped group's targets bound to the tracks, held for the
 // frame and kept until the next call.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:2763-2842
 FeedFailure set_tracks(SkinnedInstances& feed, SkinnedInstanceId id,
                        std::span<const std::string_view> names, std::span<const float> values) {
   FeedState& state = SkinnedInstancesAccess::state(feed);
@@ -832,10 +830,6 @@ graph::BufferHandle import_kept(graph::FrameGraph& graph, rhi::Buffer& buffer) {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:247-256, 351, 359-369, 372-385
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalRenderGPUSkin.cpp:134-140, 863, 3141
 FeedFailure declare_feed_frame(SkinnedInstances& feed, rhi::Device& device,
                                graph::FrameGraph& graph, FeedFrame& frame) {
   FeedState& state = SkinnedInstancesAccess::state(feed);

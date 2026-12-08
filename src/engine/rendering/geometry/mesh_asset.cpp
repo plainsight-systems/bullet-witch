@@ -376,8 +376,6 @@ bool has_attribute(const MeshGroupRecord& group, VertexAttribute attribute) noex
   return false;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:296-358
 // Rule 12. Runs after rule 2, so every scanned attribute byte is an
 // enumerator and the layout is valid.
 MeshAssetFailure check_deformable_streams(std::span<const std::byte> payload,

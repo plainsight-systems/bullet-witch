@@ -12,10 +12,6 @@
 // one group's targets and the comparison that decides a shape dispatch.
 namespace bw::geometry {
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:2763-2842
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:24-46
 ShapeWeights bind_shape_weights(std::span<const std::string_view> targets,
                                 std::span<const std::string_view> track_names,
                                 std::span<const float> track_values, float max_weight) noexcept {
@@ -37,12 +33,6 @@ ShapeWeights bind_shape_weights(std::span<const std::string_view> targets,
   return out;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalRenderGPUSkin.cpp:134-140, 863, 3141
-// Omitted: the two other causes of a dispatch at
-// SkeletalRenderGPUSkin.cpp:858-865, external morph weights and a
-// change of detail level; nothing in the tree gives a mesh weights
-// from outside its clips, and the game's meshes have one level.
 bool shape_weights_differ(const ShapeWeights& a, const ShapeWeights& b) noexcept {
   if (a.active != b.active) {
     return true;

@@ -57,22 +57,8 @@
 //   7. reset() forgets the orbit, returns to Game mode and marks the next
 //      view a cut (a preview reset).
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorViewportClient.cpp:383-456 (a camera that
-// follows the preview mesh's bounds with the camera locked), 907-995 (the look-at moved each
-// tick by the followed target's move, not framed again), 2389-2451 (the camera target sphere of
-// the preview mesh and focusing on a sphere), 2527-2582 (focus on the preview mesh).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/UnrealEd/Private/EditorViewportCommands.cpp:204-205 (F frames the
-// selection); Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp:5748-5769 (a locked
-// camera orbits without Alt).
-// Source: Unreal Engine, f45729c0b6f0, Engine/Config/BaseInput.ini:54 (Semicolon toggles the
-// debug camera).
-// Departure: the source's debug camera swaps the player to a debug controller
-// (Engine/Source/Runtime/Engine/Private/DebugCameraManager.cpp:40-96); here the character stays
-// possessed and steered in both modes, since the purpose is to inspect a moving character.
-// Omitted: free-flight navigation, bone and root follow modes and the bone camera: the
-// preview frames one character's envelope and reaches none of them.
+// The character stays possessed and steered in both modes, since the
+// purpose is to inspect a moving character.
 namespace bw::development::preview {
 
 enum class PreviewCameraMode : std::uint8_t { Game, Orbit };

@@ -138,20 +138,15 @@ std::optional<StageInspectionView> stage_inspection_view(const content::StagePay
   if (header.inspection_state == 1U) {
     return StageInspectionView{header.inspection_eye, header.inspection_target, 0U};
   }
-  // Departure from the focus framing below: the view stands within what
-  // the stage draws, its far distance and its largest class cutoff
+  // The view stands within what the stage draws, its far distance and its largest class cutoff
   // (contract 6a), and that reach also says which draws are near.
   float reach = lens.far;
   if (lens.class_cutoffs.has_value()) {
     const std::array<float, 4>& c = *lens.class_cutoffs;
     reach = std::min(reach, std::max({c[1], c[2], c[3]}));
   }
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Editor/UnrealEd/Private/EditorServer.cpp:4893-4960 (MoveViewportCamerasToActor:
-  // the box framed is the union of the focused primitives' world bounds).
-  // Departure from that source: the box is centred on the focus, the start, and holds each
-  // near draw's box cut to the cube of the reach, so a draw spanning the stage does not
-  // set the distance.
+  // The box framed is centred on the focus, the start, and holds each near draw's box cut to
+  // the cube of the reach, so a draw spanning the stage does not set the distance.
   std::array<float, 3> half{};
   std::uint32_t near = 0;
   for (const StageDrawBox& box : draws) {
@@ -175,12 +170,9 @@ std::optional<StageInspectionView> stage_inspection_view(const content::StagePay
   if (near == 0U) {
     return std::nullopt;
   }
-  // Source: Unreal Engine, f45729c0b6f0,
-  // Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp:955-1003 (FocusViewportOnBox:
-  // the box's sphere, scaled by the aspect when wider than tall, at its radius over the tangent
-  // of half the horizontal field, backed off along the view's forward from the centre).
-  // Omitted: its minimum focus radius and its orthographic branch: the near box is never
-  // empty here and the game's views are perspective.
+  // The box's sphere, scaled by the aspect when wider than tall, at its radius over the tangent
+  // of half the horizontal field, backed off along the view's forward from the centre. The near
+  // box is never empty here and the views are perspective.
   constexpr float kPi = 3.14159265358979323846F;
   const float half_horizontal =
       std::atan(std::tan(lens.vertical_fov_degrees * kPi / 360.0F) * lens.aspect);

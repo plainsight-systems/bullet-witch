@@ -44,13 +44,6 @@
 //      poses.size() equals weights.size() and is at least 1; every pose
 //      and `out` hold the same number of bones; `out` may be one of the
 //      poses.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:143-215, 364-395
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Core/Public/Math/TransformVectorized.h:1060-1070
-//      Omitted: the per-bone blend weights and the mesh-space rotation blend
-//      of AnimationRuntime.cpp:1992-2335; no layer of the game's characters
-//      blends in mesh space.
 //   4. apply_additive(delta, weight, pose) applies a pose of deltas to
 //      `pose` in place: translation plus weight times the delta's;
 //      rotation multiplied by the delta's rotation taken from identity
@@ -58,18 +51,11 @@
 //      delta applied after the pose's own rotation, in the parent's frame;
 //      scale times (1 + weight * (delta scale - 1)). A delta of identity
 //      rotation, zero translation and unit scale changes nothing at any
-//      weight.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:1263-1330
-//      Departs from that function in one step: it scales the delta's
-//      rotation by blending linearly from identity and normalizing; here
-//      it is taken along the arc, the one rotation blend of this module
-//      (sampling.hpp, the arc blend rule), which the game's own key
-//      interpolation uses.
-//      Omitted: ConvertTransformToAdditive (AnimationRuntime.cpp: 1109-1119)
-//      and the reference pose types of AnimSequence.cpp: 1925-1975. The
-//      content's additive clips are stored as deltas and nothing subtracts a
-//      reference pose when one plays.
+//      weight. The delta's rotation is taken along the arc, the one
+//      rotation blend of this module (sampling.hpp, the arc blend rule),
+//      which the game's own key interpolation uses. The content's additive
+//      clips are stored as deltas and nothing subtracts a base pose when
+//      one plays.
 //   5. apply_override(layer, mask, weight, pose) blends `pose` toward
 //      `layer` in place, in local space, bone by bone, by weight times
 //      the bone's mask weight: a bone whose product is at or under
@@ -77,23 +63,12 @@
 //      or more takes the layer's transform; between, translation and scale
 //      move linearly and the rotation along the shorter arc, normalized.
 //      Precondition: mask holds one weight per bone.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:2421-2466
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/AnimGraphRuntime/Public/AnimNodes/AnimNode_LayeredBoneBlend.h:117-127
 //   6. local_to_model(skeleton, pose, model) writes each bone's
 //      model-space transform, parents before children: a root's is its
 //      local transform, a child's its local transform under its parent's
 //      model transform. skinning_transforms(skeleton, model, out) writes
 //      model space times inverse bind per bone, in skeleton order: the
 //      floats the geometry feed uploads.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkinnedAsset.cpp:460-540
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:384-540
-//      Omitted: the required-bones subset of SkinnedAsset.cpp and
-//      SkeletalMeshComponent.cpp:2198-2277; the game's meshes have one
-//      detail level, so every bone is required.
 //
 // Core guidelines read: I.1, Con.5, F.20, R.14, C.131 (a pose is plain
 // data), E.27. Performance guidelines read: CDSA.26 (bones stored

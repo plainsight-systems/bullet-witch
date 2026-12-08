@@ -36,10 +36,6 @@ float into_range(const ClipSetAxisRecord& axis, float coordinate) noexcept {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:1360-1492, 2097-2147, 2904-2980
-// Omitted: the cached segment index the search starts from
-// (BlendSpace.cpp:552, 2904-2980); the lookup keeps no state.
 SetWeights lookup_set(const ClipSetAssetView& set, float coordinate) noexcept {
   SetWeights out{};
   const std::uint32_t count = set.sample_count();
@@ -106,9 +102,6 @@ SetWeights lookup_set(const ClipSetAssetView& set, float coordinate) noexcept {
   return out;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:539-542, 593, 753-755, 860-861,
-// 2035-2094
 float set_length(std::span<const float> clip_seconds, std::span<const float> weights) noexcept {
   float sum = 0.0F;
   for (std::size_t k = 0; k < clip_seconds.size(); ++k) {

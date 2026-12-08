@@ -47,12 +47,8 @@ enum class WindSourceKind : std::uint8_t { Directional, Point };
 // A source's properties (contract 1): strength is its weight in the blend,
 // speed the wind's magnitude, the gust amounts the least and greatest
 // deviation it states; position and radius are a point source's, direction
-// a directional source's.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Components/WindDirectionalSourceComponent.h:7-61
-// Omitted: the component's render proxy, its activation and render-state calls and its
-// GetDirectionalWindParameters; the game asks for the wind at a position only, on its
-// own thread, so the values are held here directly.
+// a directional source's. The game asks for the wind at a position only,
+// on its own thread, so the values are held here directly.
 struct WindSource {
   WindSourceKind kind{WindSourceKind::Directional};
   math::Vector3f position{math::zero_init};
@@ -69,8 +65,6 @@ struct WindSourceId {
 };
 
 // Contract 3: the wind at a position.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Public/SceneProxies/WindSourceSceneProxy.h:10-29
 struct WindParameters {
   math::Vector3f direction{1.0F, 0.0F, 0.0F};
   float speed{};

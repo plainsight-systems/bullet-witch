@@ -272,14 +272,8 @@ SecondaryAssetFailure decode_secondary_asset(std::span<const std::byte> payload,
 }
 
 // Contract 9: the conditioner of a world solver, over the body's constraint
-// extents in its centre-of-mass principal frame.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/MassConditioning.cpp:11-55, 83-113
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/PBDRigidsEvolutionGBF.cpp:120-143
-// Omitted: that file's component-ratio branch (lines 57-76), off at the
-// world's default ratio of 0; and its walk of the solver's own joint
-// handles: the rig's connectors are its records.
+// extents in its centre-of-mass principal frame. The rig's connectors are
+// its records.
 SecondarySolverInertia secondary_solver_inertia(const SecondaryAssetView& asset,
                                                 std::uint32_t body) {
   using Vec = std::array<double, 3>;
@@ -371,8 +365,7 @@ using Moments = std::array<double, 3>;
 
 double largest(const Moments& m) noexcept { return std::max({m[0], m[1], m[2]}); }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/PBDJointConstraintUtilities.cpp:645-662
+// Contract 10's inertia condition (kJointMaxInertiaRatio).
 Moments condition_inertia(const Moments& inertia) noexcept {
   const double smallest = std::min({inertia[0], inertia[1], inertia[2]});
   const double most = largest(inertia);
@@ -397,12 +390,8 @@ SecondaryJointMass invert(double mass, const Moments& inertia) noexcept {
 } // namespace
 
 // Contract 10: a light parent is made heavier against its child, and each
-// body's inertia more uniform, for this joint alone.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Experimental/Chaos/Private/Chaos/PBDJointConstraintUtilities.cpp:665-757
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/PhysicsEngine/ImmediatePhysics/ImmediatePhysicsChaos/ImmediatePhysicsSimulation_Chaos.cpp:118-119
-// (the ratios 0.2 and 5 in force for the rig's kind of simulation)
+// body's inertia more uniform, for this joint alone, at the ratios 0.2 and
+// 5 (kJointMinParentMassRatio, kJointMaxInertiaRatio).
 SecondaryJointConditioning secondary_joint_conditioning(const SecondaryJointMass& parent,
                                                         const SecondaryJointMass& child) noexcept {
   const auto moments = [](const SecondaryJointMass& end) {

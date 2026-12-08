@@ -166,7 +166,6 @@ BwMaterialAttributes bw_lit_attributes(BW_LitMaterial material, BwLitPixel pixel
 #if BW_NORMAL_MAP
   // The normal sampler: X and Y expanded from [0, 1], Z rebuilt from them,
   // whatever the texture stores in its third channel.
-  // Source: Unreal Engine, f45729c0b6f0, Engine/Shaders/Private/Common.ush:1698-1711
   const float2 t_xy =
       2.0 * BW_TEXTURE2D(material.normal).Sample(BW_SAMPLER(material.sampler), uv0).xy - 1.0;
   const float t_z = sqrt(saturate(1.0 - dot(t_xy, t_xy)));

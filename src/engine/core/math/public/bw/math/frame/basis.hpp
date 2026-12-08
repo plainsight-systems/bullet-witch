@@ -50,11 +50,6 @@
 //      in the column-vector convention (it is the transpose), and the
 //      change of an inverse is the inverse of the change, so a skeleton's
 //      rest transforms and its inverse binds stay each other's inverse.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Plugins/Enterprise/GLTFExporter/Source/GLTFExporter/Private/Utilities/
-//      GLTFCoreUtilities.cpp:11-25 (one basis change for positions and scales), 134-145 (a
-//      rotation's vector part negated as handedness changes), 164-176 (a transform's rotation,
-//      translation and scale each changed by the same basis)
 //
 // Read guidance: F.20 (values in, values out), Con.5 (a basis is a plain
 // constant), GEN.6 (the arithmetic is visible here).

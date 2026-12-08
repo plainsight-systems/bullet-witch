@@ -145,63 +145,20 @@
 //      as the first tick does (2); the object's transform is the world's
 //      to set.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5653-5890
-// (PhysWalking: move along the floor, find the floor, adjust its height or start falling),
-// 5552-5632 (MoveAlongFloor), 5489-5511 (ComputeGroundMovementDelta), 6295-6360
-// (AdjustFloorHeight), 7058-7206 (ComputeFloorDist), 7209-7310 (FindFloor), 6983-7024
-// (IsWalkable), 7050-7055 (IsWithinEdgeTolerance), 4887-5255 (PhysFalling), 3782-3804
-// (NewFallVelocity), 7374-7425 (IsValidLandingSpot), 3649-3686 (SlideAlongSurface on the
-// ground), 97-101 (MIN_FLOOR_DIST, MAX_FLOOR_DIST, SWEEP_EDGE_REJECT_DISTANCE).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp:711-811
-// (ComputeSlideVector, SlideAlongSurface, TwoWallAdjust).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:7561-7776
-// (StepUp), 7224-7227 (the floor sweep's reach), 689 (MaxStepHeight 45, the default the game's
-// own step height stands in for: no value of the game's was found, the read ending at the
-// recovered player-collision boundary's slope and step policy, 0x6030d0), 6630-6760
-// (PhysicsRotation: the yaw turned toward the desired one by FixedTurn at the rotation rate).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:3863-3957
-// (CalcVelocity: the analog maximum, braking with no acceleration or over the maximum, the
-// over-maximum rule, the turn toward the acceleration by friction, the acceleration and the
-// clamp that keeps a decaying overspeed), 4377-4427 (ApplyVelocityBraking: the friction factor,
-// the substep clamp, the no-reversal rule, the stop speed), 5714-5716 (walking passes ground
-// friction and the walking braking deceleration), 6451-6452 and 8121-8137 (the input scaled by
-// the maximum acceleration after its length is clamped to 1), 6606-6622 and 6595-6599
-// (orientation to the acceleration's direction, kept with none; the yaw step at most 360),
-// 97-100 (BRAKE_TO_STOP_VELOCITY 10).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp:406-414
-// (IsExceedingMaxSpeed: the 1 % tolerance on the squared speed).
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:5870-5874
-// (the velocity from the achieved move). Differs: the source skips that update on a tick
-// whose depenetration set its teleport flag (3644, 6352), because its sweeps stop short of
-// contact and such a tick is rare; ours stop at contact, so a capsule pressed on a wall is
-// depenetrated every tick, and contract 10 counts the push-out so that the velocity is the
-// motion actually achieved.
-// Omitted: in CalcVelocity, path following and requested velocity (no AI moves the
-// character here), fluid friction (no water volume), the separate braking friction (off by
-// default, bUseSeparateBrakingFriction, 788) and the minimum analog speed (0 for walking);
-// RVO avoidance, networking and root-motion sources, swimming and flying: the walking player
-// reaches none of them. Falling keeps its horizontal velocity and takes no air control: the
-// phase's flat floor reaches no airborne steering, and 3 is not a port of PhysFalling's air
-// control or its velocity integration. Also not reached by the game's walking player: based
-// movement, physics volumes, crouch, jump and perching (PerchRadiusThreshold 0 makes it a
-// no-op, 7471).
+// The sweeps stop at contact, so a capsule pressed on a wall is
+// depenetrated every tick; contract 10 counts the push-out so that the
+// velocity is the motion actually achieved.
 //
 // Core guidelines read: C.128, R.3, I.1. Performance guidelines read:
 // MEM.9 (a tick allocates nothing).
 namespace bw::characters {
 
-// Metres (Unreal's 1.9, 2.4 and 0.15 units of a centimetre).
+// Metres.
 inline constexpr float kMinFloorDistance = 0.019F;
 inline constexpr float kMaxFloorDistance = 0.024F;
 inline constexpr float kSweepEdgeReject = 0.0015F;
 inline constexpr float kPullback = 0.00125F;
-// Metres a second (Unreal's BRAKE_TO_STOP_VELOCITY, 10 units): contract 8b.
+// Metres a second: contract 8b.
 inline constexpr float kBrakeToStopSpeed = 0.1F;
 
 struct CharacterMovementSettings {

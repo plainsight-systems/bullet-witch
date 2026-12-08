@@ -339,8 +339,8 @@ StageImportFailure import_stage_mesh(const StageMeshFiles& files, StageMeshImpor
   if (color2_in_color0 && uv.color2_rg) {
     return fail(StageImportError::RecordInvalid, "colour_0.source");
   }
-  // Omitted: a mesh whose COLOR_0 holds COLOR1 gets no Color1 from it; no
-  // shader reads Color1.
+  // A mesh whose COLOR_0 holds COLOR1 gets no Color1 from it; no shader
+  // reads Color1.
   const StageLayout layout = make_layout(uv, color2_in_color0);
   const std::uint32_t stride = layout.layout.streams[0].stride;
 
@@ -548,10 +548,8 @@ StageImportFailure import_stage_mesh(const StageMeshFiles& files, StageMeshImpor
 }
 
 // The feature bits of the selector's first word, the export's
-// materials.<id>.selector[0].
-// Source: recovered original research, b8ec8c2,
-// src/engine/render/materials/world_material.cpp:77-79,115-116
-// (vertex colour 0x20 and vertex illumination 0x800 of the effective flags).
+// materials.<id>.selector[0]: vertex colour 0x20 and vertex illumination
+// 0x800 of the effective flags.
 StageMaterialFeatures stage_material_features(const StageMaterialRecord& record) noexcept {
   constexpr std::uint32_t kVertexColor = 0x20U;
   constexpr std::uint32_t kVertexIllumination = 0x800U;

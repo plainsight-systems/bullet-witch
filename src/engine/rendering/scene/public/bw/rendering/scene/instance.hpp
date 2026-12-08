@@ -106,11 +106,6 @@ inline constexpr std::uint32_t kInstanceLive = 1U << 10U;
 // far depth and unlit (forward_pass.hpp, contracts 2 and 3). It has no
 // pipeline index, so the CPU issues it, after the opaque draws and before
 // the blended ones (cpu_order.hpp, contract 3), and no depth draw meets it.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Renderer/Private/SkyPassRendering.cpp:24-37,341-350 (sky materials
-// drawn in a pass of their own after the opaque base pass, depth tested and not written);
-// Engine/Source/Runtime/Renderer/Private/BasePassRendering.cpp:1512-1534 (that pass recorded
-// before translucency).
 inline constexpr std::uint32_t kInstanceBackground = 1U << 11U;
 inline constexpr std::uint32_t kInstanceKindMask = 0xFFU;
 

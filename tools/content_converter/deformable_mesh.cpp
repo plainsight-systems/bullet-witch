@@ -115,8 +115,6 @@ void write_float(std::vector<std::byte>& bytes, std::size_t at, double value) {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Developer/SkeletalMeshUtilitiesCommon/Private/LODUtilities.cpp:3118-3158
 void write_morph_normal_deltas(const MeshAssetData& mesh,
                                std::vector<MorphTargetsData>& morph_sets) {
   for (MorphTargetsData& set : morph_sets) {
@@ -192,8 +190,6 @@ void write_morph_normal_deltas(const MeshAssetData& mesh,
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/GPUSkinCache.cpp:296-358
 void split_deformable_streams(MeshAssetData& mesh) {
   for (MeshGroupData& group : mesh.groups) {
     if (!is_deformable(group)) {
@@ -248,5 +244,4 @@ void split_deformable_streams(MeshAssetData& mesh) {
   }
 }
 
-// Source: glTF 2.0 specification, 2021, section 3.7.3.3 "Skinned Mesh Attributes"
 } // namespace bw::content_converter

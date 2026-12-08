@@ -128,8 +128,6 @@
 //      Normals and tangents are stored short4n, each component rounded to
 //      the nearest of 32767 times its value. Nothing is recomputed from
 //      triangles.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:247-256, 351, 359-369, 384-385
 //   6. The boxes, written by the bounds dispatch of a dispatched placed
 //      mesh, in the placed mesh's own space (deformation_shaders.hpp,
 //      contract 3). The box of a weighted draw's cluster is the minimum
@@ -141,21 +139,13 @@
 //      instance's box is its publisher's (bone_bound_box below).
 //      Minimum and maximum are order-independent, so a frame's boxes are
 //      the same for the same pose whatever the dispatch order.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/GpuSkinCacheComputeShader.usf:372-383
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Shaders/Private/Nanite/NaniteVertexDeformation.ush:255-277
-//      Departs from that function for a weighted cluster: it moves the
-//      cooked box by each influencing bone and takes the union; here the
-//      box is the minimum and maximum of the cluster's skinned positions,
-//      which the copy already holds and which is tighter. A cluster bound
-//      whole to one bone is the source's case (bone_bound_box).
-//      Omitted: the rounding of the box outward to whole units
-//      (GpuSkinCacheComputeShader.usf:372-383); that is for the source's
-//      integer atomics, and a lane here reduces floats.
-//      Omitted: the padding by a template's maximum displacement at the feed
-//      (geometry.md, invariant 9); culling pads each box as it tests it, so
-//      the feed's boxes are unpadded.
+//      A weighted cluster's box is taken from the skinned positions the
+//      copy already holds, which is tighter than moving the cooked box by
+//      each influencing bone and taking the union. A cluster bound whole
+//      to one bone takes its cooked box under the bone (bone_bound_box).
+//      The feed's boxes are unpadded, where geometry.md, invariant 9,
+//      pads them at the feed: culling grows each box by the instance's
+//      max_displacement as it tests it (scene/culling.hpp, contract 2a).
 //   7. draw_deformation(feed, id, draw) is what the scene's record of
 //      that draw's instance holds this frame, valid after
 //      declare_feed_frame:
@@ -178,10 +168,9 @@
 //                           and equal to the current pair in every other
 //                           frame (geometry.md, invariants 4 and 9).
 //      Precondition: draw is below the mesh's draw count.
-//      Omitted: the previous copy of positions (geometry.md, invariants 3
-//      and 4; GPUSkinCache.h:266, GPUSkinCache.cpp:341, 1639-1668). Nothing
-//      in the tree reads a motion vector, so one copy is kept and
-//      deformed_previous names it.
+//      One copy of positions is kept, where geometry.md, invariants 3 and
+//      4, keep two, and deformed_previous names it: nothing in the tree
+//      reads a motion vector.
 //   8. bone_bound_box(box, bone) is the axis-aligned box of the eight
 //      corners of `box` under the bone transform; an empty box stays
 //      empty. A publisher makes the box of an instance whose draw is bound
@@ -193,17 +182,12 @@
 //   A SkinnedInstances is movable and not copyable; the device outlives
 //   it. One thread drives a feed.
 //
-// Omitted: the write-out buffers, the offset instances and the rebuild
-// signal (geometry.md, invariants 11 and 12; GPUSkinCache.cpp and
-// RayTracingDynamicGeometryUpdateManager.cpp). They feed acceleration
-// structures and no target of the tree traces rays.
-// Omitted: the release of a placed mesh's copies when it stops being
-// dispatched (geometry.md, the Dispatched instance row). A placed mesh here
-// keeps its copies for the feed's life; the game removes a character with
-// its stage.
-// Omitted: the per-section revision tracker that finds a position buffer by
-// bone-buffer revision (GPUSkinCache.cpp:461-472, 1632-1649); animation's
-// changed note states the same fact.
+// The feed builds none of the write-out buffers, offset instances or
+// rebuild signal of geometry.md, invariants 11 and 12: they feed
+// acceleration structures, and no target of the tree traces rays.
+// A placed mesh keeps its copies for the feed's life, where geometry.md's
+// Dispatched instance row releases them when it stops being dispatched;
+// the game removes a character with its stage.
 //
 // Core guidelines read: I.1, E.27 (a named error per step, with the
 // device's own failure beside it), C.21, R.1, R.3 (the description's

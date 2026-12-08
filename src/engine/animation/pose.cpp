@@ -18,8 +18,8 @@
 //
 // Model-space transforms are composed as affine matrices, three rows of
 // four: a child's is its parent's rows after its own local rows. With unit
-// or uniform scale this is the source's transform product; the content's
-// bones carry unit scale.
+// or uniform scale this equals composing rotation, translation and scale
+// separately; the content's bones carry unit scale.
 namespace bw::animation {
 namespace {
 
@@ -111,10 +111,6 @@ std::optional<std::uint32_t> find_bone(const Skeleton& skeleton, std::string_vie
   return std::nullopt;
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:143-215, 364-395
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Core/Public/Math/TransformVectorized.h:1060-1070
 void blend_poses(std::span<const std::span<const LocalTransform>> poses,
                  std::span<const float> weights, std::span<LocalTransform> out) noexcept {
   if (poses.size() == 1U && weights[0] == 1.0F) {
@@ -148,8 +144,6 @@ void blend_poses(std::span<const std::span<const LocalTransform>> poses,
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:1263-1330
 void apply_additive(std::span<const LocalTransform> delta, float weight,
                     std::span<LocalTransform> pose) noexcept {
   for (std::size_t b = 0; b < pose.size(); ++b) {
@@ -166,10 +160,6 @@ void apply_additive(std::span<const LocalTransform> delta, float weight,
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/AnimationRuntime.cpp:2421-2466
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/AnimGraphRuntime/Public/AnimNodes/AnimNode_LayeredBoneBlend.h:117-127
 void apply_override(std::span<const LocalTransform> layer, std::span<const float> mask,
                     float weight, std::span<LocalTransform> pose) noexcept {
   for (std::size_t b = 0; b < pose.size(); ++b) {
@@ -191,11 +181,6 @@ void apply_override(std::span<const LocalTransform> layer, std::span<const float
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkinnedAsset.cpp:460-540
-// Omitted: the required-bones subset of SkinnedAsset.cpp and
-// SkeletalMeshComponent.cpp:2198-2277; the game's meshes have one detail
-// level, so every bone is required.
 void local_to_model(const Skeleton& skeleton, std::span<const LocalTransform> pose,
                     std::span<float> model) noexcept {
   for (std::size_t b = 0; b < skeleton.parents.size(); ++b) {
@@ -209,8 +194,6 @@ void local_to_model(const Skeleton& skeleton, std::span<const LocalTransform> po
   }
 }
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/SkeletalRender.cpp:384-540
 void skinning_transforms(const Skeleton& skeleton, std::span<const float> model,
                          std::span<float> out) noexcept {
   const std::span<const float> inverse(skeleton.inverse_bind);

@@ -37,22 +37,8 @@
 //   A wrapped axis has no segment across its ends: a description that
 //   wants the ends joined places a sample at each end.
 //
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Classes/Animation/BlendSpace.h:113-161, 163-256, 334-360
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:2794-2832
-// Omitted: the second axis, the triangles and their triangulation
-// (BlendSpace.h:258-312, BlendSpace.cpp:2835-2900). The one set this slice
-// cooks, the player's direction set, has one axis; a description with two
-// fails by name here.
-// Omitted: the input smoothing and the weight speed (BlendSpace.h:79-111,
-// 784-807; BlendSpace.cpp:2154-2172, 2307-2344). The two fields are stored,
-// and a set whose values are not 0 fails by name: the game switches
-// direction clips with no smoothing, so nothing would run the filter.
-// Omitted: a sample's rate scale (BlendSpace.h:178-179). The game holds no
-// rate per direction clip; a set's samples play at the set's rate.
-// Omitted: the grid lookup (BlendSpace.h:866-868), markers
-// (BlendSpace.cpp:573-729), mirroring and the single-frame sample.
+// A sample holds no rate of its own; a set's samples play at the set's
+// rate.
 //
 // Core guidelines read: SL.con.3, C.183, Con.5, E.27. Performance
 // guidelines read: CDSA.32 (segments are computed once, by the writer).

@@ -26,20 +26,11 @@
 //      their weights added; what is left is normalized to sum to one and
 //      given heaviest first, the earlier sample first among equals. A set
 //      of one sample gives it at weight 1. count is 1 or 2.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:1360-1492, 2097-2147,
-//      2904-2980
-//      Omitted: the cached segment index the search starts from
-//      (BlendSpace.cpp:552, 2904-2980); a set has a handful of samples and
-//      the lookup keeps no state.
 //   2. set_length(clip_seconds, weights) is the inverse of the sum of
 //      weight over length across the looked-up clips, in seconds, and 0
 //      when that sum is 0. A set holds one normalized time, advanced
 //      against this length, and each clip is sampled at that time times
 //      its own length.
-//      Source: Unreal Engine, f45729c0b6f0,
-//      Engine/Source/Runtime/Engine/Private/Animation/BlendSpace.cpp:539-542, 593, 753-755,
-//      860-861, 2035-2094
 //
 // Core guidelines read: I.1, Con.5, F.20. Performance guidelines read:
 // MEM.9.

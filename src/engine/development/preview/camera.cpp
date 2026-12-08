@@ -111,9 +111,6 @@ bool has_motion(const PreviewCameraInput& input) noexcept {
 
 } // namespace
 
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Editor/Persona/Private/AnimationEditorViewportClient.cpp:383-456,907-995,
-// 2389-2451,2527-2582
 PreviewCameraView PreviewCamera::update(const PreviewCameraInput& input,
                                         const PreviewCameraFacts& facts) {
   bool cut = cut_pending_;

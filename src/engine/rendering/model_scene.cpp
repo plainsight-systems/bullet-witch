@@ -937,8 +937,6 @@ ModelSceneFailure restart_model_animation(ModelScene& scene) {
 
 // Contract 1c, the advance half: the root motion of this advance is then
 // scene.player.root_motion(), for movement to read before the evaluate half.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/CharacterMovementComponent.cpp:12027-12066
 void advance_model_scene(ModelScene& scene, float step) {
   if (!scene.has_player) {
     return;
@@ -949,10 +947,6 @@ void advance_model_scene(ModelScene& scene, float step) {
 // Contract 1c, the evaluate half. The character's transform is passed as
 // three rows of four (animation/pose.hpp): row r is column r of the
 // row-vector matrix.
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Character.cpp:151-155
-// Source: Unreal Engine, f45729c0b6f0,
-// Engine/Source/Runtime/Engine/Private/Components/SkinnedMeshComponent.cpp:1873-1890
 void evaluate_model_scene(ModelScene& scene, const math::Matrix4f& object_to_world) {
   if (!scene.has_player) {
     return;
